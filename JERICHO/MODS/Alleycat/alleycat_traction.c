@@ -60,6 +60,7 @@ int AlleycatSlipSteer(CAR_DATA* car)
  *
  * Reversing is left alone: that pad is the stuck recovery's. */
 #define ALLEYCAT_WHEEL_LIFT_SPEED	40
+#define ALLEYCAT_SLIP_LIFT_MIN_SPEED	40
 
 void AlleycatTraction(CAR_DATA* car, int spd, unsigned int* pad)
 {
@@ -68,7 +69,9 @@ void AlleycatTraction(CAR_DATA* car, int spd, unsigned int* pad)
 	if (car->hd.speed <= 0)
 		return;
 
-	slipAbs = ALLEYCAT_ABS(gAlleycat.carState.slip);
+	/* slip is noise at a crawl: without this a car creeping on a lawn "slides"
+	 * forever and its throttle is lifted for good */
+	slipAbs = (car->hd.speed < ALLEYCAT_SLIP_LIFT_MIN_SPEED) ? 0 : ALLEYCAT_ABS(gAlleycat.carState.slip);
 	wheelAbs = ALLEYCAT_ABS(car->wheel_angle);
 
 	if (*pad & CAR_PAD_ACCEL)

@@ -131,6 +131,28 @@ int AlleycatStarLineClearMargin(const ALLEYCAT_MAP* map, int fromX, int fromZ, i
 	return 1;
 }
 
+/* Samples of a straight line that are NOT road: a smoothing shortcut must not
+ * trade road for open ground, or the car cuts across lawns the A* avoided. */
+static int StarLineOffRoad(const ALLEYCAT_MAP* map, int fx, int fz, int tx, int tz)
+{
+	int dx = tx - fx, dz = tz - fz, n, k, off = 0;
+	int adx = dx < 0 ? -dx : dx, adz = dz < 0 ? -dz : dz;
+
+	n = ((adx > adz) ? adx : adz) / (ALLEYCAT_MAP_STEP / 2);
+	if (n < 1) n = 1;
+
+	for (k = 0; k <= n; k++)
+	{
+		int ix, iz;
+
+		if (AlleycatMapSampleIndex(map, fx + (int)(((long)dx * k) / n), fz + (int)(((long)dz * k) / n), &ix, &iz) &&
+		    !AlleycatMapRoad(map, ix, iz))
+			off++;
+	}
+
+	return off;
+}
+
 /* Reconstruct from a node back to the start, then smooth: keep a waypoint only
  * where the straight run to the following kept one stops being clear. */
 static int AlleycatStarBuildPath(const ALLEYCAT_MAP* map, int goalNode, int fromX, int fromZ, ALLEYCAT_PATH* path)
@@ -196,6 +218,19 @@ static int AlleycatStarBuildPath(const ALLEYCAT_MAP* map, int goalNode, int from
 
 			if (!AlleycatStarLineClearMargin(map, ax, az, bx, bz, ALLEYCAT_STAR_SMOOTH_MARGIN))
 				break;
+
+			/* keep to the road the A* chose: the chain's own off-road count
+			 * (two line samples per node) is the most the shortcut may have */
+			{
+				int k, chainOff = 0;
+
+				for (k = j; k <= i; k++)
+					if (!AlleycatMapRoad(map, chain[k] % ALLEYCAT_MAP_SIZE, chain[k] / ALLEYCAT_MAP_SIZE))
+						chainOff++;
+
+				if (StarLineOffRoad(map, ax, az, bx, bz) > chainOff * 2 + 1)
+					continue;
+			}
 
 			best = j;
 		}
