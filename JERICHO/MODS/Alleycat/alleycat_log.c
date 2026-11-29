@@ -12,6 +12,8 @@
 
 #include "pad.h"	/* CAR_PAD_* , for the pad probe */
 
+#include <stdio.h>
+
 /* One log line whenever the drive's state changes, nothing in between. The
  * per-behavior flags are only meaningful while a behavior runs, so Manual (and a
  * disabled Alleycat) reads as all-clear rather than whatever the last drive left. */
@@ -125,4 +127,48 @@ void AlleycatTraceDrive(void)
 		AlleycatVizLines(),
 		gAlleycat.followActive, gAlleycat.followDist, gAlleycat.fleeActive, gAlleycat.policeActive,
 		gAlleycat.evadeActive, gAlleycat.evadeCopDist, gAlleycat.roadLimit, gAlleycat.speedCap, gAlleycat.lightHold);
+}
+
+/* PLAN LOG (`plan_log` = 1). One line per plan, one per goal pick: enough to see WHERE
+ * the car decided to go and what the route to it looked like. `tier` on a goal is the
+ * number of preferred (mid-road, ahead) candidates, or minus the plain candidates when
+ * there were none. A plan line lists the waypoints with each one's lane flow (f=. none,
+ * f=+ with the traffic flow of the segment into it, f=- against it). */
+void AlleycatLogGoal(const char* kind, int x, int z, int tier)
+{
+	CAR_DATA* car = AlleycatOwnCar();
+
+	gAlleycat.ctx->jer_log(gAlleycat.ctx, "[Alleycat] goal %s (%d,%d) from (%d,%d) cands=%d tick=%d\n",
+		kind, x, z, car ? car->hd.where.t[0] : 0, car ? car->hd.where.t[2] : 0, tier, gAlleycat.tick);
+}
+
+void AlleycatLogPlan(int force)
+{
+	char buf[256];
+	int i, n = gAlleycat.path.waypoints, len = 0;
+
+	buf[0] = '\0';
+
+	for (i = 0; i < n && i < 8 && len < (int)sizeof(buf) - 24; i++)
+	{
+		int ix, iz;
+		char f = '.';
+
+		if (i > 0 && AlleycatMapSampleIndex(&gAlleycat.map, (gAlleycat.path.wx[i] + gAlleycat.path.wx[i - 1]) / 2,
+			(gAlleycat.path.wz[i] + gAlleycat.path.wz[i - 1]) / 2, &ix, &iz) &&
+		    (gAlleycat.map.flowX[iz][ix] != 0 || gAlleycat.map.flowZ[iz][ix] != 0))
+		{
+			long long d = (long long)(gAlleycat.path.wx[i] - gAlleycat.path.wx[i - 1]) * gAlleycat.map.flowX[iz][ix] +
+				(long long)(gAlleycat.path.wz[i] - gAlleycat.path.wz[i - 1]) * gAlleycat.map.flowZ[iz][ix];
+
+			f = d >= 0 ? '+' : '-';
+		}
+
+		len += snprintf(buf + len, sizeof(buf) - len, " (%d,%d)%c", gAlleycat.path.wx[i], gAlleycat.path.wz[i], f);
+	}
+
+	gAlleycat.ctx->jer_log(gAlleycat.ctx, "[Alleycat] plan %s%s goal=(%d,%d) wp=%d road=%d%s cost=%d exp=%d:%s\n",
+		AlleycatBehaviorName(gAlleycat.mode), force ? " forced" : "", gAlleycat.goalX, gAlleycat.goalZ, n,
+		gAlleycat.path.onRoad, gAlleycat.incomplete ? " INCOMPLETE" : "", gAlleycat.path.cost,
+		gAlleycat.path.expanded, buf);
 }

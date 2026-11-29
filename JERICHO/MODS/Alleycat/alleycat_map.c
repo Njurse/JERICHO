@@ -26,6 +26,8 @@
 
 #include "alleycat_map.h"
 
+#define ALLEYCAT_ABS_I(v)	((v) < 0 ? -(v) : (v))
+
 /* ------------------------------------------------------------------ */
 /* The world                                                           */
 /* ------------------------------------------------------------------ */
@@ -47,8 +49,49 @@ static void AlleycatMapFill(ALLEYCAT_MAP* map, unsigned char flags)
 		{
 			map->cell[iz][ix] = flags;
 			map->clear[iz][ix] = 0;
+			map->flowX[iz][ix] = map->flowZ[iz][ix] = 0;
+			map->laneOff[iz][ix] = 0;
 		}
 	}
+}
+
+/* The civ AI's own lane arithmetic (civ_ai.c, CreateRoadSegment): which lane a point
+ * on a STRAIGHT is in, which way that lane flows, and how far from its centre the
+ * point is. Curves and junctions carry no flow here (0,0): no preference there. */
+static void AlleycatMapLaneAt(ALLEYCAT_MAP* map, int ix, int iz, int wx, int wz)
+{
+	VECTOR v;
+	DRIVER2_ROAD_INFO info;
+	int surfId, lane, laneDist, dir;
+
+	v.vx = wx;
+	v.vz = wz;
+	v.vy = 0;
+	v.vy = MapHeight(&v);
+
+	surfId = RoadInCell(&v);
+
+	if (!IS_STRAIGHT_SURFACE(surfId) || !GetSurfaceRoadInfo(&info, surfId) || info.straight == NULL)
+		return;
+
+	laneDist = ROAD_LANES_COUNT(&info) * 512 +
+		((-(wx - info.straight->Midx) * RCOS(info.straight->angle) +
+		  (wz - info.straight->Midz) * RSIN(info.straight->angle)) >> 12);
+
+	if (laneDist < 0 || laneDist >= (int)ROAD_WIDTH_IN_LANES(&info) * 512)
+		return;
+
+	lane = laneDist / 512;
+
+	/* only a lane traffic actually uses: not parking, not a lane the AI avoids */
+	if (!ROAD_IS_AI_LANE(&info, lane) || ROAD_IS_PARKING_ALLOWED_AT(&info, lane))
+		return;
+
+	dir = ROAD_LANE_DIR(&info, lane) ? (info.straight->angle + 2048) & 0xfff : info.straight->angle & 0xfff;
+
+	map->flowX[iz][ix] = (signed char)(RSIN(dir) >> 7);
+	map->flowZ[iz][ix] = (signed char)(RCOS(dir) >> 7);
+	map->laneOff[iz][ix] = (unsigned char)(ALLEYCAT_ABS_I(laneDist % 512 - 256));
 }
 
 /* How many samples from the nearest blocked one, up to ALLEYCAT_MAP_CLEAR_MAX. A
@@ -248,6 +291,11 @@ int AlleycatMapBuild(ALLEYCAT_MAP* map, int x, int y, int z)
 
 			map->cell[iz][ix] = f;
 			map->clear[iz][ix] = 0;
+			map->flowX[iz][ix] = map->flowZ[iz][ix] = 0;
+			map->laneOff[iz][ix] = 0;
+
+			if (f & ALLEYCAT_MAP_ROAD)
+				AlleycatMapLaneAt(map, ix, iz, wx, wz);
 
 			if (f & ALLEYCAT_MAP_ROAD)
 				map->roadSamples++;

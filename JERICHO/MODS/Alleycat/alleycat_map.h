@@ -58,6 +58,14 @@ typedef struct ALLEYCAT_MAP
 
 	unsigned char cell[ALLEYCAT_MAP_SIZE][ALLEYCAT_MAP_SIZE];
 	int	clear[ALLEYCAT_MAP_SIZE][ALLEYCAT_MAP_SIZE];	/* samples to the nearest blocked one, capped */
+
+	/* LANES, for the straight road samples a civ AI lane covers: the way traffic flows
+	 * there (a unit vector x32; 0,0 = unknown, a junction/curve/parking lane), and how
+	 * far the sample is from the centre of its lane (0..256 world units). */
+	signed char	flowX[ALLEYCAT_MAP_SIZE][ALLEYCAT_MAP_SIZE];
+	signed char	flowZ[ALLEYCAT_MAP_SIZE][ALLEYCAT_MAP_SIZE];
+	unsigned char	laneOff[ALLEYCAT_MAP_SIZE][ALLEYCAT_MAP_SIZE];
+	int	laneCost;	/* the lane preference's weight: 0 = off; against the flow costs 3x this */
 	int	turnCost;	/* extra cost for changing direction between samples (0 = off) */
 	int	offroadCost;	/* extra cost for an OFF-ROAD sample (the road preference) */
 
@@ -101,6 +109,7 @@ void AlleycatMapStickPath(ALLEYCAT_MAP* map, const int* wx, const int* wz, int n
 
 /* Traversal cost. Blocked samples cost ALLEYCAT_MAP_COST_BLOCKED. */
 int  AlleycatMapCost(const ALLEYCAT_MAP* map, int ix, int iz);
+int  AlleycatMapMoveCost(const ALLEYCAT_MAP* map, int ix, int iz, int dx, int dz);	/* extra for a step AGAINST the lane's flow */
 int  AlleycatMapRoadEdge(const ALLEYCAT_MAP* map, int ix, int iz);	/* road sample's distance to the road edge: 1..3, 4 = well inside */
 
 /* Where a window centred on `centre` puts its first sample: the lattice is ANCHORED TO

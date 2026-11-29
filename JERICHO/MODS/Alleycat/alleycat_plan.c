@@ -70,11 +70,15 @@ int AlleycatDrivePlanTo(CAR_DATA* car, int toX, int toZ, int force)
 	/* While being CHASED, the pull back to the road is what makes the car lose
 	 * its line and its speed, so it is weakened (see ALLEYCAT_CFG_PANIC_OFFROAD). */
 	gAlleycat.map.offroadCost = gAlleycat.panicFlee ? gAlleycat.panicOffroad : gAlleycat.offroadCost;
+	gAlleycat.map.laneCost = gAlleycat.panicFlee ? 0 : gAlleycat.laneCost;	/* running for it: any line will do */
 	gAlleycat.incomplete = !AlleycatStarPlan(&gAlleycat.map, cx, cz, toX, toZ, &gAlleycat.path);
 	gAlleycat.plannedAt = gAlleycat.tick;
 	gAlleycat.goalX = toX;
 	gAlleycat.goalZ = toZ;
 	gAlleycat.havePlan = (gAlleycat.path.waypoints > 0);
+
+	if (gAlleycat.planLog)
+		AlleycatLogPlan(force);
 
 	return gAlleycat.havePlan;
 }

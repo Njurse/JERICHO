@@ -646,6 +646,8 @@ The multiplayer follow/pursuit knobs (see *Multiplayer: follow and flee*):
 | `flee` | 1 | while the HOST in a session, run from the nearest other player (0 = never) |
 | `flee_police` | 1 | run from the police FLAT OUT when they are after us (needs `immune = 0`) |
 | `panic_wheelspin` | 1 | may use the wheelspin launch while fleeing the police (straight-line only) |
+| `lane_cost` | 24 | keep-to-your-lane weight: cost for being off a lane's centre, and 3x that for a step against the lane's flow (straights only; 0 = off, ignored while chased) |
+| `plan_log` | 0 | 1 = log a line per plan (waypoints, `+`/`-` = with/against the lane flow) and per goal pick |
 | `panic_offroad` | 30 | the road preference to use WHILE CHASED, replacing `offroad_cost` (0 = take the direct line) |
 | `panic_lookahead` | 1600 | added to the aim's look-ahead while chased, to hold speed down a longer line |
 | `flee_car` | -1 | TEST LEVER: a `car_data` index to run from with no session |

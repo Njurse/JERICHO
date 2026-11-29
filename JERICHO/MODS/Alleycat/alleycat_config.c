@@ -74,6 +74,8 @@ void AlleycatRefreshConfig(void)
 	gAlleycat.menuShortcut = jer_config_get_int("Alleycat", ALLEYCAT_CFG_MENU_SHORTCUT, 1);
 	gAlleycat.gripLearn = jer_config_get_int("Alleycat", ALLEYCAT_CFG_GRIP_LEARN, 1);
 	gAlleycat.offroadCost = jer_config_get_int("Alleycat", ALLEYCAT_CFG_OFFROAD_COST, ALLEYCAT_MAP_OFFROAD_DEFAULT);
+	gAlleycat.laneCost = jer_config_get_int("Alleycat", ALLEYCAT_CFG_LANE_COST, 24);
+	gAlleycat.planLog = jer_config_get_int("Alleycat", ALLEYCAT_CFG_PLAN_LOG, 0);
 
 	gAlleycat.vizGrid = jer_config_get_int("Alleycat", ALLEYCAT_CFG_VIZ_GRID, 0);
 	gAlleycat.vizRoad = jer_config_get_int("Alleycat", ALLEYCAT_CFG_VIZ_ROAD, 1);
@@ -141,6 +143,8 @@ void AlleycatWriteConfigDefaults(void)
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_DEST_STYLE, gAlleycat.destStyle);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_MENU_SHORTCUT, gAlleycat.menuShortcut);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_OFFROAD_COST, gAlleycat.offroadCost);
+	jer_config_set_int("Alleycat", ALLEYCAT_CFG_LANE_COST, gAlleycat.laneCost);
+	jer_config_set_int("Alleycat", ALLEYCAT_CFG_PLAN_LOG, gAlleycat.planLog);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_VIZ_GRID, gAlleycat.vizGrid);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_VIZ_ROAD, gAlleycat.vizRoad);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_VIZ_PATH, gAlleycat.vizPath);

@@ -85,6 +85,8 @@
  * when they go the same way as the target, and still leaves them to reach a goal
  * that is not on one. */
 #define ALLEYCAT_CFG_OFFROAD_COST      "offroad_cost"
+#define ALLEYCAT_CFG_LANE_COST         "lane_cost"	/* weight of the keep-to-your-lane preference, 0 = off (default 24) */
+#define ALLEYCAT_CFG_PLAN_LOG          "plan_log"	/* 1 = log every plan and every goal pick (default 0) */
 
 /* CAR HANDLING. A car carries momentum and its velocity can point somewhere other
  * than its nose; that angle is the slip, and these knobs say what the driver does

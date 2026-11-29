@@ -391,7 +391,8 @@ int AlleycatStarPlan(const ALLEYCAT_MAP* map, int fromX, int fromZ, int toX, int
 				/* the step costs both ends, so a route pays for entering a bad
 				 * sample as well as leaving one */
 				g = sNodes[current].g +
-					step * (AlleycatMapCost(map, cx, cz) + AlleycatMapCost(map, nx, nz)) / 20;
+					step * (AlleycatMapCost(map, cx, cz) + AlleycatMapCost(map, nx, nz)) / 20 +
+					AlleycatMapMoveCost(map, nx, nz, dx, dz);
 
 				/* turn penalty: a route that changes direction between samples is a
 				 * staircase through the grid, i.e. a wiggly drive. Charging for the

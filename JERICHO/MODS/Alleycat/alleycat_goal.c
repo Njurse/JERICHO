@@ -131,6 +131,9 @@ static int AlleycatJoyPickGoal(CAR_DATA* car, int wild, int* gx, int* gz)
 	*gx = bestCount > 0 ? bestX : candX;
 	*gz = bestCount > 0 ? bestZ : candZ;
 
+	if (gAlleycat.planLog)
+		AlleycatLogGoal(wild ? "joyride-wild" : "joyride", *gx, *gz, bestCount > 0 ? bestCount : -count);
+
 	return 1;
 }
 

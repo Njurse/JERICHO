@@ -120,6 +120,8 @@ typedef struct ALLEYCAT_STATE
 	int	menuShortcut;		/* 1 = L2 opens the Alleycat page */
 
 	int	yawLead;		/* steering damper: frames of yaw the aim leads by */
+	int	laneCost;		/* lane_cost: stay mid-lane and with the flow (0 = off) */
+	int	planLog;		/* plan_log: a log line per plan and per goal pick */
 	int	steerTrace;		/* log a compact steering-loop line every N frames (0 = off) */
 	int	lastPred;		/* the damped heading error the steer decision used */
 	int	lastWheel;		/* the front wheel angle AFTER the pad was applied (handling.c) */
@@ -294,6 +296,8 @@ unsigned int AlleycatMenuPadMask(void);
  * and the steer_trace lines (the steering loop every N frames; the 35-field drive
  * line once a second). `inPad` is the pad the engine offered, `pad` the one returned. */
 void AlleycatLogState(const char* why);
+void AlleycatLogPlan(int force);	/* plan_log: the plan just made */
+void AlleycatLogGoal(const char* kind, int x, int z, int tier);
 void AlleycatTraceSteer(CAR_DATA* car, unsigned int inPad, unsigned int pad);
 void AlleycatTraceDrive(void);
 

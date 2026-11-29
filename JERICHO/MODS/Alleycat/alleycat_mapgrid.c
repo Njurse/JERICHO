@@ -72,6 +72,24 @@ int AlleycatMapRoadEdge(const ALLEYCAT_MAP* map, int ix, int iz)
 	return 4;
 }
 
+/* Entering a sample AGAINST the way its lane flows costs extra: the planner keeps to
+ * the traffic side of a road where it can, and still crosses over when it must. */
+int AlleycatMapMoveCost(const ALLEYCAT_MAP* map, int ix, int iz, int dx, int dz)
+{
+	int fx, fz;
+
+	if (map == NULL || map->laneCost <= 0 || ix < 0 || iz < 0 || ix >= ALLEYCAT_MAP_SIZE || iz >= ALLEYCAT_MAP_SIZE)
+		return 0;
+
+	fx = map->flowX[iz][ix];
+	fz = map->flowZ[iz][ix];
+
+	if (fx == 0 && fz == 0)
+		return 0;
+
+	return (dx * fx + dz * fz < 0) ? map->laneCost * 3 : 0;
+}
+
 int AlleycatMapCost(const ALLEYCAT_MAP* map, int ix, int iz)
 {
 	int cost;
@@ -101,6 +119,10 @@ int AlleycatMapCost(const ALLEYCAT_MAP* map, int ix, int iz)
 
 		cost += tight * tight * 4;
 	}
+
+	/* LANE: sit in the middle of a lane (0..laneCost for the 0..256 units off it) */
+	if (map->laneCost > 0 && (map->flowX[iz][ix] != 0 || map->flowZ[iz][ix] != 0))
+		cost += map->laneOff[iz][ix] * map->laneCost / 256;
 
 	/* stay on the route we were already on, unless another is clearly better */
 	if (map->stickCost > 0 && !map->stick[iz][ix])
