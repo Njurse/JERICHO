@@ -104,6 +104,7 @@ unsigned int AlleycatDriveTo(CAR_DATA* car)
 
 	tx = gAlleycat.destX;
 	tz = gAlleycat.destZ;
+	AlleycatRouteGoal(car, tx, tz, &tx, &tz);
 	AlleycatGoalClamp(car, &tx, &tz);
 
 	if (!gGoal.has || sLastX != gAlleycat.destX || sLastZ != gAlleycat.destZ)

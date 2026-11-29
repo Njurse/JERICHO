@@ -36,6 +36,10 @@ int  AlleycatGoalArrived(CAR_DATA* car);
  * the target's direction, so the car drives as far toward it as it can plan. */
 void AlleycatGoalClamp(CAR_DATA* car, int* x, int* z);
 
+/* alleycat_route.c: the goal for the local planner on the way to a far one (road-graph route) */
+void AlleycatRouteGoal(CAR_DATA* car, int goalX, int goalZ, int* outX, int* outZ);
+void AlleycatRouteReset(void);
+
 /* A fresh bolt-hole when we have none, have arrived, the plan failed, the stuck
  * recovery asks for one, or the threat moved far enough (`threatMoved`). */
 void AlleycatGoalPickFlee(CAR_DATA* car, int targetX, int targetZ, int threatMoved, int* force);

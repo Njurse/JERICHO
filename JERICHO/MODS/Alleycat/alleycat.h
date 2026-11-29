@@ -201,6 +201,7 @@
  * the wheel angle the path needs, held, instead of the digital bang-bang that ramps the wheel to a
  * stop and recentres it. 0 = the digital steering (kept as the fallback and for emergency maneuvers). */
 #define ALLEYCAT_CFG_STEER_ANALOG      "steer_analog"
+#define ALLEYCAT_CFG_ROUTE_GLOBAL      "route_global"	/* 1 = far goals are routed over the road graph (default) */
 
 /* STEER TRACE: log a compact line about the STEERING LOOP itself every N frames
  * (0 = off). The once-a-second drive line is too coarse to see a saw - this

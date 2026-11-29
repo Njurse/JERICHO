@@ -228,6 +228,7 @@ typedef struct ALLEYCAT_STATE
 	int	feelMask;		/* feelers that read blocked: bit0 +512, bit1 +256, bit2 -256, bit3 -512, bit4 nose */
 	int	aheadDist;		/* distance to the traffic car ahead (world units), -1 = none */
 	int	phase;			/* 0 driving, 1 reverse burst, 2 handbrake turn, 3 wall brake */
+	int	routeGlobal;		/* config route_global: far goals routed over the road graph */
 	int	steerAnalog;		/* config steer_analog: 1 = proportional steering through the engine's analog path */
 	int	steerUse;		/* this frame: the CAR_PAD hook should apply steerS as the analog stick */
 	int	steerS;			/* analog stick value (-127..127) the controller asked for */

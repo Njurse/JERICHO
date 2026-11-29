@@ -7,12 +7,14 @@
  */
 
 #include "alleycat_drive_priv.h"
+#include "alleycat_behavior_priv.h"
 
 /* A new level (JER_EVENT_GAME_START): everything here describes the LAST one. */
 void AlleycatDriveResetRun(void)
 {
 	AlleycatFeelReset();
 	AlleycatSteerReset();
+	AlleycatRouteReset();
 	AlleycatPadReset();
 	AlleycatSpeedReset();
 
