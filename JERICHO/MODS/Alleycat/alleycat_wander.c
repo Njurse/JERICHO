@@ -59,7 +59,7 @@ static unsigned int AlleycatWanderDrive(CAR_DATA* car, int pursue)
 	{
 		long long mdx = (long long)targetX - gGoal.threatX;
 		long long mdz = (long long)targetZ - gGoal.threatZ;
-		long long move = (long long)gAlleycat.replanMove;
+		long long move = (long long)gAlleycat.replanMove * 3;	/* a flee commits: 3x the plain re-plan distance */
 
 		gAlleycat.fleeActive = 1;
 		gAlleycat.tanActive = 0;	/* the follow detour is not for fleeing */
@@ -72,7 +72,7 @@ static unsigned int AlleycatWanderDrive(CAR_DATA* car, int pursue)
 		 * while it thrashes. A fleeing car COMMITS to a direction, so the police
 		 * case draws a much longer line before reconsidering. */
 		if (gAlleycat.policeActive)
-			move *= 6;
+			move *= 2;
 
 		AlleycatGoalPickFlee(car, targetX, targetZ, (mdx * mdx + mdz * mdz) > move * move, &force);
 	}

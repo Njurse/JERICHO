@@ -170,6 +170,12 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		    AlleycatFeelClear(car, 0, 900, ALLEYCAT_FEEL_RADIUS_NOSE))
 			sRecoverFrames = 0;
 
+		/* ...and never reverse into something: a feeler BEHIND the car (the probe
+		 * takes a negative distance), so a burst ends as the tail nears a wall
+		 * instead of trading one wedge for another */
+		if (sRecoverFrames > 0 && car->hd.speed < 0 && !AlleycatFeelClear(car, 0, -650, ALLEYCAT_FEEL_RADIUS_NOSE))
+			sRecoverFrames = 0;
+
 		gAlleycat.recoverFrames = sRecoverFrames;
 
 		if (sRecoverFrames > 0)

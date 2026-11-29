@@ -86,12 +86,12 @@ unsigned int AlleycatEvade(CAR_DATA* car)
 	{
 		long long mdx = (long long)targetX - gGoal.threatX;
 		long long mdz = (long long)targetZ - gGoal.threatZ;
-		long long move = (long long)gAlleycat.replanMove;
+		long long move = (long long)gAlleycat.replanMove * 3;	/* a flee commits: 3x the plain re-plan distance */
 
 		gAlleycat.fleeActive = 1;
 
 		if (gAlleycat.panicFlee)
-			move *= 6;	/* see Joyride: a chased car commits to a line */
+			move *= 2;	/* see Joyride: a chased car commits to a line */
 
 		AlleycatGoalPickFlee(car, targetX, targetZ, (mdx * mdx + mdz * mdz) > move * move, &force);
 	}
