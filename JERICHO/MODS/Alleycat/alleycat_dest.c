@@ -25,9 +25,9 @@
 #include "jer_config.h"
 
 #define ALLEYCAT_DEST_EDGE	(2 * MAP_CELL_SIZE)	/* kept this far inside the level */
-#define ALLEYCAT_DEST_ROAD_REACH	3000		/* how far the engine road search looks */
+#define ALLEYCAT_DEST_ROAD_REACH	6000		/* how far the engine road search looks */
 #define ALLEYCAT_DEST_ROAD_STEP	150
-#define ALLEYCAT_DEST_SAMPLE_REACH	8		/* samples the grid search looks around */
+#define ALLEYCAT_DEST_SAMPLE_REACH	16		/* samples the grid search looks around */
 
 static int AlleycatDestClamp(int v, int halved)
 {

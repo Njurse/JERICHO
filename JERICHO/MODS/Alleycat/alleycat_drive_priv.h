@@ -31,7 +31,7 @@
 /* How far over the corner speed the car must be before the driver brakes rather
  * than merely lifting off (engine speed units). A small margin keeps it from
  * dithering between throttle and brake. */
-#define ALLEYCAT_BRAKE_BAND	25
+#define ALLEYCAT_BRAKE_BAND	35
 
 /* The speed the driver may carry through a turn of `turn` game units over `span`
  * world units of plan, `dist` world units away: the grip limit for that radius,
@@ -53,8 +53,8 @@ void AlleycatSpeedReset(void);
 #define ALLEYCAT_AHEAD_NONE	0x7fffffff
 
 /* The SAFE ZONE the feelers ask the scenery probe for, in world units. */
-#define ALLEYCAT_FEEL_RADIUS_SIDE	300	/* the four side feelers */
-#define ALLEYCAT_FEEL_RADIUS_NOSE	360	/* the nose probe */
+#define ALLEYCAT_FEEL_RADIUS_SIDE	320	/* the four side feelers */
+#define ALLEYCAT_FEEL_RADIUS_NOSE	460	/* the nose probe */
 
 int  AlleycatCarAhead(CAR_DATA* car, long long* dist2Out, int* relOut);
 int  AlleycatFeelClear(CAR_DATA* car, int off, int dist, int radius);
