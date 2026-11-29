@@ -199,7 +199,7 @@ void AlleycatMenuLabelCarGrip(void* ud, char* out, int max)
 }
 
 /* ------------------------------------------------------------------ */
-/* driving feel: three presets over the tunables that already exist     */
+/* driving feel: a five-step skill ladder over the tunables that already exist     */
 /* ------------------------------------------------------------------ */
 
 /* How hard it drives, in one row: a preset writes the five settings that decide it, and the
@@ -207,14 +207,17 @@ void AlleycatMenuLabelCarGrip(void* ud, char* out, int max)
 typedef struct ALLEYCAT_FEEL
 {
 	const char*	name;
-	int		speedScale, cornerG, slipLift, wheelLift, slipGain;
+	int		speedScale, cornerG, slipLift, wheelLift, slipGain, lookAhead, maxSteer;
 } ALLEYCAT_FEEL;
 
 static const ALLEYCAT_FEEL sFeels[] =
 {
-	{ "Cautious", 85,  2, 160, 260, 80 },
-	{ "Balanced", 100, 2, 220, 320, 60 },
-	{ "Bold",     115, 3, 300, 400, 40 },
+	/* name       speed g  slip  wheel gain look steer   (Balanced is the defaults) */
+	{ "Novice",   70,  1, 140, 220, 90,  900, 380 },
+	{ "Casual",   85,  2, 170, 270, 75, 1100, 450 },
+	{ "Balanced", 100, 2, 220, 320, 60, 1400, 512 },
+	{ "Expert",   115, 3, 300, 400, 40, 1700, 512 },
+	{ "Inhuman",  135, 4, 380, 480, 30, 2000, 512 },
 };
 
 #define ALLEYCAT_FEEL_COUNT	((int)(sizeof(sFeels) / sizeof(sFeels[0])))
@@ -230,7 +233,8 @@ static int AlleycatFeelIndex(void)
 
 		if (gAlleycat.speedScale == f->speedScale && gAlleycat.cornerG == f->cornerG &&
 		    gAlleycat.slipLift == f->slipLift && gAlleycat.wheelLift == f->wheelLift &&
-		    gAlleycat.slipGain == f->slipGain)
+		    gAlleycat.slipGain == f->slipGain && gAlleycat.lookAhead == f->lookAhead &&
+		    gAlleycat.maxSteer == f->maxSteer)
 			return i;
 	}
 
@@ -242,7 +246,7 @@ void AlleycatMenuLabelFeel(void* ud, char* out, int max)
 	int i = AlleycatFeelIndex();
 
 	(void)ud;
-	snprintf(out, max, "Driving feel: < %s >", i < 0 ? "Custom" : sFeels[i].name);
+	snprintf(out, max, "Skill: < %s >", i < 0 ? "Custom" : sFeels[i].name);
 }
 
 /* from Custom the next press starts at the first preset (the last, going back) */
@@ -264,6 +268,8 @@ int AlleycatMenuActFeel(void* ud, int dir)
 	AlleycatSetInt(ALLEYCAT_CFG_SLIP_LIFT, &gAlleycat.slipLift, f->slipLift);
 	AlleycatSetInt(ALLEYCAT_CFG_WHEEL_LIFT, &gAlleycat.wheelLift, f->wheelLift);
 	AlleycatSetInt(ALLEYCAT_CFG_SLIP_GAIN, &gAlleycat.slipGain, f->slipGain);
+	AlleycatSetInt(ALLEYCAT_CFG_LOOK_AHEAD, &gAlleycat.lookAhead, f->lookAhead);
+	AlleycatSetInt(ALLEYCAT_CFG_MAX_STEER, &gAlleycat.maxSteer, f->maxSteer);
 
 	return JER_PAUSE_QUIT_NONE;
 }

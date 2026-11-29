@@ -13,9 +13,9 @@ lifted from) is compiled in.
 
 ## What changed in 0.6.2
 
-- **Driving feel.** One row on the Driving page, Cautious / Balanced / Bold, sets `speed_scale`,
+- **Skill.** One row on the Driving page, Novice / Casual / Balanced / Expert / Inhuman, sets `speed_scale`, `look_ahead`, `max_steer`,
   `corner_g`, `slip_lift`, `wheel_lift` and `slip_gain` together (Balanced is the defaults) and
-  reads Custom once any of them is changed by hand. Tune with it, then fine-tune the five.
+  reads Custom once any of them is changed by hand. Tune with it, then fine-tune the seven.
 
 ## What changed in 0.6.1
 
@@ -500,7 +500,7 @@ on the page closes the pause; *Close* does too.
 ```
 Alleycat
   Behavior: < Manual / Joyride / Pursuit / Evade >     left/right or Cross
-  Driving          Driving feel (Cautious / Balanced / Bold)  Aggression (speed_scale)  Top speed  Corner grip (corner_g)
+  Driving          Skill (Novice .. Inhuman)  Aggression (speed_scale)  Top speed  Corner grip (corner_g)
                    Look ahead  Immunity
   Handling         Learn car grip  [This car's grip: readout]  Slide steer
                    Slide lift  Lock lift  Fast steer to  Handbrake to
