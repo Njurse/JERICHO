@@ -44,6 +44,34 @@ int AlleycatMapClearance(const ALLEYCAT_MAP* map, int ix, int iz)
 	return map->clear[iz][ix];
 }
 
+/* How near a ROAD sample is to the road's edge (nearest non-road sample, 1..3; 4 =
+ * none close). The grid only says road / not road, so without this every sample
+ * across a road's width costs the same and the A* hugs whichever kerb is the shorter
+ * way: the car then rides the edge, clips corners and drops a wheel onto the verge.
+ * Windows edges are unknown, not "edge". */
+static int AlleycatMapRoadEdge(const ALLEYCAT_MAP* map, int ix, int iz)
+{
+	int d, dx, dz;
+
+	for (d = 1; d <= 3; d++)
+		for (dz = -d; dz <= d; dz++)
+			for (dx = -d; dx <= d; dx++)
+			{
+				int sx = ix + dx, sz = iz + dz;
+
+				if ((dx < 0 ? -dx : dx) != d && (dz < 0 ? -dz : dz) != d)
+					continue;	/* inner ring: already tested */
+
+				if (sx < 0 || sz < 0 || sx >= ALLEYCAT_MAP_SIZE || sz >= ALLEYCAT_MAP_SIZE)
+					continue;
+
+				if (!AlleycatMapRoad(map, sx, sz))
+					return d;
+			}
+
+	return 4;
+}
+
 int AlleycatMapCost(const ALLEYCAT_MAP* map, int ix, int iz)
 {
 	int cost;
@@ -60,6 +88,8 @@ int AlleycatMapCost(const ALLEYCAT_MAP* map, int ix, int iz)
 	 * being able to leave it to reach a goal that is not on it. */
 	if (!AlleycatMapRoad(map, ix, iz))
 		cost += map->offroadCost;
+	else
+		cost += (4 - AlleycatMapRoadEdge(map, ix, iz)) * 12;	/* prefer the middle of the road */
 
 	/* Hug the middle HARD. The clearance term has to be able to outweigh extra
 	 * distance, or A* chooses to squeeze a short gap past a building over driving
