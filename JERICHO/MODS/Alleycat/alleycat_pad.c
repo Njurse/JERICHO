@@ -56,6 +56,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	gAlleycat.slipSteer = 0;
 	gAlleycat.tractionLift = 0;
 	gAlleycat.phase = 0;
+	gAlleycat.steerUse = 0;
 
 	/* adapt the grip budget to what this car has just shown it can do */
 	AlleycatGripLearn(car);
@@ -261,7 +262,12 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 
 		gAlleycat.lastPred = pred;	/* the steer trace reads this */
 
-		if (gAlleycat.lastSteerDir == dir && apred > holdBand)
+		if (gAlleycat.steerAnalog)
+		{
+			/* proportional: the wheel angle the path needs, through the engine's analog stick */
+			AlleycatSteerAnalog(car, pred, spd, &pad);
+		}
+		else if (gAlleycat.lastSteerDir == dir && apred > holdBand)
 			;					/* stay on it */
 		else if (apred > startBand)
 			gAlleycat.lastSteerDir = dir;
@@ -271,15 +277,18 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		/* TIGHT TURN: a real heading error gets the fast lock rate (see
 		 * ALLEYCAT_FASTSTEER_BAND). Added here, where `apred` is the damped
 		 * error the decision actually used. */
-		if (gAlleycat.lastSteerDir != 0 && apred > ALLEYCAT_FASTSTEER_BAND &&
+		if (!gAlleycat.steerAnalog && gAlleycat.lastSteerDir != 0 && apred > ALLEYCAT_FASTSTEER_BAND &&
 		    (spd <= gAlleycat.fastSteerMax || apred > ALLEYCAT_FASTSTEER_BAND * 3))
 			pad |= (unsigned int)CAR_PAD_FASTSTEER;
 	}
 
-	if (gAlleycat.lastSteerDir > 0)
-		pad |= CAR_PAD_RIGHT;
-	else if (gAlleycat.lastSteerDir < 0)
-		pad |= CAR_PAD_LEFT;
+	if (!gAlleycat.steerAnalog)
+	{
+		if (gAlleycat.lastSteerDir > 0)
+			pad |= CAR_PAD_RIGHT;
+		else if (gAlleycat.lastSteerDir < 0)
+			pad |= CAR_PAD_LEFT;
+	}
 
 	AlleycatTraction(car, spd, &pad);
 

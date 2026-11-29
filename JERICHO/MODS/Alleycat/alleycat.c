@@ -121,6 +121,14 @@ static int AlleycatOnCarPad(void* userdata, void* args)
 	 * analogue flag set is why the car accelerated but never turned. */
 	p->padSteer = 0;
 	p->useAnalogue = 0;
+
+	/* steer_analog: the controller (alleycat_steer.c) asked for a wheel angle; hand the engine the stick
+	 * that makes it. Emergency maneuvers (reverse burst, handbrake turn, wall brake) never set steerUse. */
+	if (gAlleycat.steerUse)
+	{
+		p->padSteer = gAlleycat.steerS;
+		p->useAnalogue = 1;
+	}
 	/* handled stays 0 for normal driving: the stock path turns the pad into
 	 * pedals and steering, which is exactly the point - we feed it a synthetic
 	 * pad. It is set to 1 only for the wall-evasion handbrake below. */

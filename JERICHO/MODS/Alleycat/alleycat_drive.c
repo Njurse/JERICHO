@@ -12,6 +12,7 @@
 void AlleycatDriveResetRun(void)
 {
 	AlleycatFeelReset();
+	AlleycatSteerReset();
 	AlleycatPadReset();
 	AlleycatSpeedReset();
 

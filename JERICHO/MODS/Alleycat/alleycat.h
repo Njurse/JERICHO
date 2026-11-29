@@ -197,6 +197,11 @@
  * the moment the car starts turning, which reads as "it steers far too slowly". */
 #define ALLEYCAT_CFG_YAW_LEAD          "yaw_lead"
 
+/* STEER ANALOG: 1 = steer proportionally through the engine's analog stick path (alleycat_steer.c):
+ * the wheel angle the path needs, held, instead of the digital bang-bang that ramps the wheel to a
+ * stop and recentres it. 0 = the digital steering (kept as the fallback and for emergency maneuvers). */
+#define ALLEYCAT_CFG_STEER_ANALOG      "steer_analog"
+
 /* STEER TRACE: log a compact line about the STEERING LOOP itself every N frames
  * (0 = off). The once-a-second drive line is too coarse to see a saw - this
  * prints the pad, the heading error, the damped error, the feeler bias, the

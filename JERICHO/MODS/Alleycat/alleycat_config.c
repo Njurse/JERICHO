@@ -47,6 +47,7 @@ void AlleycatRefreshConfig(void)
 	gAlleycat.panicLookAhead = jer_config_get_int("Alleycat", ALLEYCAT_CFG_PANIC_LOOKAHEAD, 1600);
 	gAlleycat.yawLead = jer_config_get_int("Alleycat", ALLEYCAT_CFG_YAW_LEAD, 4);
 	gAlleycat.steerTrace = jer_config_get_int("Alleycat", ALLEYCAT_CFG_STEER_TRACE, 0);
+	gAlleycat.steerAnalog = jer_config_get_int("Alleycat", ALLEYCAT_CFG_STEER_ANALOG, 1);
 	gAlleycat.aimTest = jer_config_get_int("Alleycat", ALLEYCAT_CFG_AIM_TEST, -1);
 	gAlleycat.pacePct = jer_config_get_int("Alleycat", ALLEYCAT_CFG_PACE_PCT, 25);
 	gAlleycat.topSpeed = jer_config_get_int("Alleycat", ALLEYCAT_CFG_TOP_SPEED, 255);
@@ -119,6 +120,7 @@ void AlleycatWriteConfigDefaults(void)
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_PANIC_LOOKAHEAD, gAlleycat.panicLookAhead);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_YAW_LEAD, gAlleycat.yawLead);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_STEER_TRACE, gAlleycat.steerTrace);
+	jer_config_set_int("Alleycat", ALLEYCAT_CFG_STEER_ANALOG, gAlleycat.steerAnalog);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_PACE_PCT, gAlleycat.pacePct);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_TOP_SPEED, gAlleycat.topSpeed);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_RUN_LIGHTS, gAlleycat.runLights);

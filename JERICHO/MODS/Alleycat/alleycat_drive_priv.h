@@ -26,6 +26,11 @@
 #define ALLEYCAT_ABS(v)	((v) < 0 ? -(v) : (v))
 
 
+/* ---- alleycat_steer.c: proportional steering through the engine's analog path ---- */
+
+void AlleycatSteerReset(void);
+void AlleycatSteerAnalog(CAR_DATA* car, int pred, int spd, unsigned int* pad);
+
 /* ---- alleycat_speed.c ---- */
 
 /* How far over the corner speed the car must be before the driver brakes rather
