@@ -21,6 +21,8 @@ int AlleycatDriveBuildMap(CAR_DATA* car)
 	if (gAlleycat.mapBuiltAt == gAlleycat.tick && AlleycatMapValid(&gAlleycat.map))
 		return 1;
 
+	AlleycatProbeLiftUpdate(car);
+
 	if (!AlleycatMapBuild(&gAlleycat.map, car->hd.where.t[0], car->hd.where.t[1], car->hd.where.t[2]))
 		return 0;
 

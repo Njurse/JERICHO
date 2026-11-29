@@ -49,6 +49,7 @@ void AlleycatRefreshConfig(void)
 	gAlleycat.steerTrace = jer_config_get_int("Alleycat", ALLEYCAT_CFG_STEER_TRACE, 0);
 	gAlleycat.steerAnalog = jer_config_get_int("Alleycat", ALLEYCAT_CFG_STEER_ANALOG, 1);
 	gAlleycat.feelAdv = jer_config_get_int("Alleycat", ALLEYCAT_CFG_FEEL_ADV, 1);
+	gAlleycat.probeBody = jer_config_get_int("Alleycat", ALLEYCAT_CFG_PROBE_BODY, 1);
 	gAlleycat.stuckAdv = jer_config_get_int("Alleycat", ALLEYCAT_CFG_STUCK_ADV, 1);
 	gAlleycat.recoverAdv = jer_config_get_int("Alleycat", ALLEYCAT_CFG_RECOVER_ADV, 1);
 	gAlleycat.flipRecover = jer_config_get_int("Alleycat", ALLEYCAT_CFG_FLIP_RECOVER, 1);
@@ -135,6 +136,7 @@ void AlleycatWriteConfigDefaults(void)
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_STEER_TRACE, gAlleycat.steerTrace);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_STEER_ANALOG, gAlleycat.steerAnalog);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_FEEL_ADV, gAlleycat.feelAdv);
+	jer_config_set_int("Alleycat", ALLEYCAT_CFG_PROBE_BODY, gAlleycat.probeBody);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_STUCK_ADV, gAlleycat.stuckAdv);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_RECOVER_ADV, gAlleycat.recoverAdv);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_FLIP_RECOVER, gAlleycat.flipRecover);

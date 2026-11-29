@@ -206,6 +206,7 @@
  * the wheel angle the path needs, held, instead of the digital bang-bang that ramps the wheel to a
  * stop and recentres it. 0 = the digital steering (kept as the fallback and for emergency maneuvers). */
 #define ALLEYCAT_CFG_STEER_ANALOG      "steer_analog"
+#define ALLEYCAT_CFG_PROBE_BODY        "probe_body"	/* 1 = scenery probes at the car body height (default) */
 #define ALLEYCAT_CFG_FEEL_ADV          "feel_adv"	/* 1 = feelers reach with speed + car-width probes (default) */
 #define ALLEYCAT_CFG_STUCK_ADV         "stuck_adv"	/* 1 = progress-based stuck detection (scrape/circle/no progress) */
 #define ALLEYCAT_CFG_RECOVER_ADV       "recover_adv"	/* 1 = the reverse burst checks behind it and drives out forward when it is blocked */

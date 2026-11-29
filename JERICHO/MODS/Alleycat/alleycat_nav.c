@@ -34,6 +34,9 @@
 #ifdef JER_DEV_BUILD
 
 #include "handling.h"	/* InitCarPhysics (the teleport) */
+#include "cell.h"
+#include "models.h"	/* modelpointers, GET_MODEL_DATA, MODEL flags */
+#include "event.h"	/* EventCop, event_models_active */
 #include "camera.h"	/* InitCamera */
 #include "jer_map.h"	/* jer_map_spool_to */
 #include "jer_config.h"
@@ -145,6 +148,124 @@ void AlleycatNavEvent(const char* type, int a, int b)
 /* contacts: the engine's own collision event                           */
 /* ------------------------------------------------------------------ */
 
+/* Which scenery object did the car hit? The cell objects of the 3x3 cells around the hit point and the engine's
+ * moving "event" models (objcoll.c:659-667 tests both), ranked by distance to the hit minus the model's bounding
+ * sphere. Logs the winner's model flags so the class of object the feelers miss shows up in the log. */
+static int sBoxExcess, sBoxY, sBoxYSize;
+
+/* how far (2D) the point is outside the oriented collision box `collide` of cell object `co`: <= 0 is inside.
+ * Same geometry as objcoll.c:683-715 builds for CarBuildingCollision (centre = pos + box offset rotated by
+ * matrixtable[-yang & 63], half sizes xsize = collide->zsize/2 along (sin,cos) and zsize = collide->xsize/2
+ * across, theta = (yang + box yang) * 64). */
+static int NavBoxExcess(const CELL_OBJECT* co, const COLLISION_PACKET* collide, int px, int pz)
+{
+	int yang = -co->yang & 63;
+	int bx = co->pos.vx + FIXEDH(collide->xpos * matrixtable[yang].m[0][0] + collide->zpos * matrixtable[yang].m[2][0]);
+	int bz = co->pos.vz + FIXEDH(collide->xpos * matrixtable[yang].m[0][2] + collide->zpos * matrixtable[yang].m[2][2]);
+	int theta = ((co->yang + collide->yang) * 64) & 0xfff;
+	int dx = px - bx, dz = pz - bz;
+	int u = FIXEDH(dx * RSIN(theta) + dz * RCOS(theta));
+	int v = FIXEDH(dx * RCOS(theta) - dz * RSIN(theta));
+	int eu = (u < 0 ? -u : u) - (collide->zsize >> 1);
+	int ev = (v < 0 ? -v : v) - (collide->xsize >> 1);
+
+	return eu > ev ? eu : ev;
+}
+
+static CAR_DATA* sGateCar;
+
+/* the engine's vertical gate (bcollide.c:681-695): |car box y + building y| <= height/2 + car box height/2 */
+static int NavHeightGate(int boxY, int boxH)
+{
+	int d = sGateCar->hd.oBox.location.vy + boxY;
+
+	if (d < 0)
+		d = -d;
+
+	return d <= (boxH >> 1) + (sGateCar->hd.oBox.length[1] >> 1);
+}
+
+static void NavIdentifyHit(VECTOR* hp, int* typeOut, int* flagsOut, int* shapeOut, int* distOut, int* nbOut, int* eventOut, int* cellOut)
+{
+	int cx = (hp->vx + units_across_halved) / MAP_CELL_SIZE;
+	int cz = (hp->vz + units_down_halved) / MAP_CELL_SIZE;
+	int dx, dz, i, k, best = 0x7fffffff;
+
+	sGateCar = NavCar();
+	*typeOut = -1; *flagsOut = 0; *shapeOut = 0; *distOut = 0; *nbOut = 0; *eventOut = 0; *cellOut = 0;
+	sBoxExcess = 0; sBoxY = 0; sBoxYSize = 0;
+
+	for (dz = -1; dz <= 1; dz++)
+	{
+		for (dx = -1; dx <= 1; dx++)
+		{
+			CELL_ITERATOR ci;
+			PACKED_CELL_OBJECT* ppco;
+
+			for (ppco = GetFirstPackedCop(cx + dx, cz + dz, &ci, 0); ppco != NULL; ppco = GetNextPackedCop(&ci))
+			{
+				int type = (ppco->value >> 6) | ((ppco->pos.vy & 1) << 10);
+				MODEL* m = modelpointers[type];
+				CELL_OBJECT co;
+				COLLISION_PACKET* collide;
+				int nb;
+
+				if (m == NULL || m->collision_block <= 0)
+					continue;
+
+				nb = *GET_MODEL_DATA(int, m, collision_block);
+				QuickUnpackCellObject(ppco, &ci.nearCell, &co);
+				collide = GET_MODEL_DATA_OFS(COLLISION_PACKET, m, collision_block, sizeof(int));
+
+				for (k = 0; k < nb; k++, collide++)
+				{
+					int ex = NavBoxExcess(&co, collide, hp->vx, hp->vz);
+
+					if (!NavHeightGate(co.pos.vy + collide->ypos, collide->ysize))
+						continue;
+
+					if (ex < best)
+					{
+						best = ex;
+						*typeOut = type; *flagsOut = m->flags2; *shapeOut = m->shape_flags;
+						*distOut = ex; *nbOut = nb; *eventOut = 0; *cellOut = (dx + 1) + (dz + 1) * 3;
+						sBoxY = co.pos.vy + collide->ypos; sBoxYSize = collide->ysize;
+					}
+				}
+			}
+		}
+	}
+
+	for (i = 0; i < event_models_active; i++)
+	{
+		MODEL* m = modelpointers[EventCop[i].type];
+		COLLISION_PACKET* collide;
+		int nb;
+
+		if (m == NULL || m->collision_block <= 0)
+			continue;
+
+		nb = *GET_MODEL_DATA(int, m, collision_block);
+		collide = GET_MODEL_DATA_OFS(COLLISION_PACKET, m, collision_block, sizeof(int));
+
+		for (k = 0; k < nb; k++, collide++)
+		{
+			int ex = NavBoxExcess(&EventCop[i], collide, hp->vx, hp->vz);
+
+			if (!NavHeightGate(EventCop[i].pos.vy + collide->ypos, collide->ysize))
+				continue;
+
+			if (ex < best)
+			{
+				best = ex;
+				*typeOut = EventCop[i].type; *flagsOut = m->flags2; *shapeOut = m->shape_flags;
+				*distOut = ex; *nbOut = nb; *eventOut = 1; *cellOut = 4;
+				sBoxY = EventCop[i].pos.vy + collide->ypos; sBoxYSize = collide->ysize;
+			}
+		}
+	}
+}
+
 static int NavOnCollision(void* userdata, void* args)
 {
 	JER_ARGS_COLLISION* c = (JER_ARGS_COLLISION*)args;
@@ -177,17 +298,37 @@ static int NavOnCollision(void* userdata, void* args)
 			int dx = hp->vx - car->hd.where.t[0], dz = hp->vz - car->hd.where.t[2];
 			int rel = ((ratan2(dx, dz) - car->hd.direction + 2048) & 0xfff) - 2048;
 			int nrel = ((ratan2(nv->vx, nv->vz) - car->hd.direction + 2048) & 0xfff) - 2048;
-			int blind;
+			int blind, mhc, mhh;
 
 			probe.vx = hp->vx;
 			probe.vy = hp->vy;
 			probe.vz = hp->vz;
 			blind = CellEmpty(&probe, 150) && !AlleycatMapCellHasSmashable(&probe, 150);
+			probe.vy = MapHeight(&probe);
+			blind |= (CellEmpty(&probe, 150) ? 2 : 0);
+			probe.vy = car->hd.oBox.location.vy;
+			blind |= (CellEmpty(&probe, 150) ? 4 : 0);
+			{
+				VECTOR cp0, hp0;
+				cp0.vx = car->hd.where.t[0]; cp0.vz = car->hd.where.t[2]; cp0.vy = 0; cp0.vy = MapHeight(&cp0);
+				hp0.vx = hp->vx; hp0.vz = hp->vz; hp0.vy = 0; hp0.vy = MapHeight(&hp0);
+				mhc = cp0.vy; mhh = hp0.vy;
+				probe.vy = car->hd.oBox.location.vy + (hp0.vy - cp0.vy);
+				blind |= (CellEmpty(&probe, 150) ? 8 : 0);
+				probe.vy = car->hd.oBox.location.vy - (hp0.vy - cp0.vy);
+				blind |= (CellEmpty(&probe, 150) ? 16 : 0);
+			}
 
-			gAlleycat.ctx->jer_log(gAlleycat.ctx,
-				"[AcNavEvt] t=%d rt=%d type=contact_geo rel=%d dist=%d nrel=%d blind=%d spd=%d hit=%d\n",
-				gAlleycat.tick, sRoute, rel, NavIsqrt64(AlleycatDist2(hp->vx, hp->vz, car->hd.where.t[0], car->hd.where.t[2])),
-				nrel, blind, car->hd.speed, c->howHard);
+			{
+				int mt, mf, ms, md, mn, me, mc;
+
+				NavIdentifyHit(hp, &mt, &mf, &ms, &md, &mn, &me, &mc);
+
+				gAlleycat.ctx->jer_log(gAlleycat.ctx,
+					"[AcNavEvt] t=%d rt=%d type=contact_geo rel=%d dist=%d nrel=%d blind=%d spd=%d hit=%d mtype=%d mflags=%x mshape=%x mexcess=%d mboxes=%d mevent=%d mcell=%d hy=%d cy=%d boxy=%d boxh=%d evn=%d cby=%d cbh=%d mhc=%d mhh=%d\n",
+					gAlleycat.tick, sRoute, rel, NavIsqrt64(AlleycatDist2(hp->vx, hp->vz, car->hd.where.t[0], car->hd.where.t[2])),
+					nrel, blind, car->hd.speed, c->howHard, mt, mf, ms, md, mn, me, mc, hp->vy, car->hd.where.t[1], sBoxY, sBoxYSize, event_models_active, car->hd.oBox.location.vy, car->hd.oBox.length[1], mhc, mhh);
+			}
 		}
 	}
 

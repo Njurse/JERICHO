@@ -65,6 +65,7 @@ int  AlleycatCarAhead(CAR_DATA* car, long long* dist2Out, int* relOut);
 int  AlleycatFeelClear(CAR_DATA* car, int off, int dist, int radius);
 int  AlleycatFeelers(CAR_DATA* car, int* frontBlocked);
 int  AlleycatRearClear(CAR_DATA* car);
+void AlleycatProbeLiftUpdate(CAR_DATA* car);	/* sets gAlleycatProbeLift: probes at the car body's height */
 int  AlleycatFeelClearAbeam(CAR_DATA* car, int fwd, int lat, int radius);	/* straight ahead (fwd, - = behind), lat to the right */
 int  AlleycatBiasSlew(int want);
 void AlleycatFeelReset(void);

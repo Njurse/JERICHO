@@ -83,6 +83,12 @@ typedef struct ALLEYCAT_MAP
  * sample, 0 when it was not (frontend, loading screen, between levels). */
 int  AlleycatMapBuild(ALLEYCAT_MAP* map, int x, int y, int z);
 
+/* How far above the ground the scenery probes are held. CellEmpty's vertical gate (objcoll.c:~100) is
+ * `ysize/2 > |probe y + box y|` with box y negative up, so a probe AT the ground sits on the bottom face of every
+ * ground-standing object and fails it; the engine collides with the car BODY (bcollide.c:681-695, car box y =
+ * t[1]+~85). Set per frame from the car (AlleycatProbeLiftUpdate); 0 = old behaviour. */
+extern int gAlleycatProbeLift;
+
 int  AlleycatMapValid(const ALLEYCAT_MAP* map);
 int  AlleycatMapBlocked(const ALLEYCAT_MAP* map, int ix, int iz);
 int  AlleycatMapRoad(const ALLEYCAT_MAP* map, int ix, int iz);

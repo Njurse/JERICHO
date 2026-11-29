@@ -113,6 +113,25 @@ int AlleycatCarAhead(CAR_DATA* car, long long* dist2Out, int* relOut)
  * so a street with walls both sides cancels out and only a genuine drift toward
  * one is corrected. */
 
+/* The car box's height above the local ground (bcollide.c:681 compares oBox.location.vy; collision boxes sit at
+ * negative y, so the matching probe y is ground + this). */
+void AlleycatProbeLiftUpdate(CAR_DATA* car)
+{
+	VECTOR g;
+
+	if (!gAlleycat.probeBody || car == NULL)
+	{
+		gAlleycatProbeLift = 0;
+		return;
+	}
+
+	g.vx = car->hd.where.t[0];
+	g.vz = car->hd.where.t[2];
+	g.vy = 0;
+	g.vy = MapHeight(&g);
+	gAlleycatProbeLift = car->hd.oBox.location.vy - g.vy;
+}
+
 int AlleycatFeelClear(CAR_DATA* car, int off, int dist, int radius)
 {
 	int dir = (car->hd.direction + off) & 0xfff;
@@ -128,7 +147,7 @@ int AlleycatFeelClear(CAR_DATA* car, int off, int dist, int radius)
 	    v.vz + units_down_halved < 0 || v.vz - units_down_halved >= 0)
 		return 0;
 
-	v.vy = MapHeight(&v);	/* probe at the ground THERE, not at our own height */
+	v.vy = MapHeight(&v) + gAlleycatProbeLift;	/* the ground THERE, lifted to body height */
 
 	if (!CellEmpty(&v, radius))
 		return 0;
@@ -196,7 +215,7 @@ int AlleycatFeelClearAbeam(CAR_DATA* car, int fwd, int lat, int radius)
 	    v.vz + units_down_halved < 0 || v.vz - units_down_halved >= 0)
 		return 0;
 
-	v.vy = MapHeight(&v);
+	v.vy = MapHeight(&v) + gAlleycatProbeLift;
 
 	if (!CellEmpty(&v, radius))
 		return 0;
@@ -232,6 +251,8 @@ static int AlleycatFeelReach(int base, int spd)
 
 int AlleycatFeelers(CAR_DATA* car, int* frontBlocked)
 {
+	AlleycatProbeLiftUpdate(car);
+
 	int bias = 0;
 	int spd = car->hd.speed < 0 ? -car->hd.speed : car->hd.speed;
 

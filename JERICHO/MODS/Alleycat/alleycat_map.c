@@ -176,6 +176,8 @@ int AlleycatMapCellHasSmashable(VECTOR* p, int radius)
 	return 0;
 }
 
+int gAlleycatProbeLift = 0;
+
 int AlleycatMapBuild(ALLEYCAT_MAP* map, int x, int y, int z)
 {
 	int ix, iz;
@@ -216,6 +218,7 @@ int AlleycatMapBuild(ALLEYCAT_MAP* map, int x, int y, int z)
 			int wz = map->originZ + iz * ALLEYCAT_MAP_STEP;
 			unsigned char f = 0;
 			VECTOR v;
+			int groundY = 0;
 
 			v.vx = wx;
 			v.vz = wz;
@@ -234,6 +237,8 @@ int AlleycatMapBuild(ALLEYCAT_MAP* map, int x, int y, int z)
 			else
 			{
 				v.vy = MapHeight(&v);	/* probe at the ground there, not at our height */
+				groundY = v.vy;
+				v.vy += gAlleycatProbeLift;
 
 				/* BOTH scenery tests: the engine's own, and the same one with the
 				 * smashables it skips (posts, fencing, chairs) put back. A car has to
@@ -242,7 +247,7 @@ int AlleycatMapBuild(ALLEYCAT_MAP* map, int x, int y, int z)
 				if (!CellEmpty(&v, ALLEYCAT_MAP_RADIUS) || AlleycatMapCellHasSmashable(&v, ALLEYCAT_MAP_RADIUS))
 					f |= ALLEYCAT_MAP_BLOCKED;
 
-				if (!(f & ALLEYCAT_MAP_BLOCKED) && JerRoadAt(wx, v.vy, wz))
+				if (!(f & ALLEYCAT_MAP_BLOCKED) && JerRoadAt(wx, groundY, wz))
 					f |= ALLEYCAT_MAP_ROAD;
 			}
 
