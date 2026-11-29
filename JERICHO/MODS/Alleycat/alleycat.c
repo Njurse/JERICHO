@@ -138,6 +138,7 @@ static int AlleycatOnCarPad(void* userdata, void* args)
 	}
 
 	AlleycatTraceSteer(car, inPad, pad);
+	AlleycatNavTick(car, inPad, pad);
 
 	return JER_RESULT_CONTINUE;
 }
@@ -190,6 +191,10 @@ static int AlleycatOnFrame(void* userdata, void* args)
 		gAlleycat.dumpRequested = 0;
 	}
 
+	/* dev only: the nav log, the fixed-route suite, the one-shot destination */
+	if (gAlleycat.enabled)
+		AlleycatNavFrame();
+
 	/* the state line (on change only) and the HUD corner */
 	AlleycatLogState("drive");
 	AlleycatHudUpdate();
@@ -231,6 +236,7 @@ static int AlleycatOnGameStart(void* userdata, void* args)
 	AlleycatBehaviorResetRun();
 	gAlleycat.roadBuilt = 0;
 	AlleycatHudClear();
+	AlleycatNavReset();
 
 	gAlleycat.ctx->jer_log(gAlleycat.ctx, "[Alleycat] run seed = %u\n", seed);
 
@@ -271,6 +277,7 @@ JER_MODULE_ENTRY(jer_module_Alleycat_entry)(JERICHO_CONTEXT* ctx)
 	ctx->jer_register_hook(ctx, JER_EVENT_GET_BUDDHA, AlleycatOnGetBuddha, &gAlleycat, 0);
 	ctx->jer_register_hook(ctx, JER_EVENT_DRAW_WORLD, AlleycatOnDrawWorld, &gAlleycat, 0);
 	AlleycatMapPickRegister(ctx);
+	AlleycatNavRegister(ctx);
 
 	ctx->jer_log(ctx, "[Alleycat] registered - enabled=%d mode=%d (%s) immune=%d pace=%d pct\n",
 		gAlleycat.enabled, gAlleycat.mode, AlleycatBehaviorName(gAlleycat.mode), gAlleycat.immune, gAlleycat.pacePct);

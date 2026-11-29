@@ -222,11 +222,23 @@ typedef struct ALLEYCAT_STATE
 	int	evadeCopDist;		/* last frame: distance to the nearest cop (clamped), 0 = none */
 
 	int	mapBuiltAt;		/* tick of the last occupancy build (one per frame) */
+
+	/* what the last driving frame saw and did, for the dev instrumentation
+	 * (alleycat_nav.c) and the steering controller (alleycat_pad.c) */
+	int	feelMask;		/* feelers that read blocked: bit0 +512, bit1 +256, bit2 -256, bit3 -512, bit4 nose */
+	int	aheadDist;		/* distance to the traffic car ahead (world units), -1 = none */
+	int	phase;			/* 0 driving, 1 reverse burst, 2 handbrake turn, 3 wall brake */
+	int	steerAnalog;		/* config steer_analog: 1 = proportional steering through the engine's analog path */
+	int	steerUse;		/* this frame: the CAR_PAD hook should apply steerS as the analog stick */
+	int	steerS;			/* analog stick value (-127..127) the controller asked for */
+	int	steerW;			/* the front wheel angle the controller asked for (wheel_angle units) */
 } ALLEYCAT_STATE;
 
 /* One instance, defined in alleycat.c, shared by every engine-side file. The game
  * loop is single-threaded, so a plain global is the honest representation. */
 extern ALLEYCAT_STATE gAlleycat;
+
+#include "alleycat_nav.h"
 
 /* ------------------------------------------------------------------ */
 /* shared helpers                                                       */

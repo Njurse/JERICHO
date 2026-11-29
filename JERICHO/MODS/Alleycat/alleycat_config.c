@@ -94,6 +94,8 @@ void AlleycatRefreshConfig(void)
 		AlleycatMenuForceOpen();
 		jer_config_set_int("Alleycat", ALLEYCAT_CFG_MENU_OPEN, 0);
 	}
+
+	AlleycatNavRefreshConfig();
 }
 
 void AlleycatWriteConfigDefaults(void)

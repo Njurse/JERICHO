@@ -208,6 +208,11 @@ void AlleycatHudUpdate(void)
 	else
 		snprintf(line[3], sizeof(line[3]), "Grip %d%%  (car %d%%)", gAlleycat.gripPct, gAlleycat.gripLearned);
 
+#ifdef JER_DEV_BUILD
+	if (AlleycatNavHudOn())
+		AlleycatNavHudLines(line);	/* dev: the nav numbers in place of the drive readout */
+#endif
+
 	AlleycatHudLine(0, line[0], r, g, b);
 	if (gAlleycat.tractionLift != 0)
 		AlleycatHudLine(1, line[1], 255, 200, 80);	/* amber: lifting for grip */

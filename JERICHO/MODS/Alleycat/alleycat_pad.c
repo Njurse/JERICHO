@@ -55,6 +55,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	gAlleycat.wantHandbrake = 0;
 	gAlleycat.slipSteer = 0;
 	gAlleycat.tractionLift = 0;
+	gAlleycat.phase = 0;
 
 	/* adapt the grip budget to what this car has just shown it can do */
 	AlleycatGripLearn(car);
@@ -72,6 +73,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	 * it goes around rather than into it; the brake in the pedal section below is
 	 * the backstop for when there is no room to go around at all. */
 	ahead = AlleycatCarAhead(car, &aheadD2, &aheadRel);
+	gAlleycat.aheadDist = (ahead != ALLEYCAT_AHEAD_NONE && aheadD2 >= 0) ? (int)sqrt((double)aheadD2) : -1;
 
 	if (ahead != ALLEYCAT_AHEAD_NONE)
 	{
@@ -123,12 +125,15 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		/* back up, steering so the NOSE swings toward the aim (the bit is
 		 * inverted because we are reversing - see ALLEYCAT_RECOVER_FRAMES) */
 		gAlleycat.recoverFrames = sRecoverFrames;
+		gAlleycat.phase = 1;
 
 		return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
 	}
 
 	if (sStuckFrames >= ALLEYCAT_STUCK_FRAMES)
 	{
+		AlleycatNavEvent("stuck", sStuckFrames, 0);
+		gAlleycat.phase = 1;
 		sStuckFrames = 0;
 		sRecoverFrames = ALLEYCAT_RECOVER_FRAMES;
 
@@ -157,6 +162,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		int leftClear = AlleycatFeelClear(car, -512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
 
 		gAlleycat.wantHandbrake = 1;
+		gAlleycat.phase = 2;
 		pad = 0;	/* a handbrake turn drives no throttle */
 
 		/* turn toward whichever side is open; if neither clearly is, toward the
@@ -184,6 +190,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		int leftClear = AlleycatFeelClear(car, -512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
 
 		pad = 0;
+		gAlleycat.phase = 3;
 
 		if (rightClear && !leftClear)
 			pad |= CAR_PAD_RIGHT;
@@ -205,7 +212,9 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	 * grinds along the wall. */
 	if (spd < 15 && !AlleycatFeelClear(car, 0, 480, ALLEYCAT_FEEL_RADIUS_NOSE))
 	{
+		AlleycatNavEvent("recover", 1, 0);
 		sRecoverFrames = ALLEYCAT_RECOVER_FRAMES;
+		gAlleycat.phase = 1;
 		gAlleycat.lastSteerDir = 0;
 
 		return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);

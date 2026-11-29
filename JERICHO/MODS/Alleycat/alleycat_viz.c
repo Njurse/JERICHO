@@ -24,6 +24,7 @@
 #include "alleycat_behavior.h"
 
 #include "jer_events.h"
+#include "dr2math.h"	/* RSIN, RCOS (the dev nav overlay) */
 
 /* the engine's depth-sorted world line (DebugOverlay.cpp, always linked) */
 extern void Debug_AddLineDepth(VECTOR& pointA, VECTOR& pointB, CVECTOR& color);
@@ -151,6 +152,74 @@ static void AlleycatDrawPath(CAR_DATA* car)
 		 gAlleycat.aimX, y, gAlleycat.aimZ, cAim);
 }
 
+#ifdef JER_DEV_BUILD
+/* ---- dev: the navigation numbers, drawn (nav_viz 1) -------------------
+ * feeler rays (red = read blocked, green = clear; the same offsets and ranges as
+ * AlleycatFeelers), the car's heading, the cross-track line to the nearest point on the
+ * plan, and the Drive-to destination. Reads gAlleycat.feelMask, so it shows what the
+ * driver saw, not a second opinion. */
+static void AlleycatDrawNav(CAR_DATA* car)
+{
+	static const int off[5] = { 512, 256, -256, -512, 0 };
+	static const int len[5] = { 900, 1200, 1200, 900, 800 };
+	CVECTOR cClear = { 60, 220, 60 }, cHit = { 255, 40, 40 };
+	CVECTOR cHead = { 240, 240, 240 }, cXtk = { 255, 60, 255 }, cDest = { 40, 220, 255 };
+	int cx = car->hd.where.t[0], cz = car->hd.where.t[2];
+	int y = car->hd.where.t[1] + 90;
+	int dir = car->hd.direction;
+	int k;
+
+	for (k = 0; k < 5; k++)
+	{
+		int a = (dir + off[k]) & 0xfff;
+
+		AlleycatSeg(cx, y, cz, cx + (RSIN(a) * len[k]) / 4096, y, cz + (RCOS(a) * len[k]) / 4096,
+			(gAlleycat.feelMask & (1 << k)) ? cHit : cClear);
+	}
+
+	AlleycatSeg(cx, y + 20, cz, cx + (RSIN(dir) * 1800) / 4096, y + 20, cz + (RCOS(dir) * 1800) / 4096, cHead);
+
+	/* cross-track: the closest point on any plan segment */
+	if (gAlleycat.havePlan && gAlleycat.path.waypoints >= 2)
+	{
+		long long best = -1;
+		int bx = 0, bz = 0;
+
+		for (k = 1; k < gAlleycat.path.waypoints; k++)
+		{
+			long long ax = gAlleycat.path.wx[k - 1], az = gAlleycat.path.wz[k - 1];
+			long long ex = gAlleycat.path.wx[k] - ax, ez = gAlleycat.path.wz[k] - az;
+			long long len2 = ex * ex + ez * ez, t, px, pz, d2;
+
+			if (len2 <= 0)
+				continue;
+
+			t = ((cx - ax) * ex + (cz - az) * ez) * 1024 / len2;
+
+			if (t < 0) t = 0;
+			if (t > 1024) t = 1024;
+
+			px = ax + ex * t / 1024;
+			pz = az + ez * t / 1024;
+			d2 = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+
+			if (best < 0 || d2 < best)
+			{
+				best = d2;
+				bx = (int)px;
+				bz = (int)pz;
+			}
+		}
+
+		if (best >= 0)
+			AlleycatSeg(cx, y, cz, bx, y, bz, cXtk);
+	}
+
+	if (gAlleycat.destSet)
+		AlleycatCross(gAlleycat.destX, gAlleycat.map.centreY + 120, gAlleycat.destZ, 700, cDest);
+}
+#endif
+
 /* ---- the hook ------------------------------------------------------ */
 
 int AlleycatOnDrawWorld(void* userdata, void* args)
@@ -178,6 +247,11 @@ int AlleycatOnDrawWorld(void* userdata, void* args)
 
 	if (gAlleycat.vizPath && gAlleycat.havePlan)
 		AlleycatDrawPath(car);
+
+#ifdef JER_DEV_BUILD
+	if (AlleycatNavVizOn())
+		AlleycatDrawNav(car);
+#endif
 
 	return JER_RESULT_CONTINUE;
 }

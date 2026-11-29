@@ -204,6 +204,29 @@
  * that shows the engine yanking the wheel to centre between corrections. */
 #define ALLEYCAT_CFG_STEER_TRACE       "steer_trace"
 
+/* DEV INSTRUMENTATION (Release_dev only; alleycat_nav.c). All off by default.
+ *   nav_log N        one "[AcNav]" CSV row every N driven frames (0 = off); events always log
+ *   nav_viz 1        overlay: feeler rays, heading, cross-track line, destination cross
+ *   nav_hud 1        HUD slots 6-9 show the nav numbers (needs viz_hud 1)
+ *   dest_set 1       one-shot: Drive to (dest_x, dest_z); the module clears it
+ *   test_routes N    a fixed seeded suite of N road-graph routes (teleport, Drive to, summary)
+ *   test_seed, test_min, test_max (world units between a route's ends), test_timeout (seconds),
+ *   test_delay (frames after level start before the first route). For a 7x faster suite
+ *   set the environment variable JERICHO_FF_LATCH=1 when launching (the engine's own test latch).  */
+#define ALLEYCAT_CFG_NAV_LOG           "nav_log"
+#define ALLEYCAT_CFG_NAV_VIZ           "nav_viz"
+#define ALLEYCAT_CFG_NAV_HUD           "nav_hud"
+#define ALLEYCAT_CFG_DEST_SET          "dest_set"
+#define ALLEYCAT_CFG_DEST_X            "dest_x"
+#define ALLEYCAT_CFG_DEST_Z            "dest_z"
+#define ALLEYCAT_CFG_TEST_ROUTES       "test_routes"
+#define ALLEYCAT_CFG_TEST_SEED         "test_seed"
+#define ALLEYCAT_CFG_TEST_MIN          "test_min"
+#define ALLEYCAT_CFG_TEST_MAX          "test_max"
+#define ALLEYCAT_CFG_TEST_TIMEOUT      "test_timeout"
+#define ALLEYCAT_CFG_TEST_DELAY        "test_delay"
+#define ALLEYCAT_CFG_TEST_EXIT         "test_exit"	/* 1 (default) = leave the game when the suite is done */
+
 /* WHEELSPIN launch: while panicking (running from the police), get off the line
  * with the engine's wheelspin (the Circle bind) rather than plain throttle - it
  * applies maximum thrust regardless of the pedal. It also starves the rear tyre

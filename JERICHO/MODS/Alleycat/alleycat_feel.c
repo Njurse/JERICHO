@@ -165,12 +165,14 @@ static int AlleycatFeelBlocked(int which, int clear)
 	if (!clear)
 	{
 		sFeelHold[which] = ALLEYCAT_FEEL_HOLD;
+		gAlleycat.feelMask |= 1 << which;
 		return 1;
 	}
 
 	if (sFeelHold[which] > 0)
 	{
 		sFeelHold[which]--;
+		gAlleycat.feelMask |= 1 << which;
 		return 1;
 	}
 
@@ -182,6 +184,7 @@ int AlleycatFeelers(CAR_DATA* car, int* frontBlocked)
 	int bias = 0;
 
 	*frontBlocked = 0;
+	gAlleycat.feelMask = 0;
 
 	/* left feelers push right (negative), right feelers push left (positive) */
 	if (AlleycatFeelBlocked(0, AlleycatFeelClear(car, 512, 900, ALLEYCAT_FEEL_RADIUS_SIDE)))	bias -= 300;
