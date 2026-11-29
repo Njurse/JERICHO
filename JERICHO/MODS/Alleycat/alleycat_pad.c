@@ -36,6 +36,44 @@ static int sStuckFrames;
 static int sRecoverFrames;
 static int sHasMoved;	/* only start counting "stuck" once the car has driven */
 
+/* COMMITMENT. Three emergency manoeuvres pick a turn side from what the feelers
+ * see THAT FRAME, and at a building corner the feelers alternate frame to frame -
+ * so the car swung one way, then the other, and ended up spun across the street.
+ * A side, once chosen, is now held for ALLEYCAT_TURN_COMMIT frames (a wall turn)
+ * or for the whole reverse burst. */
+#define ALLEYCAT_TURN_COMMIT	14
+#define ALLEYCAT_RECOVER_MIN	12	/* a burst may end early after this, once it points the right way */
+
+static int sTurnFrames;		/* >0: the wall-turn side below is held */
+static unsigned int sTurnPad;
+static unsigned int sRecoverPad;	/* the steer bit held for the reverse burst */
+
+static unsigned int AlleycatTurnSide(int diff, int rightClear, int leftClear)
+{
+	if (sTurnFrames <= 0)
+	{
+		if (rightClear && !leftClear)
+			sTurnPad = CAR_PAD_RIGHT;
+		else if (leftClear && !rightClear)
+			sTurnPad = CAR_PAD_LEFT;
+		else
+			sTurnPad = (diff > 0) ? CAR_PAD_RIGHT : CAR_PAD_LEFT;
+
+		sTurnFrames = ALLEYCAT_TURN_COMMIT;
+	}
+
+	return sTurnPad;
+}
+
+/* the steer bit for a reverse burst: inverted (see above), and chosen ONCE */
+static unsigned int AlleycatStartRecover(int diff)
+{
+	sRecoverFrames = ALLEYCAT_RECOVER_FRAMES;
+	sRecoverPad = (diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT;
+
+	return CAR_PAD_BRAKE | sRecoverPad;
+}
+
 static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 {
 	int dx = aimX - car->hd.where.t[0];
@@ -102,6 +140,9 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	if (spd < 0)
 		spd = -spd;
 
+	if (sTurnFrames > 0)
+		sTurnFrames--;
+
 	/* --- stuck detection and the reverse burst it triggers --- */
 	if (spd >= 15)
 	{
@@ -121,16 +162,23 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		sRecoverFrames--;
 
 		/* back up, steering so the NOSE swings toward the aim (the bit is
-		 * inverted because we are reversing - see ALLEYCAT_RECOVER_FRAMES) */
+		 * inverted because we are reversing - see ALLEYCAT_RECOVER_FRAMES) on the
+		 * side chosen when the burst began. Once it has backed far enough to point
+		 * roughly at the aim with the nose open, stop: more reverse only backs it
+		 * into whatever is behind. */
+		if (ALLEYCAT_RECOVER_FRAMES - sRecoverFrames >= ALLEYCAT_RECOVER_MIN && ALLEYCAT_ABS(diff) < 256 &&
+		    AlleycatFeelClear(car, 0, 900, ALLEYCAT_FEEL_RADIUS_NOSE))
+			sRecoverFrames = 0;
+
 		gAlleycat.recoverFrames = sRecoverFrames;
 
-		return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
+		if (sRecoverFrames > 0)
+			return CAR_PAD_BRAKE | sRecoverPad;
 	}
 
 	if (sStuckFrames >= ALLEYCAT_STUCK_FRAMES)
 	{
 		sStuckFrames = 0;
-		sRecoverFrames = ALLEYCAT_RECOVER_FRAMES;
 
 		gAlleycat.stuckFrames = 0;
 		gAlleycat.recoverFrames = sRecoverFrames;
@@ -143,7 +191,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		gAlleycat.forceNewGoal = 1;
 		gAlleycat.reposition = 1;
 
-		return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
+		return AlleycatStartRecover(diff);
 	}
 
 	/* --- wall evasion: a tight handbrake turn when the nose gets close -----
@@ -151,7 +199,9 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	 * g_PlayerControlMode on that bit's press edge (manual -> traffic -> cop ->
 	 * lead), which would hand the car to the engine's AI. The CAR_PAD hook's
 	 * handled path sets cp->handbrake directly, so the mode is never touched. */
-	if (spd > 12 && spd <= gAlleycat.handbrakeMax && !AlleycatFeelClear(car, 0, 1100, ALLEYCAT_FEEL_RADIUS_NOSE))
+	/* the wall has to be CLOSE for the speed (a corner passing at the edge of the
+	 * feeler at walking pace is not worth a handbrake turn) */
+	if (spd > 12 && spd <= gAlleycat.handbrakeMax && !AlleycatFeelClear(car, 0, 500 + spd * 8, ALLEYCAT_FEEL_RADIUS_NOSE))
 	{
 		int rightClear = AlleycatFeelClear(car, 512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
 		int leftClear = AlleycatFeelClear(car, -512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
@@ -160,13 +210,8 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		pad = 0;	/* a handbrake turn drives no throttle */
 
 		/* turn toward whichever side is open; if neither clearly is, toward the
-		 * aim */
-		if (rightClear && !leftClear)
-			pad |= CAR_PAD_RIGHT;
-		else if (leftClear && !rightClear)
-			pad |= CAR_PAD_LEFT;
-		else
-			pad |= (diff > 0) ? CAR_PAD_RIGHT : CAR_PAD_LEFT;
+		 * aim - and stay with that side for a moment */
+		pad |= AlleycatTurnSide(diff, rightClear, leftClear);
 
 		gAlleycat.lastSteerDir = 0;
 
@@ -183,14 +228,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		int rightClear = AlleycatFeelClear(car, 512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
 		int leftClear = AlleycatFeelClear(car, -512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
 
-		pad = 0;
-
-		if (rightClear && !leftClear)
-			pad |= CAR_PAD_RIGHT;
-		else if (leftClear && !rightClear)
-			pad |= CAR_PAD_LEFT;
-		else
-			pad |= (diff > 0) ? CAR_PAD_RIGHT : CAR_PAD_LEFT;
+		pad = AlleycatTurnSide(diff, rightClear, leftClear);
 
 		if (ALLEYCAT_ABS(gAlleycat.carState.slip) < gAlleycat.slipLift * 3 / 2)
 			pad |= CAR_PAD_BRAKE;
@@ -205,10 +243,9 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	 * grinds along the wall. */
 	if (spd < 15 && !AlleycatFeelClear(car, 0, 480, ALLEYCAT_FEEL_RADIUS_NOSE))
 	{
-		sRecoverFrames = ALLEYCAT_RECOVER_FRAMES;
 		gAlleycat.lastSteerDir = 0;
 
-		return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
+		return AlleycatStartRecover(diff);
 	}
 
 	/* --- speed: brake into the corner, power out of it --------------------
@@ -412,6 +449,7 @@ void AlleycatPadReset(void)
 {
 	sStuckFrames = 0;
 	sRecoverFrames = 0;
+	sTurnFrames = 0;
 	sHasMoved = 0;
 
 	gAlleycat.lastSteerDir = 0;
