@@ -113,6 +113,9 @@ int AlleycatGripPct(void)
 /* the corner model                                                     */
 /* ------------------------------------------------------------------ */
 
+#define ALLEYCAT_CORNER_SPAN_CAP	1600	/* world units of leg that count toward a corner's radius */
+#define ALLEYCAT_BRAKE_LEAD		400	/* world units of reaction + brake ramp before braking bites */
+
 /* The speed that keeps the car inside the lateral-g budget through a corner of
  * radius r. corner_g folds the grip and the unit conversions into one knob:
  * bigger = the car carries more speed through the same curve. The budget is the
@@ -149,8 +152,24 @@ int AlleycatCornerSpeed(int turn, int span, int dist)
 	if (turnRad < 0.02)
 		return gAlleycat.topSpeed;
 
+	/* The radius is what the CAR can turn on, not how far apart the waypoints are:
+	 * a 90-degree junction turn between two long legs is still a junction-wide
+	 * turn, and span/turn called it a sweeping 3,800-unit bend - so the car never
+	 * lifted for an intersection. Capping the span keeps a long leg from relaxing a
+	 * sharp corner; gentle bends (a small turn) are barely affected. */
+	if (span > ALLEYCAT_CORNER_SPAN_CAP)
+		span = ALLEYCAT_CORNER_SPAN_CAP;
+
 	r = (int)((double)span / turnRad);
 	vCorner = AlleycatSpeedForRadius(r);
+
+	/* braking distance: the brake is PULSED (two frames in three, see the traction
+	 * code) and takes a moment to bite, so the usable distance is shorter than the
+	 * gap to the corner */
+	dist = dist * 2 / 3 - ALLEYCAT_BRAKE_LEAD;
+
+	if (dist < 0)
+		dist = 0;
 
 	vNow = (int)sqrt((double)vCorner * (double)vCorner + 2.0 * (double)gAlleycat.brakeG * (double)dist);
 
