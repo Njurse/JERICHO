@@ -28,6 +28,39 @@
 
 static int sLastX, sLastZ;	/* the destination the plan was last made for */
 
+/* A far destination is clamped to the window's rim, which is arbitrary ground: a
+ * pavement, a building face. Steering for that sends the car off the streets for
+ * no reason, so the rim goal moves to the nearest ROAD sample close to it. Only a
+ * nudge (ALLEYCAT_DT_RIM_REACH samples): with no road near, open ground stays. */
+#define ALLEYCAT_DT_RIM_REACH	6
+
+static void AlleycatGoalToRoad(int* x, int* z)
+{
+	int cx, cz, dx, dz, best = -1, bx = *x, bz = *z;
+
+	if (!AlleycatMapValid(&gAlleycat.map) || !AlleycatMapSampleIndex(&gAlleycat.map, *x, *z, &cx, &cz))
+		return;
+
+	for (dz = -ALLEYCAT_DT_RIM_REACH; dz <= ALLEYCAT_DT_RIM_REACH; dz++)
+		for (dx = -ALLEYCAT_DT_RIM_REACH; dx <= ALLEYCAT_DT_RIM_REACH; dx++)
+		{
+			int r = dx * dx + dz * dz;
+
+			if (cx + dx < 0 || cz + dz < 0 || cx + dx >= ALLEYCAT_MAP_SIZE || cz + dz >= ALLEYCAT_MAP_SIZE ||
+			    !AlleycatMapRoad(&gAlleycat.map, cx + dx, cz + dz))
+				continue;
+
+			if (best < 0 || r < best)
+			{
+				best = r;
+				AlleycatMapWorld(&gAlleycat.map, cx + dx, cz + dz, &bx, &bz);
+			}
+		}
+
+	*x = bx;
+	*z = bz;
+}
+
 unsigned int AlleycatDriveTo(CAR_DATA* car)
 {
 	int tx, tz, aimX, aimZ, force = 0, cap;
@@ -104,7 +137,14 @@ unsigned int AlleycatDriveTo(CAR_DATA* car)
 
 	tx = gAlleycat.destX;
 	tz = gAlleycat.destZ;
-	AlleycatGoalClamp(car, &tx, &tz);
+	{
+		int ox = tx, oz = tz;
+
+		AlleycatGoalClamp(car, &tx, &tz);
+
+		if (tx != ox || tz != oz)
+			AlleycatGoalToRoad(&tx, &tz);
+	}
 
 	if (!gGoal.has || sLastX != gAlleycat.destX || sLastZ != gAlleycat.destZ)
 		force = 1;	/* a new destination */
