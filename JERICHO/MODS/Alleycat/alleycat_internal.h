@@ -231,6 +231,7 @@ typedef struct ALLEYCAT_STATE
 	int	aheadDist;		/* distance to the traffic car ahead (world units), -1 = none */
 	int	phase;			/* 0 driving, 1 reverse burst, 2 handbrake turn, 3 wall brake */
 	int	feelAdv;		/* config feel_adv */
+	int	turn3;			/* config turn3: low-speed three-point turn when the aim is far off the nose */
 	int	probeBody;		/* config probe_body: scenery probes at the car body's height, not the ground */
 	int	stuckAdv;		/* config stuck_adv */
 	int	recoverAdv;		/* config recover_adv */

@@ -192,6 +192,106 @@ static unsigned int AlleycatRecoverPad(CAR_DATA* car, int diff)
 	return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
 }
 
+/* THREE-POINT TURN (config turn3). 52 speed-cause stalls in the seed-1 suite were a car creeping with the aim
+ * more than ~90 degrees off its nose: the pursuit just circled on full lock at walking pace into the kerb. When
+ * that has held for a few frames, the car shuffles instead: forward on lock toward the aim while the nose is
+ * clear, then reverse on the opposite lock (reversing inverts the wheel, so both legs swing the nose toward the
+ * aim) while the tail probes (AlleycatRearClear) are clear, alternating until the aim is within ~50 degrees, a
+ * leg finds no room, or the manoeuvre has run its cap. */
+#define ALLEYCAT_T3_DIFF	1000	/* trigger: |aim - heading| (4096 = 360 deg) */
+#define ALLEYCAT_T3_DONE	560
+#define ALLEYCAT_T3_SPEED	20
+#define ALLEYCAT_T3_HOLD	10
+#define ALLEYCAT_T3_LEG		50
+#define ALLEYCAT_T3_CAP		300
+
+static int sT3Phase, sT3Frames, sT3Total, sT3Hold, sT3Legs;
+
+static int AlleycatT3Front(CAR_DATA* car)
+{
+	int half = car_cosmetics[car->ap.model].colBox.vx + 60;
+
+	return AlleycatFeelClear(car, 0, 600, ALLEYCAT_FEEL_RADIUS_NOSE) &&
+		AlleycatFeelClearAbeam(car, 600, half, 100) && AlleycatFeelClearAbeam(car, 600, -half, 100);
+}
+
+/* returns 0 when no manoeuvre is running (the caller carries on), else the pad */
+static int AlleycatThreePoint(CAR_DATA* car, int diff, int spd, unsigned int* padOut)
+{
+	int adiff = diff < 0 ? -diff : diff;
+
+	if (!gAlleycat.turn3)
+		return 0;
+
+	if (sT3Phase == 0)
+	{
+		if (adiff > ALLEYCAT_T3_DIFF && spd < ALLEYCAT_T3_SPEED && sRecoverFrames == 0 && sFwdBurst == 0)
+			sT3Hold++;
+		else
+			sT3Hold = 0;
+
+		if (sT3Hold < ALLEYCAT_T3_HOLD)
+			return 0;
+
+		sT3Hold = 0;
+		sT3Total = 0;
+		sT3Legs = 0;
+		sT3Frames = 0;
+
+		if (AlleycatT3Front(car))
+			sT3Phase = 1;
+		else if (AlleycatRearClear(car))
+			sT3Phase = 2;
+		else
+			return 0;
+
+		AlleycatNavEvent("turn3", adiff, sT3Phase);
+	}
+
+	sT3Total++;
+	sT3Frames++;
+
+	{
+		int done = adiff < ALLEYCAT_T3_DONE || sT3Total > ALLEYCAT_T3_CAP;
+		int blocked = sT3Phase == 1 ? !AlleycatT3Front(car) : (car->hd.speed < 5 && !AlleycatRearClear(car));
+
+		if (!done && (blocked || sT3Frames > ALLEYCAT_T3_LEG) && sT3Frames > 4)
+		{
+			/* swap legs, but only into a leg that has room */
+			int nextFront = sT3Phase == 2;
+
+			if (nextFront ? AlleycatT3Front(car) : AlleycatRearClear(car))
+			{
+				sT3Phase = nextFront ? 1 : 2;
+				sT3Frames = 0;
+				sT3Legs++;
+			}
+			else
+				done = 1;
+		}
+
+		if (done)
+		{
+			AlleycatNavEvent("turn3_end", sT3Legs, adiff < ALLEYCAT_T3_DONE);
+			sT3Phase = 0;
+			sT3Hold = 0;
+			sStuckFrames = 0;
+			return 0;
+		}
+	}
+
+	sStuckFrames = 0;
+	gAlleycat.phase = 1;
+	gAlleycat.lastSteerDir = 0;
+
+	if (sT3Phase == 1)
+		*padOut = CAR_PAD_ACCEL | CAR_PAD_FASTSTEER | ((diff > 0) ? CAR_PAD_RIGHT : CAR_PAD_LEFT);
+	else
+		*padOut = CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
+
+	return 1;
+}
+
 static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 {
 	int dx = aimX - car->hd.where.t[0];
@@ -311,6 +411,13 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		gAlleycat.phase = 1;
 
 		return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
+	}
+
+	{
+		unsigned int t3pad = 0;
+
+		if (AlleycatThreePoint(car, diff, spd, &t3pad))
+			return t3pad;
 	}
 
 	if (sStuckFrames >= ALLEYCAT_STUCK_FRAMES)
@@ -619,6 +726,8 @@ void AlleycatPadReset(void)
 	sHasMoved = 0;
 	sFlipFrames = 0;
 	sFwdBurst = 0;
+	sT3Phase = 0;
+	sT3Hold = 0;
 	sStuckCause = 0;
 	AlleycatHistClear();
 
