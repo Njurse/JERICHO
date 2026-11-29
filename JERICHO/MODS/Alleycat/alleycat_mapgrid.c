@@ -72,7 +72,64 @@ int AlleycatMapCost(const ALLEYCAT_MAP* map, int ix, int iz)
 		cost += tight * tight * 4;
 	}
 
+	/* stay on the route we were already on, unless another is clearly better */
+	if (map->stickCost > 0 && !map->stick[iz][ix])
+		cost += map->stickCost;
+
 	return cost;
+}
+
+void AlleycatMapStickClear(ALLEYCAT_MAP* map)
+{
+	int ix, iz;
+
+	if (map == NULL)
+		return;
+
+	for (iz = 0; iz < ALLEYCAT_MAP_SIZE; iz++)
+		for (ix = 0; ix < ALLEYCAT_MAP_SIZE; ix++)
+			map->stick[iz][ix] = 0;
+
+	map->stickCost = 0;
+}
+
+void AlleycatMapStickPath(ALLEYCAT_MAP* map, const int* wx, const int* wz, int n, int surcharge)
+{
+	int i;
+
+	if (map == NULL || wx == NULL || wz == NULL || n < 2 || surcharge <= 0)
+		return;
+
+	for (i = 0; i < n - 1; i++)
+	{
+		long long dx = (long long)wx[i + 1] - wx[i];
+		long long dz = (long long)wz[i + 1] - wz[i];
+		int steps = (int)(sqrt((double)(dx * dx + dz * dz)) / (ALLEYCAT_MAP_STEP / 2)) + 1;
+		int k;
+
+		for (k = 0; k <= steps; k++)
+		{
+			int x = wx[i] + (int)(dx * k / steps);
+			int z = wz[i] + (int)(dz * k / steps);
+			int ix, iz, ox, oz;
+
+			if (!AlleycatMapSampleIndex(map, x, z, &ix, &iz))
+				continue;
+
+			for (oz = -1; oz <= 1; oz++)
+			{
+				for (ox = -1; ox <= 1; ox++)
+				{
+					int sx = ix + ox, sz = iz + oz;
+
+					if (sx >= 0 && sz >= 0 && sx < ALLEYCAT_MAP_SIZE && sz < ALLEYCAT_MAP_SIZE)
+						map->stick[sz][sx] = 1;
+				}
+			}
+		}
+	}
+
+	map->stickCost = surcharge;
 }
 
 /* Nearest sample, FLOORING for negative offsets. C integer division truncates toward
@@ -84,6 +141,13 @@ static int AlleycatMapSampleRound(int v, int step)
 		return (v + step / 2) / step;
 
 	return -(((-v) + step / 2) / step);
+}
+
+int AlleycatMapSnapOrigin(int centre)
+{
+	int snapped = AlleycatMapSampleRound(centre, ALLEYCAT_MAP_STEP) * ALLEYCAT_MAP_STEP;
+
+	return snapped - (ALLEYCAT_MAP_SIZE / 2) * ALLEYCAT_MAP_STEP;
 }
 
 int AlleycatMapSampleIndex(const ALLEYCAT_MAP* map, int x, int z, int* ix, int* iz)

@@ -61,19 +61,39 @@ static int AlleycatStarCornerBlocked(const ALLEYCAT_MAP* map, int ix, int iz, in
 
 int AlleycatStarLineClear(const ALLEYCAT_MAP* map, int fromX, int fromZ, int toX, int toZ)
 {
+	return AlleycatStarLineClearMargin(map, fromX, fromZ, toX, toZ, 0);
+}
+
+int AlleycatStarLineClearMargin(const ALLEYCAT_MAP* map, int fromX, int fromZ, int toX, int toZ, int margin)
+{
 	int dx, dz, span, k;
-	int ix, iz;
+	int ix, iz, fix, fiz;
+	int need = 0;
 
 	if (!AlleycatMapValid(map))
 		return 0;
 
 	/* both ends have to be inside the window: off it we know nothing, and "I do
 	 * not know" must never be reported as clear */
-	if (!AlleycatMapSampleIndex(map, fromX, fromZ, &ix, &iz))
+	if (!AlleycatMapSampleIndex(map, fromX, fromZ, &fix, &fiz))
 		return 0;
 
 	if (!AlleycatMapSampleIndex(map, toX, toZ, &ix, &iz))
 		return 0;
+
+	/* the clearance the line must keep: the margin asked for, but never more than
+	 * either end already has (a start or goal in a tight spot must still be able to
+	 * leave or arrive). Samples are 1 (open, touching a blocked one) and up. */
+	if (margin > 0)
+	{
+		int cf = AlleycatMapClearance(map, fix, fiz);
+		int ct = AlleycatMapClearance(map, ix, iz);
+
+		need = margin;
+
+		if (cf < need) need = cf;
+		if (ct < need) need = ct;
+	}
 
 	dx = toX - fromX;
 	dz = toZ - fromZ;
@@ -103,6 +123,9 @@ int AlleycatStarLineClear(const ALLEYCAT_MAP* map, int fromX, int fromZ, int toX
 
 		if (AlleycatMapBlocked(map, ix, iz))
 			return 0;
+
+		if (need > 0 && AlleycatMapClearance(map, ix, iz) < need)
+			return 0;
 	}
 
 	return 1;
@@ -110,7 +133,7 @@ int AlleycatStarLineClear(const ALLEYCAT_MAP* map, int fromX, int fromZ, int toX
 
 /* Reconstruct from a node back to the start, then smooth: keep a waypoint only
  * where the straight run to the following kept one stops being clear. */
-static int AlleycatStarBuildPath(const ALLEYCAT_MAP* map, int goalNode, ALLEYCAT_PATH* path)
+static int AlleycatStarBuildPath(const ALLEYCAT_MAP* map, int goalNode, int fromX, int fromZ, ALLEYCAT_PATH* path)
 {
 	int chain[ALLEYCAT_STAR_MAX_NODES];
 	int count = 0;
@@ -131,16 +154,15 @@ static int AlleycatStarBuildPath(const ALLEYCAT_MAP* map, int goalNode, ALLEYCAT
 	if (count == 0)
 		return 0;
 
-	/* Waypoint 0 is where we ARE, so a route reads from here to the goal. After that the
-	 * chain is walked with a jump as far as line of sight allows - that IS the smoothing:
-	 * a car steers at the next turning point, not at every grid step. */
+	/* Waypoint 0 is where the car REALLY is, not the centre of the sample nearest it:
+	 * the lattice is anchored to the world now, so those differ by up to half a
+	 * sample, and a first leg that began off the car would read as cross-track
+	 * error from the first frame. After that the chain is walked with a jump as far
+	 * as line of sight allows - that IS the smoothing: a car steers at the next
+	 * turning point, not at every grid step. */
 	{
-		int wx, wz;
-
-		AlleycatMapWorld(map, chain[count - 1] % ALLEYCAT_MAP_SIZE, chain[count - 1] / ALLEYCAT_MAP_SIZE, &wx, &wz);
-
-		path->wx[0] = wx;
-		path->wz[0] = wz;
+		path->wx[0] = fromX;
+		path->wz[0] = fromZ;
 
 		if (AlleycatMapRoad(map, chain[count - 1] % ALLEYCAT_MAP_SIZE, chain[count - 1] / ALLEYCAT_MAP_SIZE))
 			path->onRoad++;
@@ -165,7 +187,14 @@ static int AlleycatStarBuildPath(const ALLEYCAT_MAP* map, int goalNode, ALLEYCAT
 			AlleycatMapWorld(map, ix, iz, &ax, &az);
 			AlleycatMapWorld(map, nx, nz, &bx, &bz);
 
-			if (!AlleycatStarLineClear(map, ax, az, bx, bz))
+			/* the first leg leaves from the car itself, not from its sample */
+			if (i == count - 1)
+			{
+				ax = fromX;
+				az = fromZ;
+			}
+
+			if (!AlleycatStarLineClearMargin(map, ax, az, bx, bz, ALLEYCAT_STAR_SMOOTH_MARGIN))
 				break;
 
 			best = j;
@@ -358,7 +387,7 @@ int AlleycatStarPlan(const ALLEYCAT_MAP* map, int fromX, int fromZ, int toX, int
 
 	if (found)
 	{
-		if (!AlleycatStarBuildPath(map, goalNode, path))
+		if (!AlleycatStarBuildPath(map, goalNode, fromX, fromZ, path))
 			return 0;
 
 		path->cost = sNodes[goalNode].g;
@@ -370,7 +399,7 @@ int AlleycatStarPlan(const ALLEYCAT_MAP* map, int fromX, int fromZ, int toX, int
 	 * drives there and re-plans. */
 	if (bestPartial >= 0 && bestPartial != startNode)
 	{
-		if (AlleycatStarBuildPath(map, bestPartial, path))
+		if (AlleycatStarBuildPath(map, bestPartial, fromX, fromZ, path))
 		{
 			path->cost = sNodes[bestPartial].g;
 			return 0;

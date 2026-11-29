@@ -1,0 +1,423 @@
+/*
+ * alleycat_pad.c -- the pad: steering, throttle, brake, the stuck recovery.
+ *
+ * Turns the plan's aim point and the speed model into a CAR_PAD_* bitmask for the
+ * engine's own input path (see alleycat_drive.h). CAR_PAD_HANDBRAKE is deliberately
+ * never emitted: handling.c cycles g_PlayerControlMode on a handbrake press edge,
+ * which would hand the car to the engine's AI. The wall-evasion handbrake is asked
+ * for through gAlleycat.wantHandbrake and applied by the CAR_PAD hook instead.
+ */
+
+#include "alleycat_drive_priv.h"
+
+/* Stuck recovery. A car wedged against scenery (or spun so its aim is behind
+ * it) will sit at ~0 speed forever if left to steer forward; after a moment of
+ * that, back up while turning, which frees it and lets the next plan take.
+ *
+ * THE STEER BIT IS INVERTED IN A BURST, and that is not a typo. CAR_PAD_BRAKE
+ * at a standstill is REVERSE thrust (handling.c: `-rws < 23` -> a fixed -5000),
+ * and steering while reversing rotates the nose the OPPOSITE way to the same
+ * bit going forward. Steering "toward the aim side" with the forward sign while
+ * backing up therefore swings the nose AWAY from where the car wants to go, so
+ * every burst left the heading error worse than it found it and the car
+ * re-wedged - the observed 15-second reverse loop. */
+#define ALLEYCAT_STUCK_FRAMES	40	/* ~1.3 s at the fixed 30 Hz logic rate */
+#define ALLEYCAT_RECOVER_FRAMES	25
+
+/* TIGHT TURN (CAR_PAD_FASTSTEER = L1): handling.c doubles the lock rate (64 vs
+ * 32 a frame) and raises the stop from 352 to 511 while that bit is held. The
+ * driver asks for it when the damped heading error is a real turn's worth, so
+ * straight-line corrections keep the slower, smoother rate. 128 game units is
+ * about 11 degrees. Never on the emergency paths below (handbrake turn, reverse
+ * burst): those return an explicit pad before this is reached. */
+#define ALLEYCAT_FASTSTEER_BAND	128
+
+static int sStuckFrames;
+static int sRecoverFrames;
+static int sHasMoved;	/* only start counting "stuck" once the car has driven */
+
+static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
+{
+	int dx = aimX - car->hd.where.t[0];
+	int dz = aimZ - car->hd.where.t[2];
+	int want = ratan2(dx, dz) & 0xfff;
+	int frontBlocked = 0;
+	int bias = AlleycatFeelers(car, &frontBlocked);
+	int diff, spd;
+	int ahead;
+	long long aheadD2 = -1;
+	int aheadRel = 0;
+	unsigned int pad = 0;
+
+	/* what the car is doing right now - speed, yaw rate, slide. The controller
+	 * reads this; it is the difference between driving and walking a line. */
+	gAlleycat.carState = AlleycatReadCar(car);
+	gAlleycat.wantHandbrake = 0;
+	gAlleycat.slipSteer = 0;
+	gAlleycat.tractionLift = 0;
+
+	/* adapt the grip budget to what this car has just shown it can do */
+	AlleycatGripLearn(car);
+
+	/* and what the plan is about to do - the corner ahead and how far off */
+	gAlleycat.curve = AlleycatScanCurve(car->hd.where.t[0], car->hd.where.t[2], gAlleycat.cornerLookahead);
+
+	/* the grip-limited speed the car may carry into that corner, and how much
+	 * grip is left right now */
+	gAlleycat.targetSpeed = AlleycatSpeedTarget();
+	gAlleycat.gripPct = AlleycatGripPct();
+
+	/* Another car close ahead in our lane: steer around it AND be ready to brake.
+	 * The steer bias picks the side with room (or the side AWAY from the car), so
+	 * it goes around rather than into it; the brake in the pedal section below is
+	 * the backstop for when there is no room to go around at all. */
+	ahead = AlleycatCarAhead(car, &aheadD2, &aheadRel);
+
+	if (ahead != ALLEYCAT_AHEAD_NONE)
+	{
+		int rightClear = AlleycatFeelClear(car, 512, 1400, ALLEYCAT_FEEL_RADIUS_SIDE);
+		int leftClear = AlleycatFeelClear(car, -512, 1400, ALLEYCAT_FEEL_RADIUS_SIDE);
+
+		if (rightClear && !leftClear)
+			bias += 220;		/* room to the right -> aim right */
+		else if (leftClear && !rightClear)
+			bias -= 220;		/* room to the left -> aim left */
+		else
+			bias += (aheadRel > 0) ? -220 : 220;	/* else away from the car */
+
+	}
+
+	/* nudge the aim around what the plan could not see (the feelers + traffic).
+	 * SLEWED, not assigned - see AlleycatBiasSlew. */
+	bias = AlleycatBiasSlew(bias);
+	gAlleycat.lastBias = bias;
+
+	want = (want + bias) & 0xfff;
+
+	diff = ((want - car->hd.direction + 2048) & 0xfff) - 2048;
+	spd = car->hd.speed;
+
+	gAlleycat.lastDiff = diff;
+
+	if (spd < 0)
+		spd = -spd;
+
+	/* --- stuck detection and the reverse burst it triggers --- */
+	if (spd >= 15)
+	{
+		sHasMoved = 1;
+		sStuckFrames = 0;
+	}
+	else if (sHasMoved)
+	{
+		sStuckFrames++;
+	}
+
+	gAlleycat.stuckFrames = sStuckFrames;
+	gAlleycat.recoverFrames = sRecoverFrames;
+
+	if (sRecoverFrames > 0)
+	{
+		sRecoverFrames--;
+
+		/* back up, steering so the NOSE swings toward the aim (the bit is
+		 * inverted because we are reversing - see ALLEYCAT_RECOVER_FRAMES) */
+		gAlleycat.recoverFrames = sRecoverFrames;
+
+		return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
+	}
+
+	if (sStuckFrames >= ALLEYCAT_STUCK_FRAMES)
+	{
+		sStuckFrames = 0;
+		sRecoverFrames = ALLEYCAT_RECOVER_FRAMES;
+
+		gAlleycat.stuckFrames = 0;
+		gAlleycat.recoverFrames = sRecoverFrames;
+
+		/* the plan is what led us here: throw it away so the next frame re-plans
+		 * from wherever the reverse burst leaves us, and ask the behavior for a
+		 * destination it can actually reach - WILD, i.e. anywhere in the window,
+		 * so the car relocates instead of niggling at the same wedge */
+		gAlleycat.havePlan = 0;
+		gAlleycat.forceNewGoal = 1;
+		gAlleycat.reposition = 1;
+
+		return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
+	}
+
+	/* --- wall evasion: a tight handbrake turn when the nose gets close -----
+	 * The handbrake is NOT sent as a pad bit: handling.c cycles
+	 * g_PlayerControlMode on that bit's press edge (manual -> traffic -> cop ->
+	 * lead), which would hand the car to the engine's AI. The CAR_PAD hook's
+	 * handled path sets cp->handbrake directly, so the mode is never touched. */
+	if (spd > 12 && spd <= gAlleycat.handbrakeMax && !AlleycatFeelClear(car, 0, 1100, ALLEYCAT_FEEL_RADIUS_NOSE))
+	{
+		int rightClear = AlleycatFeelClear(car, 512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
+		int leftClear = AlleycatFeelClear(car, -512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
+
+		gAlleycat.wantHandbrake = 1;
+		pad = 0;	/* a handbrake turn drives no throttle */
+
+		/* turn toward whichever side is open; if neither clearly is, toward the
+		 * aim */
+		if (rightClear && !leftClear)
+			pad |= CAR_PAD_RIGHT;
+		else if (leftClear && !rightClear)
+			pad |= CAR_PAD_LEFT;
+		else
+			pad |= (diff > 0) ? CAR_PAD_RIGHT : CAR_PAD_LEFT;
+
+		gAlleycat.lastSteerDir = 0;
+
+		return pad;
+	}
+
+	/* TOO FAST FOR THE HANDBRAKE. A handbrake turn at speed throws a heavy car
+	 * sideways into whatever it was avoiding. Above `handbrake_max` the answer to a
+	 * wall on the nose is to scrub speed and steer for the open side - no handbrake,
+	 * no fast-steer lock - and to let the brake go if the car is already sliding
+	 * (a locked wheel steers nothing). */
+	if (spd > gAlleycat.handbrakeMax && !AlleycatFeelClear(car, 0, 1100, ALLEYCAT_FEEL_RADIUS_NOSE))
+	{
+		int rightClear = AlleycatFeelClear(car, 512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
+		int leftClear = AlleycatFeelClear(car, -512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
+
+		pad = 0;
+
+		if (rightClear && !leftClear)
+			pad |= CAR_PAD_RIGHT;
+		else if (leftClear && !rightClear)
+			pad |= CAR_PAD_LEFT;
+		else
+			pad |= (diff > 0) ? CAR_PAD_RIGHT : CAR_PAD_LEFT;
+
+		if (ALLEYCAT_ABS(gAlleycat.carState.slip) < gAlleycat.slipLift * 3 / 2)
+			pad |= CAR_PAD_BRAKE;
+
+		gAlleycat.lastSteerDir = 0;
+
+		return pad;
+	}
+
+	/* Scenery right on the nose AND barely moving: back up NOW rather than wait
+	 * out the whole stuck timer - the earlier the car peels off, the less it
+	 * grinds along the wall. */
+	if (spd < 15 && !AlleycatFeelClear(car, 0, 480, ALLEYCAT_FEEL_RADIUS_NOSE))
+	{
+		sRecoverFrames = ALLEYCAT_RECOVER_FRAMES;
+		gAlleycat.lastSteerDir = 0;
+
+		return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
+	}
+
+	/* --- speed: brake into the corner, power out of it --------------------
+	 * target_speed already folds in the corner AND the braking distance to it,
+	 * so simply tracking it is what makes the car slow BEFORE the corner rather
+	 * than at it. That is the momentum term the old driver had no idea about. */
+	if (car->hd.speed < 0)
+	{
+		pad = CAR_PAD_ACCEL;		/* reversing: power back out */
+	}
+	else if (spd > gAlleycat.targetSpeed + ALLEYCAT_BRAKE_BAND)
+	{
+		pad = CAR_PAD_BRAKE;		/* well over the corner speed: brake */
+	}
+	else if (spd > gAlleycat.targetSpeed)
+	{
+		pad = 0;			/* a little over: just lift off */
+	}
+	else if (spd < gAlleycat.targetSpeed - 12)
+	{
+		pad = CAR_PAD_ACCEL;		/* under it: power out */
+	}
+	else
+	{
+		pad = 0;			/* on the target: hold steady */
+	}
+
+	/* steer with hysteresis, so it does not saw at the wheel: start turning when
+	 * the error passes START, keep turning until it falls back under HOLD, and
+	 * never flip sides on noise. */
+	{
+		int startBand = 70;
+		int holdBand = 30;
+		/* Lead the heading error with where the nose is ABOUT to be. Heavy cars
+		 * carry real rotational momentum, so chasing the current error overshoots;
+		 * subtracting yaw*lead lets the wheel straighten - and countersteer - before
+		 * the error closes, which is what stops the up-the-street oscillation. */
+		int pred = diff - gAlleycat.carState.yaw * gAlleycat.yawLead + AlleycatSlipSteer(car);
+		int apred = pred < 0 ? -pred : pred;
+		int dir = pred > 0 ? 1 : -1;
+
+		gAlleycat.lastPred = pred;	/* the steer trace reads this */
+
+		if (gAlleycat.lastSteerDir == dir && apred > holdBand)
+			;					/* stay on it */
+		else if (apred > startBand)
+			gAlleycat.lastSteerDir = dir;
+		else
+			gAlleycat.lastSteerDir = 0;
+
+		/* TIGHT TURN: a real heading error gets the fast lock rate (see
+		 * ALLEYCAT_FASTSTEER_BAND). Added here, where `apred` is the damped
+		 * error the decision actually used. */
+		if (gAlleycat.lastSteerDir != 0 && apred > ALLEYCAT_FASTSTEER_BAND &&
+		    (spd <= gAlleycat.fastSteerMax || apred > ALLEYCAT_FASTSTEER_BAND * 3))
+			pad |= (unsigned int)CAR_PAD_FASTSTEER;
+	}
+
+	if (gAlleycat.lastSteerDir > 0)
+		pad |= CAR_PAD_RIGHT;
+	else if (gAlleycat.lastSteerDir < 0)
+		pad |= CAR_PAD_LEFT;
+
+	AlleycatTraction(car, spd, &pad);
+
+	/* No brake for a heading error alone: the engine already adds autoBrake while
+	 * the wheel is turned (handling.c), and stopping the car is what stops it
+	 * turning. The brake above is only ever for genuine over-speed. */
+
+	/* A car close ahead in our lane: lift off the throttle. NO brake - braking
+	 * for traffic is what made the car crawl down a street with oncoming cars.
+	 * The engine handles any contact; this only stops us driving into it. */
+	/* Another car in our lane: lift, and brake if it is genuinely close. Going
+	 * around is the steer bias above; this is the "absolutely do not hit it"
+	 * backstop for when there is nowhere to go around. */
+	if (ahead != ALLEYCAT_AHEAD_NONE)
+	{
+		pad &= ~(unsigned int)CAR_PAD_ACCEL;
+
+		if (aheadD2 >= 0 && aheadD2 < 750LL * 750LL)
+			pad |= CAR_PAD_BRAKE;
+	}
+
+	/* The nose is genuinely blocked - a FRESH probe, not the coarse grid: brake.
+	 * The feeler bias above steers around it; this is the backstop for when there
+	 * is nothing to steer around. */
+	if (frontBlocked)
+	{
+		pad &= ~(unsigned int)CAR_PAD_ACCEL;
+		pad |= CAR_PAD_BRAKE;
+	}
+
+	/* Walls are the A* path's job: it routes around blocked samples, and it
+	 * re-plans every replan_ms. A forward wall probe here only fought the plan -
+	 * braking for corners the path was about to take, and (with the old
+	 * turn-to-the-roomier-side) steering the car into the wall it was braking
+	 * for. If the plan is ever wrong and the car wedges, the stuck recovery
+	 * above backs it out. */
+
+	return pad;
+}
+
+/* The public entry: wraps the implementation so the last pad is available for
+ * the once-a-second log without threading it out by hand. */
+unsigned int AlleycatDriveSteerPad(CAR_DATA* car, int aimX, int aimZ)
+{
+	unsigned int pad = AlleycatSteerPadImpl(car, aimX, aimZ);
+
+	gAlleycat.lastPad = (int)pad;
+
+	/* WHEELSPIN launch. CAR_PAD_WHEELSPIN makes the engine apply MAXIMUM thrust
+	 * regardless of the pedal (wheelforces.c: thrust = powerRatio * 5000), which
+	 * is how a chased car gets off the line. It buys that by loading the front
+	 * tyre force and starving the rear (`*rearFS = 0x780 - *frontFS`), so a
+	 * wheelspun car has little rear grip and spins out the moment it is asked to
+	 * turn - and Circle is the handbrake's opposite rather than a free button.
+	 *
+	 * So it is used ONLY to get going in a straight line while running for it,
+	 * and the pad goes back to plain throttle the moment the car has to point
+	 * anywhere. The guard is the FRONT WHEEL ANGLE and the heading error, not
+	 * the pad bits: the bits lead the wheel by a frame or two, so requiring "no
+	 * steering bit" as well asked for something that almost never holds and made
+	 * the whole thing a no-op. The engine also cancels wheelspin by itself above
+	 * a wheel speed, which is the last line of defence. */
+	if (gAlleycat.panicFlee && gAlleycat.panicWheelspin && car != NULL &&
+	    (pad & CAR_PAD_ACCEL) && ALLEYCAT_ABS(gAlleycat.lastDiff) < 150 &&
+	    ALLEYCAT_ABS(car->wheel_angle) < 80 && ALLEYCAT_ABS(gAlleycat.carState.slip) < gAlleycat.slipLift)
+	{
+		pad = (pad & ~(unsigned int)CAR_PAD_ACCEL) | (unsigned int)CAR_PAD_WHEELSPIN;
+		gAlleycat.lastPad = (int)pad;
+	}
+
+	/* STEERING CAP (Evade's `max_steer`): stop adding lock once the front wheel
+	 * is at the cap. Alleycat steers with the regular D-pad rate, which the engine
+	 * tops out at 352 (handling.c), so a cap of 352 or more changes nothing. Not
+	 * applied to the emergency paths (the wall-evasion handbrake turn, the
+	 * reverse burst), which need the whole lock. */
+	if (car != NULL && gAlleycat.steerCap > 0 && gAlleycat.steerCap < 352 &&
+	    !gAlleycat.wantHandbrake && gAlleycat.recoverFrames == 0)
+	{
+		if ((pad & CAR_PAD_RIGHT) && car->wheel_angle >= gAlleycat.steerCap)
+			pad &= ~(unsigned int)CAR_PAD_RIGHT;
+
+		if ((pad & CAR_PAD_LEFT) && car->wheel_angle <= -gAlleycat.steerCap)
+			pad &= ~(unsigned int)CAR_PAD_LEFT;
+
+		gAlleycat.lastPad = (int)pad;
+	}
+
+	/* the ACTUAL front wheel angle, read back after the engine applied the pad
+	 * (30 Hz logic, one frame behind). This is the readout that shows the wheel
+	 * being centred between corrections - see ALLEYCAT_CFG_STEER_TRACE. */
+	if (car != NULL)
+		gAlleycat.lastWheel = car->wheel_angle;
+
+	return pad;
+}
+
+/* Hold: come to a stop and stay there. See alleycat_drive.h for why this is a
+ * separate primitive rather than a flag on the steering pad. */
+unsigned int AlleycatDriveHoldPad(CAR_DATA* car)
+{
+	int spd;
+	unsigned int pad;
+
+	if (car == NULL)
+		return 0;
+
+	spd = car->hd.speed;
+
+	if (spd < 0)
+		spd = -spd;
+
+	/* The once-a-second log prints carState and the last-* fields, and this path
+	 * never reaches AlleycatSteerPadImpl to fill them - so refresh them here or the
+	 * readout freezes at whatever the last real steering frame left. */
+	gAlleycat.carState = AlleycatReadCar(car);
+	gAlleycat.targetSpeed = 0;
+	gAlleycat.lastDiff = 0;
+	gAlleycat.lastBias = 0;
+	gAlleycat.lastSteerDir = 0;
+	gAlleycat.wantHandbrake = 0;
+	gAlleycat.slipSteer = 0;
+	gAlleycat.tractionLift = 0;
+
+	/* parked on purpose is not wedged: the stop itself must not count toward the
+	 * stuck timer, or pulling away again (a light going green, the followed car
+	 * leaving) starts most of the way to a reverse burst */
+	sStuckFrames = 0;
+	gAlleycat.stuckFrames = 0;
+
+	pad = (spd > 8) ? CAR_PAD_BRAKE : 0;
+
+	gAlleycat.lastPad = (int)pad;
+
+	return pad;
+}
+
+/* A new level (JER_EVENT_GAME_START): the stuck timers and the held steering describe the last one. */
+void AlleycatPadReset(void)
+{
+	sStuckFrames = 0;
+	sRecoverFrames = 0;
+	sHasMoved = 0;
+
+	gAlleycat.lastSteerDir = 0;
+	gAlleycat.lastDiff = gAlleycat.lastBias = gAlleycat.lastPred = 0;
+	gAlleycat.wantHandbrake = 0;
+	gAlleycat.stuckFrames = gAlleycat.recoverFrames = 0;
+	gAlleycat.slipSteer = 0;
+	gAlleycat.tractionLift = 0;
+}

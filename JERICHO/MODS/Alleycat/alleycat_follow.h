@@ -44,6 +44,21 @@ extern "C" {
  * session the SDK calls are safe no-ops. */
 int AlleycatFollowTarget(CAR_DATA* car, int* x, int* z, long long* dist2);
 
+/* The TARGET PLAYER setting (alleycat.h target_player). AlleycatTargetChosen is 1 when the
+ * menu named one (Nearest or a player), 0 for Auto. A behavior that chases must not also
+ * run from the player it was told to chase, so Pursuit skips the flee while one is chosen.
+ * Label and Step serve the menu row: Step cycles Auto, Nearest, then each other connected
+ * player, and returns the new value. */
+int  AlleycatTargetChosen(void);
+
+/* The shared halves of the resolvers (alleycat_target.c / alleycat_follow.c): the car slot of the
+ * chosen player (1 = the menu named one, so *slot is final, -1 = no car), and the nearest
+ * other connected player's car slot (-1 = none). */
+int  AlleycatChosenSlot(CAR_DATA* car, int* slot);
+int  AlleycatNearestPeerCar(CAR_DATA* car);
+void AlleycatTargetLabel(char* out, int max);
+int  AlleycatTargetStep(int dir);
+
 /* Resolve the car to RUN FROM - the host-side counterpart of the follow, so that
  * a joining AI car has something to chase. Returns 1 and writes its world
  * position when there is one.

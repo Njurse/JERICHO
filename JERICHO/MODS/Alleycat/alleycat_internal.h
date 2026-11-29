@@ -6,20 +6,51 @@
  * alleycat_map.h so a host test can link them with no engine present).
  *
  * FILE MAP
- *   alleycat.c            module entry: registers the module + the engine hooks,
- *                      owns the config refresh and the behavior dispatch
- *   alleycat_map.{h,c}    the occupancy grid, built from engine probes
- *   alleycat_mapgrid.c    the PURE grid queries + cost model
- *   alleycat_star.{h,c}   A* over the grid
- *   alleycat_local.{h,c}  the local search ("get back to a road")
- *   alleycat_road.{h,c}   the engine road graph (surfaces + ConnectIdx) as
- *                      nodes/edges, for drawing and dumping
- *   alleycat_dump.c       writes the road graph to a file
- *   alleycat_drive.{h,c}  pad injection + waypoint following
- *   alleycat_behavior.{h,c} the modular behavior table (mode -> tick fn)
- *   alleycat_follow.{h,c} who the AI car chases in multiplayer (the mp host)
- *   alleycat_viz.c        debug drawing: grid / path / road graph / HUD
- *   alleycat_menu.c       the in-game control menu
+ *
+ *   module
+ *     alleycat.c             entry: registers the module, the hooks, the shared state
+ *     alleycat_config.c      the tunables (read from / written to Alleycat.ini)
+ *     alleycat_log.c         the state line and the steer/drive traces
+ *     alleycat_hud.c         the top-left HUD corner
+ *     alleycat_immune.c      immunity (no damage, no wanted level)
+ *     alleycat_viz.c         debug drawing: grid / path / road graph
+ *
+ *   the world and the planner (the first four are PURE: no engine, host-tested)
+ *     alleycat_map.{h,c}     the occupancy grid, built from engine probes (world-anchored)
+ *     alleycat_mapgrid.c     the pure grid queries + cost model + polyline geometry
+ *     alleycat_star.{h,c}    A* over the grid, smoothed by line of sight
+ *     alleycat_local.{h,c}   the local search ("get back to a road", bolt-holes)
+ *     alleycat_road.{h,c}    the engine road graph (surfaces + ConnectIdx) as nodes/edges
+ *     alleycat_dump.c        writes the road graph to a file
+ *
+ *   the driver (alleycat_drive.h is what a behavior calls; alleycat_drive_priv.h
+ *   is the seams between these)
+ *     alleycat_plan.c        the window, the route, the corners ahead, the aim
+ *     alleycat_speed.c       corner/braking model + the grip learner
+ *     alleycat_feel.c        feelers and the traffic probe
+ *     alleycat_pad.c         the pad: steering, throttle, brake, stuck recovery
+ *     alleycat_traction.c    counter-steer and traction (what to do about a slide)
+ *     alleycat_car.c         the player's car and what it is doing (speed, slip)
+ *     alleycat_roadinfo.c    the road under the car: speed limit, traffic lights
+ *     alleycat_rand.c        the run RNG
+ *     alleycat_drive.c       the per-level reset
+ *
+ *   the behaviors (alleycat_behavior.h; alleycat_behavior_priv.h is the seams)
+ *     alleycat_behavior.c    the table: mode id -> name -> tick
+ *     alleycat_goal.c        destinations, bolt-holes, arrival
+ *     alleycat_wander.c      Joyride and Pursuit
+ *     alleycat_evade.c       Evade
+ *     alleycat_driveto.c     Drive to: a map destination, Traffic or Fast
+ *     alleycat_lights.c      stopping for a red light (Evade and Drive to)
+ *     alleycat_dest.c        the destination: bounds, road snap, arrival
+ *     alleycat_mappick.c     the map cursor that picks it, and its blip
+ *     alleycat_follow.{h,c}  who the AI chases in multiplayer; the police Evade keeps clear of
+ *     alleycat_target.c      the target-player setting: who a player behavior is about
+ *
+ *   the settings page (alleycat_menu_priv.h)
+ *     alleycat_menu.c        L2 opens it (if menu_shortcut is on); the keys that closed it stay off the car
+ *     alleycat_menu_pages.c  what is on the pages, in what order
+ *     alleycat_menu_rows.c   how a number / switch / choice row behaves
  */
 
 #ifndef ALLEYCAT_INTERNAL_H
@@ -77,6 +108,16 @@ typedef struct ALLEYCAT_STATE
 	int	panicOffroad;		/* offroad_cost to use while being chased - see alleycat.h */
 	int	panicLookAhead;		/* extra aim look-ahead while being chased (world units) */
 	int	followCarId;		/* CAR_DATA index being followed/run from, -1 = none */
+	int	targetPlayer;		/* who a player behavior is about (ALLEYCAT_TARGET_*, or a player id) */
+
+	/* DRIVE TO (alleycat_dest.c / alleycat_driveto.c): a point on this level */
+	int	destStyle;		/* ALLEYCAT_DEST_TRAFFIC / _FAST */
+	int	destSet;		/* 1 = there is a destination */
+	int	destX, destZ;		/* it, in world units, already inside the level */
+	int	destSnapped;		/* 1 = pulled onto the nearest road sample of the planner's grid */
+	int	destArrived;		/* 1 = there: braking to a stop, then handed back to Manual */
+	int	destArrivedAt;		/* tick of arrival */
+	int	menuShortcut;		/* 1 = L2 opens the Alleycat page */
 
 	int	yawLead;		/* steering damper: frames of yaw the aim leads by */
 	int	steerTrace;		/* log a compact steering-loop line every N frames (0 = off) */
@@ -118,6 +159,18 @@ typedef struct ALLEYCAT_STATE
 	int	aimOff;		/* how far the car is OFF the planned line (cross-track) */
 	int	lastSteerDir;		/* -1/0/+1: hysteresis on the steer command */
 	int	wantHandbrake;		/* set for a wall-evasion tight turn (applied via handled) */
+
+	/* car handling (alleycat_pad.c, alleycat_traction.c, alleycat_speed.c) */
+	int	slipGain;		/* percent of the slip beyond a normal angle added to the steer error */
+	int	slipLift;		/* slip (game units) beyond which the throttle is lifted; 0 = never */
+	int	wheelLift;		/* front wheel angle beyond which power is lifted at speed; 0 = never */
+	int	fastSteerMax;		/* the L1 fast steer is used for ordinary corrections up to this speed */
+	int	handbrakeMax;		/* the wall-evasion handbrake is used only up to this speed */
+	int	gripLearn;		/* 1 = adapt the corner grip budget to what the car does */
+	int	gripLearned;		/* the learned scale, percent (100 = as configured) */
+	int	slipSteer;		/* last frame: the slide correction added to the steer error */
+	int	tractionLift;		/* last frame: 0 none, 1 slid, 2 wheel at lock, 3 brake released */
+	int	aimClip;		/* last frame: percent of the look-ahead kept after the line-of-sight clip */
 
 	/* corner-speed model (phase: car dynamics) */
 	int	cornerG;		/* lateral-g budget: folds grip + units into one knob */
@@ -183,6 +236,9 @@ extern ALLEYCAT_STATE gAlleycat;
  * periodically from the frame hook. */
 void AlleycatRefreshConfig(void);
 
+/* Once, before the first read: move an old Alleycat.ini's retuned defaults to the new ones. */
+void AlleycatMigrateConfig(void);
+
 /* Write the tunables back once at boot so Alleycat.ini materialises with every
  * knob visible (the debugorbit/testmode pattern). */
 void AlleycatWriteConfigDefaults(void);
@@ -211,13 +267,44 @@ void AlleycatMenuRegister(void);
 void AlleycatMenuTick(void);
 void AlleycatMenuForceOpen(void);
 
+/* ---- Drive to (alleycat_dest.c): the destination, its bounds and its road ---- */
+
+/* Take a world point from the map: clamp it inside the level (a margin off the edge, so
+ * the planner has ground to sample), pull it onto the nearest road where the engine can
+ * answer for it, store it and switch to the Drive-to behavior. */
+void AlleycatDestSet(int x, int z, int y);
+
+/* Forget the destination; if Drive to is the behavior, hand the car back to Manual. */
+void AlleycatDestCancel(void);
+
+/* Once the destination is inside the planner's window, pull it onto the nearest road
+ * sample of THAT grid, once (the engine could not say where a far road was). */
+void AlleycatDestRefine(void);
+
+/* alleycat_mappick.c: the map cursor that picks the destination, and the destination's blip
+ * on the map. The row action (a pause menu item) opens the fullscreen map. */
+int  AlleycatMapPickStart(void* userdata, int direction);
+void AlleycatMapPickRegister(JERICHO_CONTEXT* ctx);
+
 /* CAR_PAD_* / MPAD_* bits the live car must not see this frame: the keys that
  * closed the pause from the page, while they are still held. 0 otherwise. */
 unsigned int AlleycatMenuPadMask(void);
 
-/* alleycat.c: one log line when the drive's state changes (nothing otherwise), and
- * the top-left HUD lines (jer_hud_panel slots 6-9, while viz_hud is on) */
+/* alleycat_log.c: one log line when the drive's state changes (nothing otherwise),
+ * and the steer_trace lines (the steering loop every N frames; the 35-field drive
+ * line once a second). `inPad` is the pad the engine offered, `pad` the one returned. */
 void AlleycatLogState(const char* why);
+void AlleycatTraceSteer(CAR_DATA* car, unsigned int inPad, unsigned int pad);
+void AlleycatTraceDrive(void);
+
+/* alleycat_hud.c: the top-left HUD lines (jer_hud_panel slots 6-9, while viz_hud is on) */
 void AlleycatHudUpdate(void);
+void AlleycatHudClear(void);
+
+/* alleycat_immune.c: while Alleycat drives with `immune` on, no damage totals the car
+ * (the GET_BUDDHA hook) and the wanted level is held at zero (called every frame). */
+int  AlleycatImmuneActive(void);
+void AlleycatClearWanted(void);
+int  AlleycatOnGetBuddha(void* userdata, void* args);
 
 #endif /* ALLEYCAT_INTERNAL_H */

@@ -1586,6 +1586,20 @@ int FullscreenMapScale(void)
 	return overlaidmaps[GameLevel].scale;
 }
 
+/* JERICHO-HOOK: a point on the fullscreen map's screen (sx, sz, in the 320x256 viewport) as
+ * a world position, however far the map has been scrolled. The inverse of
+ * WorldToFullscreenMap2 for the UNROTATED map (gUseRotatedMap == 0): the player's dot
+ * sits at (160 + map_x_offset, 128 + map_z_offset), the map is `scale` world units a
+ * pixel, and screen-down is -Z. Lets a module put a cursor anywhere on the whole map. */
+void FullscreenMapScreenToWorld(int sx, int sz, int* wx, int* wz)
+{
+	int scale = overlaidmaps[GameLevel].scale;
+	VECTOR* pos = (VECTOR*)player->pos;
+
+	*wx = pos->vx + (sx - 160 - map_x_offset) * scale;
+	*wz = pos->vz - (sz - 128 - map_z_offset) * scale;
+}
+
 void DrawFullscreenMap(void)
 {
 	char str[64];
