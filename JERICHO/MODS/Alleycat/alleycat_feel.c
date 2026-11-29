@@ -183,7 +183,7 @@ static int AlleycatFeelBlocked(int which, int clear)
 /* A probe straight ahead, `lat` to the side (+ = right of the nose): the angled feelers fan out from
  * the nose, but the car is not a point - its flank is as wide as its collision box, and a post that sits
  * just inside the car's width is invisible to a ray that leaves the nose at an angle. */
-static int AlleycatFeelClearAbeam(CAR_DATA* car, int fwd, int lat, int radius)
+int AlleycatFeelClearAbeam(CAR_DATA* car, int fwd, int lat, int radius)
 {
 	int dir = car->hd.direction & 0xfff;
 	int sn = RSIN(dir), cs = RCOS(dir);
@@ -202,6 +202,18 @@ static int AlleycatFeelClearAbeam(CAR_DATA* car, int fwd, int lat, int radius)
 		return 0;
 
 	return !AlleycatMapCellHasSmashable(&v, radius);
+}
+
+/* Is the road behind the car clear? Three probes at the tail (centre and both flanks): the reverse burst has no
+ * eyes, and 127 of the 209 world contacts in the seed-1 suite were the TAIL meeting something while backing up. */
+int AlleycatRearClear(CAR_DATA* car)
+{
+	int half = car_cosmetics[car->ap.model].colBox.vx;
+	int back = car_cosmetics[car->ap.model].colBox.vz + 220;	/* half the car's length, plus room */
+
+	return AlleycatFeelClearAbeam(car, -back, 0, 150) &&
+	       AlleycatFeelClearAbeam(car, -back, half, 150) &&
+	       AlleycatFeelClearAbeam(car, -back, -half, 150);
 }
 
 /* the feelers reach further the faster the car goes: 100% at a standstill, 180% at speed 120+. A fixed 900

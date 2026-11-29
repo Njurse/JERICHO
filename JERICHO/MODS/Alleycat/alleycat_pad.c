@@ -9,6 +9,7 @@
  */
 
 #include "alleycat_drive_priv.h"
+#include "cosmetic.h"
 #include "handling.h"	/* TempBuildHandlingMatrix: the flip recovery */
 
 /* Stuck recovery. A car wedged against scenery (or spun so its aim is behind
@@ -55,6 +56,7 @@ static int sHasMoved;	/* only start counting "stuck" once the car has driven */
 static int sHistX[ALLEYCAT_PROG_WIN], sHistZ[ALLEYCAT_PROG_WIN], sHistTurn[ALLEYCAT_PROG_WIN];
 static int sHistN, sHistHead, sHistPrevDir = -1;
 static int sFlipFrames;
+static int sFwdBurst;	/* frames of the forward drive-out left (recover_adv) */
 static int sStuckCause;	/* what the next stuck event reports */
 
 static void AlleycatHistClear(void)
@@ -158,6 +160,38 @@ static int AlleycatFlipCheck(CAR_DATA* car)
 	return 1;
 }
 
+static unsigned int AlleycatFwdBurstPad(CAR_DATA* car, int diff)
+{
+	int half = car_cosmetics[car->ap.model].colBox.vx + 120;
+	int rightClear = AlleycatFeelClearAbeam(car, 600, half, 150), leftClear = AlleycatFeelClearAbeam(car, 600, -half, 150);
+	int right = (rightClear != leftClear) ? rightClear : (diff > 0);
+
+	sFwdBurst--;
+	gAlleycat.phase = 1;
+	gAlleycat.lastSteerDir = 0;
+
+	return CAR_PAD_ACCEL | CAR_PAD_FASTSTEER | (right ? CAR_PAD_RIGHT : CAR_PAD_LEFT);
+}
+
+/* The pad for a recovery. The stock answer is a reverse burst; with recover_adv, a car that cannot back up
+ * (something at its tail) is driven out FORWARD instead, on full lock to the side that is open, because
+ * reversing into the thing behind only wedged it a second time. */
+static unsigned int AlleycatRecoverPad(CAR_DATA* car, int diff)
+{
+	if (gAlleycat.recoverAdv && !AlleycatRearClear(car))
+	{
+		sRecoverFrames = 0;
+		sFwdBurst = 20;
+		AlleycatNavEvent("recover_fwd", 0, 0);
+
+		return AlleycatFwdBurstPad(car, diff);
+	}
+
+	sRecoverFrames = ALLEYCAT_RECOVER_FRAMES;
+
+	return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
+}
+
 static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 {
 	int dx = aimX - car->hd.where.t[0];
@@ -255,8 +289,20 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	gAlleycat.stuckFrames = sStuckFrames;
 	gAlleycat.recoverFrames = sRecoverFrames;
 
+	if (sFwdBurst > 0)
+		return AlleycatFwdBurstPad(car, diff);
+
 	if (sRecoverFrames > 0)
 	{
+		/* backing into something: stop, and drive out forward */
+		if (gAlleycat.recoverAdv && car->hd.speed < -5 && !AlleycatRearClear(car))
+		{
+			sRecoverFrames = 0;
+			sFwdBurst = 20;
+			AlleycatNavEvent("recover_fwd", 1, 0);
+			return AlleycatFwdBurstPad(car, diff);
+		}
+
 		sRecoverFrames--;
 
 		/* back up, steering so the NOSE swings toward the aim (the bit is
@@ -269,12 +315,15 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 
 	if (sStuckFrames >= ALLEYCAT_STUCK_FRAMES)
 	{
+		unsigned int recoverPad;
+
 		AlleycatNavEvent("stuck", sStuckFrames, sStuckCause);
 		sStuckCause = ALLEYCAT_CAUSE_SPEED;
 		AlleycatHistClear();
 		gAlleycat.phase = 1;
 		sStuckFrames = 0;
-		sRecoverFrames = ALLEYCAT_RECOVER_FRAMES;
+		sRecoverFrames = 0;
+		recoverPad = AlleycatRecoverPad(car, diff);
 
 		gAlleycat.stuckFrames = 0;
 		gAlleycat.recoverFrames = sRecoverFrames;
@@ -287,7 +336,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		gAlleycat.forceNewGoal = 1;
 		gAlleycat.reposition = 1;
 
-		return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
+		return recoverPad;
 	}
 
 	/* --- wall evasion: a tight handbrake turn when the nose gets close -----
@@ -352,11 +401,10 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	if (spd < 15 && !AlleycatFeelClear(car, 0, 480, ALLEYCAT_FEEL_RADIUS_NOSE))
 	{
 		AlleycatNavEvent("recover", 1, 0);
-		sRecoverFrames = ALLEYCAT_RECOVER_FRAMES;
 		gAlleycat.phase = 1;
 		gAlleycat.lastSteerDir = 0;
 
-		return CAR_PAD_BRAKE | ((diff > 0) ? CAR_PAD_LEFT : CAR_PAD_RIGHT);
+		return AlleycatRecoverPad(car, diff);
 	}
 
 	/* --- speed: brake into the corner, power out of it --------------------
@@ -570,6 +618,7 @@ void AlleycatPadReset(void)
 	sRecoverFrames = 0;
 	sHasMoved = 0;
 	sFlipFrames = 0;
+	sFwdBurst = 0;
 	sStuckCause = 0;
 	AlleycatHistClear();
 
