@@ -111,6 +111,7 @@
  * corrections only up to this speed; above it only for a heading error well past a
  * normal turn. A heavy car snapped to lock at speed is a spin. */
 #define ALLEYCAT_CFG_FAST_STEER_MAX    "fast_steer_max"
+#define ALLEYCAT_CFG_STEER_MODE        "steer_mode"	/* 1 = steer by wheel angle (default), 0 = the old hysteresis relay */
 
 /* `handbrake_max`: the wall-evasion handbrake turn is used only up to this speed;
  * faster than that the driver brakes and steers for the open side instead. */

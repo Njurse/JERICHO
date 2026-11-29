@@ -67,6 +67,7 @@ void AlleycatRefreshConfig(void)
 	gAlleycat.slipGain = jer_config_get_int("Alleycat", ALLEYCAT_CFG_SLIP_GAIN, 60);
 	gAlleycat.slipLift = jer_config_get_int("Alleycat", ALLEYCAT_CFG_SLIP_LIFT, 220);
 	gAlleycat.wheelLift = jer_config_get_int("Alleycat", ALLEYCAT_CFG_WHEEL_LIFT, 320);
+	gAlleycat.steerMode = jer_config_get_int("Alleycat", ALLEYCAT_CFG_STEER_MODE, 1);
 	gAlleycat.fastSteerMax = jer_config_get_int("Alleycat", ALLEYCAT_CFG_FAST_STEER_MAX, 90);
 	gAlleycat.handbrakeMax = jer_config_get_int("Alleycat", ALLEYCAT_CFG_HANDBRAKE_MAX, 90);
 	gAlleycat.targetPlayer = jer_config_get_int("Alleycat", ALLEYCAT_CFG_TARGET_PLAYER, ALLEYCAT_TARGET_AUTO);
@@ -144,6 +145,7 @@ void AlleycatWriteConfigDefaults(void)
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_MENU_SHORTCUT, gAlleycat.menuShortcut);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_OFFROAD_COST, gAlleycat.offroadCost);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_LANE_COST, gAlleycat.laneCost);
+	jer_config_set_int("Alleycat", ALLEYCAT_CFG_STEER_MODE, gAlleycat.steerMode);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_PLAN_LOG, gAlleycat.planLog);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_VIZ_GRID, gAlleycat.vizGrid);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_VIZ_ROAD, gAlleycat.vizRoad);

@@ -31,6 +31,7 @@
  * about 11 degrees. Never on the emergency paths below (handbrake turn, reverse
  * burst): those return an explicit pad before this is reached. */
 #define ALLEYCAT_FASTSTEER_BAND	128
+#define ALLEYCAT_STEER_DEAD	40	/* game units of error below which the wheel is left to centre */
 
 static int sStuckFrames;
 static int sRecoverFrames;
@@ -307,33 +308,59 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		pad = 0;			/* on the target: hold steady */
 	}
 
-	/* steer with hysteresis, so it does not saw at the wheel: start turning when
-	 * the error passes START, keep turning until it falls back under HOLD, and
-	 * never flip sides on noise. */
+	/* STEERING. Lead the heading error with where the nose is ABOUT to be: heavy cars
+	 * carry real rotational momentum, so chasing the current error overshoots, and
+	 * subtracting yaw*lead lets the wheel straighten (and countersteer) before the
+	 * error closes. The slip term adds the slide.
+	 *
+	 * `steer_mode` 1 (default) steers by WHEEL ANGLE, like an analogue stick. The pad
+	 * is digital, but handling.c turns it into an integrator: a held bit winds the
+	 * wheel +-32 a frame (+-64 with the fast bit) and a released one centres it 64 a
+	 * frame. So the error becomes a TARGET angle (less lock the faster the car goes),
+	 * and the pad is tapped only while the wheel is short of it - the release does
+	 * the rest. 0 is the old hysteresis relay: lock until the error closes. */
 	{
-		int startBand = 70;
-		int holdBand = 30;
-		/* Lead the heading error with where the nose is ABOUT to be. Heavy cars
-		 * carry real rotational momentum, so chasing the current error overshoots;
-		 * subtracting yaw*lead lets the wheel straighten - and countersteer - before
-		 * the error closes, which is what stops the up-the-street oscillation. */
 		int pred = diff - gAlleycat.carState.yaw * gAlleycat.yawLead + AlleycatSlipSteer(car);
 		int apred = pred < 0 ? -pred : pred;
 		int dir = pred > 0 ? 1 : -1;
+		int fast = 0;
 
 		gAlleycat.lastPred = pred;	/* the steer trace reads this */
 
-		if (gAlleycat.lastSteerDir == dir && apred > holdBand)
-			;					/* stay on it */
-		else if (apred > startBand)
-			gAlleycat.lastSteerDir = dir;
-		else
-			gAlleycat.lastSteerDir = 0;
+		if (gAlleycat.steerMode)
+		{
+			int wheel = car->wheel_angle;
+			int lim = 511 - (spd > 30 ? (spd - 30) * 3 : 0);
+			int want = apred < ALLEYCAT_STEER_DEAD ? 0 : apred * 3 / 2;
+			int aw = wheel < 0 ? -wheel : wheel;
 
-		/* TIGHT TURN: a real heading error gets the fast lock rate (see
-		 * ALLEYCAT_FASTSTEER_BAND). Added here, where `apred` is the damped
-		 * error the decision actually used. */
-		if (gAlleycat.lastSteerDir != 0 && apred > ALLEYCAT_FASTSTEER_BAND &&
+			if (lim < 160) lim = 160;
+			if (gAlleycat.steerCap > 0 && lim > gAlleycat.steerCap) lim = gAlleycat.steerCap;
+			if (want > lim) want = lim;
+
+			/* short of the target, or on the wrong side of centre: tap toward it */
+			if (want > 0 && (wheel * dir < 0 || aw < want))
+			{
+				gAlleycat.lastSteerDir = dir;
+				fast = (want - (wheel * dir < 0 ? -aw : aw)) > ALLEYCAT_FASTSTEER_BAND;
+			}
+			else
+				gAlleycat.lastSteerDir = 0;
+		}
+		else
+		{
+			if (gAlleycat.lastSteerDir == dir && apred > 30)
+				;					/* stay on it */
+			else if (apred > 70)
+				gAlleycat.lastSteerDir = dir;
+			else
+				gAlleycat.lastSteerDir = 0;
+
+			fast = apred > ALLEYCAT_FASTSTEER_BAND;
+		}
+
+		/* TIGHT TURN: a real error gets the fast lock rate (see ALLEYCAT_FASTSTEER_BAND) */
+		if (gAlleycat.lastSteerDir != 0 && fast &&
 		    (spd <= gAlleycat.fastSteerMax || apred > ALLEYCAT_FASTSTEER_BAND * 3))
 			pad |= (unsigned int)CAR_PAD_FASTSTEER;
 	}

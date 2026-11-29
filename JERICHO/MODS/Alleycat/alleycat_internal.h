@@ -166,6 +166,7 @@ typedef struct ALLEYCAT_STATE
 	int	slipGain;		/* percent of the slip beyond a normal angle added to the steer error */
 	int	slipLift;		/* slip (game units) beyond which the throttle is lifted; 0 = never */
 	int	wheelLift;		/* front wheel angle beyond which power is lifted at speed; 0 = never */
+	int	steerMode;		/* steer_mode: 1 = wheel-angle target, 0 = hysteresis relay */
 	int	fastSteerMax;		/* the L1 fast steer is used for ordinary corrections up to this speed */
 	int	handbrakeMax;		/* the wall-evasion handbrake is used only up to this speed */
 	int	gripLearn;		/* 1 = adapt the corner grip budget to what the car does */
