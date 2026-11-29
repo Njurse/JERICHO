@@ -101,6 +101,7 @@ void AlleycatMapStickPath(ALLEYCAT_MAP* map, const int* wx, const int* wz, int n
 
 /* Traversal cost. Blocked samples cost ALLEYCAT_MAP_COST_BLOCKED. */
 int  AlleycatMapCost(const ALLEYCAT_MAP* map, int ix, int iz);
+int  AlleycatMapRoadEdge(const ALLEYCAT_MAP* map, int ix, int iz);	/* road sample's distance to the road edge: 1..3, 4 = well inside */
 
 /* Where a window centred on `centre` puts its first sample: the lattice is ANCHORED TO
  * THE WORLD (every sample sits on a multiple of ALLEYCAT_MAP_STEP), not to the car.

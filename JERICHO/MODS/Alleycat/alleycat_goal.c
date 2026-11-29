@@ -41,6 +41,7 @@ static int AlleycatJoyPickGoal(CAR_DATA* car, int wild, int* gx, int* gz)
 {
 	int cx, cz, ix, iz;
 	int candX = 0, candZ = 0, count = 0;
+	int bestX = 0, bestZ = 0, bestCount = 0;	/* the preferred tier: mid-road, and well ahead */
 	int cwX = car->hd.where.t[0];
 	int cwZ = car->hd.where.t[2];
 	int fwdX = RSIN(car->hd.direction);
@@ -106,14 +107,29 @@ static int AlleycatJoyPickGoal(CAR_DATA* car, int wild, int* gx, int* gz)
 				candX = wx;
 				candZ = wz;
 			}
+
+			/* PREFER the middle of a road (not a kerb or a random side of it) and
+			 * a heading close to the one we have (cos > 0.63): a car that picks
+			 * its next point straight on, mid-road, commits to the drive instead
+			 * of weaving toward wherever the dice landed. */
+			if (!wild && AlleycatMapRoadEdge(&gAlleycat.map, ix, iz) >= 4 && cosScaled >= 2600)
+			{
+				bestCount++;
+
+				if (AlleycatRand() % bestCount == 0)
+				{
+					bestX = wx;
+					bestZ = wz;
+				}
+			}
 		}
 	}
 
 	if (count == 0)
 		return 0;
 
-	*gx = candX;
-	*gz = candZ;
+	*gx = bestCount > 0 ? bestX : candX;
+	*gz = bestCount > 0 ? bestZ : candZ;
 
 	return 1;
 }
@@ -132,6 +148,17 @@ int AlleycatGoalArrived(CAR_DATA* car)
 	long long dz = (long long)gGoal.z - (long long)car->hd.where.t[2];
 
 	return (dx * dx + dz * dz) < (1600LL * 1600LL);
+}
+
+/* Time to choose the NEXT goal: a few blocks short of this one, so the car keeps
+ * rolling toward somewhere instead of easing off into a point and then deciding.
+ * (Arrived, above, is the tight test - a detour waypoint is held until that.) */
+static int AlleycatGoalNearlyThere(CAR_DATA* car)
+{
+	long long dx = (long long)gGoal.x - (long long)car->hd.where.t[0];
+	long long dz = (long long)gGoal.z - (long long)car->hd.where.t[2];
+
+	return (dx * dx + dz * dz) < (3600LL * 3600LL);
 }
 
 /* The A* window is ALLEYCAT_MAP_SIZE samples of ALLEYCAT_MAP_STEP units, centred on
@@ -169,7 +196,7 @@ void AlleycatGoalPickFlee(CAR_DATA* car, int targetX, int targetZ, int threatMov
 {
 	ALLEYCAT_GOAL goal;
 
-	if (!((!gGoal.has || AlleycatGoalArrived(car) || !gAlleycat.havePlan || gAlleycat.forceNewGoal || threatMoved) &&
+	if (!((!gGoal.has || AlleycatGoalNearlyThere(car) || !gAlleycat.havePlan || gAlleycat.forceNewGoal || threatMoved) &&
 	      gAlleycat.tick - sLastPickTick >= 10))
 		return;
 
@@ -213,7 +240,7 @@ void AlleycatGoalPickFlee(CAR_DATA* car, int targetX, int targetZ, int threatMov
  * there forever ("glued"). Shared by Joyride and Evade. */
 void AlleycatGoalPickWander(CAR_DATA* car, int* force)
 {
-	if (!((!gGoal.has || AlleycatGoalArrived(car) || !gAlleycat.havePlan || gAlleycat.incomplete || gAlleycat.forceNewGoal) &&
+	if (!((!gGoal.has || AlleycatGoalNearlyThere(car) || !gAlleycat.havePlan || gAlleycat.incomplete || gAlleycat.forceNewGoal) &&
 	      gAlleycat.tick - sLastPickTick >= 10))
 		return;
 

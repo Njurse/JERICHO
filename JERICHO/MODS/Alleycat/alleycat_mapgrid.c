@@ -49,7 +49,7 @@ int AlleycatMapClearance(const ALLEYCAT_MAP* map, int ix, int iz)
  * across a road's width costs the same and the A* hugs whichever kerb is the shorter
  * way: the car then rides the edge, clips corners and drops a wheel onto the verge.
  * Windows edges are unknown, not "edge". */
-static int AlleycatMapRoadEdge(const ALLEYCAT_MAP* map, int ix, int iz)
+int AlleycatMapRoadEdge(const ALLEYCAT_MAP* map, int ix, int iz)
 {
 	int d, dx, dz;
 
