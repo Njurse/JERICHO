@@ -193,9 +193,13 @@ int AlleycatMapBuild(ALLEYCAT_MAP* map, int x, int y, int z)
 	map->centreY = y;
 	map->centreZ = z;
 
-	/* an odd grid, so sample ALLEYCAT_MAP_SIZE/2 IS the centre we were given */
-	map->originX = x - (ALLEYCAT_MAP_SIZE / 2) * ALLEYCAT_MAP_STEP;
-	map->originZ = z - (ALLEYCAT_MAP_SIZE / 2) * ALLEYCAT_MAP_STEP;
+	/* an odd grid, so sample ALLEYCAT_MAP_SIZE/2 is the one NEAREST the centre we were
+	 * given. The lattice is anchored to the world (see AlleycatMapSnapOrigin): the
+	 * old origin of "centre minus half a window" slid the whole sampling pattern
+	 * with the car, so the same wall landed in different samples on every re-plan. */
+	AlleycatMapStickClear(map);	/* the caller asks for stickiness AFTER the build */
+	map->originX = AlleycatMapSnapOrigin(x);
+	map->originZ = AlleycatMapSnapOrigin(z);
 
 	if (!AlleycatMapWorldLoaded())
 	{

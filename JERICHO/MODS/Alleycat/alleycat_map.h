@@ -60,7 +60,18 @@ typedef struct ALLEYCAT_MAP
 	int	clear[ALLEYCAT_MAP_SIZE][ALLEYCAT_MAP_SIZE];	/* samples to the nearest blocked one, capped */
 	int	turnCost;	/* extra cost for changing direction between samples (0 = off) */
 	int	offroadCost;	/* extra cost for an OFF-ROAD sample (the road preference) */
+
+	/* ROUTE STICKINESS: the samples of the route being replaced (AlleycatMapStickPath), and what
+	 * every OTHER sample then costs on top. 0 = off. */
+	unsigned char stick[ALLEYCAT_MAP_SIZE][ALLEYCAT_MAP_SIZE];
+	int	stickCost;
 } ALLEYCAT_MAP;
+
+/* The surcharge a re-plan puts on every sample off the previous route. Two routes round a block
+ * cost nearly the same, and a fresh plan every few tenths of a second picked whichever won on
+ * that frame's sub-sample noise - the car swung between them. With the old route cheaper by
+ * this much per sample (20% of the base 100) a new route has to be clearly better to take over. */
+#define ALLEYCAT_MAP_STICK_COST	20
 
 /* The extra cost an off-road sample carries. On-road samples cost 100, so this
  * only says how strongly the planner prefers the road network WHEN THE ROAD GOES
@@ -83,8 +94,21 @@ int  AlleycatMapClearance(const ALLEYCAT_MAP* map, int ix, int iz);
 #define ALLEYCAT_MAP_OPEN_SNAP	4	/* how far out to look, in samples */
 int  AlleycatMapNearestOpen(const ALLEYCAT_MAP* map, int ix, int iz, int* ox, int* oz);
 
+/* Forget the stickiness (a fresh build starts without it); mark the samples within one of the
+ * polyline wx[]/wz[] (n points) and put `surcharge` on every other one. Pure. */
+void AlleycatMapStickClear(ALLEYCAT_MAP* map);
+void AlleycatMapStickPath(ALLEYCAT_MAP* map, const int* wx, const int* wz, int n, int surcharge);
+
 /* Traversal cost. Blocked samples cost ALLEYCAT_MAP_COST_BLOCKED. */
 int  AlleycatMapCost(const ALLEYCAT_MAP* map, int ix, int iz);
+
+/* Where a window centred on `centre` puts its first sample: the lattice is ANCHORED TO
+ * THE WORLD (every sample sits on a multiple of ALLEYCAT_MAP_STEP), not to the car.
+ * Centring the window on the car's exact position meant every rebuild probed the
+ * scenery at a different sub-sample phase, so the same wall was "blocked" in
+ * different samples from one re-plan to the next and the route shifted with it.
+ * Returns the world coordinate of sample 0 on that axis. Pure. */
+int  AlleycatMapSnapOrigin(int centre);
 
 /* World <-> sample conversion. AlleycatMapSampleIndex returns 1 and writes the
  * nearest sample when (x, z) is inside the window, 0 when it is not. */

@@ -86,6 +86,39 @@
  * that is not on one. */
 #define ALLEYCAT_CFG_OFFROAD_COST      "offroad_cost"
 
+/* CAR HANDLING. A car carries momentum and its velocity can point somewhere other
+ * than its nose; that angle is the slip, and these knobs say what the driver does
+ * about it (alleycat_pad.c, alleycat_traction.c, alleycat_speed.c). Defaults are
+ * starting points for a heavy car: tune them live from the Handling page.
+ *
+ * `slip_gain`: in a slide, the percentage of the slip BEYOND an ordinary cornering
+ * angle that is added to the steering error - counter-steer in a tail slide, and a
+ * measure of unwinding the lock in a push. 0 = steer only at the aim, as before. */
+#define ALLEYCAT_CFG_SLIP_GAIN         "slip_gain"
+
+/* `slip_lift`: the slip angle (game units, 4096 = a full turn; 220 ~ 19 degrees)
+ * past which the throttle is lifted, and - at 1.5x - the brake is released.
+ * 0 = never lift for a slide. */
+#define ALLEYCAT_CFG_SLIP_LIFT         "slip_lift"
+
+/* `wheel_lift`: the front wheel angle past which the throttle is lifted while the
+ * car is fast (352 = the engine's regular lock). 0 = never. */
+#define ALLEYCAT_CFG_WHEEL_LIFT        "wheel_lift"
+
+/* `fast_steer_max`: the L1 fast steer (64 a frame instead of 32) is used for ordinary
+ * corrections only up to this speed; above it only for a heading error well past a
+ * normal turn. A heavy car snapped to lock at speed is a spin. */
+#define ALLEYCAT_CFG_FAST_STEER_MAX    "fast_steer_max"
+
+/* `handbrake_max`: the wall-evasion handbrake turn is used only up to this speed;
+ * faster than that the driver brakes and steers for the open side instead. */
+#define ALLEYCAT_CFG_HANDBRAKE_MAX     "handbrake_max"
+
+/* `grip_learn`: 1 = adapt the corner grip budget (`corner_g`) to what the car does:
+ * it is cut while the car slides and handed back, slowly, while it corners clean, so
+ * a heavy truck and a light coupe each find their own corner speeds. 0 = fixed. */
+#define ALLEYCAT_CFG_GRIP_LEARN        "grip_learn"
+
 /* visualization layers (0/1) */
 #define ALLEYCAT_CFG_VIZ_GRID          "viz_grid"
 #define ALLEYCAT_CFG_VIZ_ROAD          "viz_road"
@@ -191,5 +224,28 @@
  * units, so the aim sits much further down the road: the car holds its speed
  * through the turn instead of correcting short and often. */
 #define ALLEYCAT_CFG_PANIC_LOOKAHEAD   "panic_lookahead"
+
+/* TARGET PLAYER: who a multiplayer behavior is about. Pursuit chases them, and
+ * Joyride runs from them when `flee` is on - the behavior picks the verb, this picks
+ * the player.
+ *   -1  auto (the default): the host for a client, the nearest player for the host
+ *   -2  the nearest other player with a car
+ *   >=0 that player's id (a session's ids belong to that session: one that is not
+ *       here answers "nobody", and the AI wanders) */
+#define ALLEYCAT_CFG_TARGET_PLAYER     "target_player"
+#define ALLEYCAT_TARGET_AUTO           (-1)
+#define ALLEYCAT_TARGET_NEAREST        (-2)
+
+/* DRIVE TO: how the Drive-to behavior drives. 0 = TRAFFIC (the road's own limit plus
+ * pace_pct, stops at red lights), 1 = FAST (no pace limit, runs the lights - the swerving,
+ * dodging way the game drives). The destination itself is picked on the map (menu) and
+ * is not stored: it is a point in this level. */
+#define ALLEYCAT_CFG_DEST_STYLE        "dest_style"
+#define ALLEYCAT_DEST_TRAFFIC          0
+#define ALLEYCAT_DEST_FAST             1
+
+/* The L2 shortcut that opens the Alleycat page. 1 = on (the default). With it off the
+ * page is still reached through Pause -> JERICHO Addons -> Alleycat. */
+#define ALLEYCAT_CFG_MENU_SHORTCUT     "menu_shortcut"
 
 #endif /* ALLEYCAT_H */

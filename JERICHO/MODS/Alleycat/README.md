@@ -11,6 +11,46 @@ world line (`Debug_AddLineDepth`), and reads/writes the car and player data
 globals directly — the same reason the `mp` module (which the AI search code is
 lifted from) is compiled in.
 
+## What changed in 0.6.1
+
+- **Steadier routes.** A re-plan now has to find a route clearly better than the one the car
+  is on before it takes over (the old route is 20% cheaper per sample), so the car no longer
+  swings between two near-equal ways round a block. The aim's look-ahead shortens at once when
+  line of sight is lost and lengthens back slowly, so the aim does not jump across the road.
+- **Bolder driving.** The grip learner needs a real slide (~25 degrees), loses grip slower,
+  regains it faster and never goes below 65%; the slide lift starts at ~19 degrees and the
+  wheel-lock lift only when the car is near its corner speed. The 0.5.0 values were tight
+  enough to cut the power in ordinary cornering.
+- **Drive to cancels** when the behavior is changed (menu or ini).
+
+## What changed in 0.6.0
+
+- **Drive to.** A new behavior: pick a point on the fullscreen map and the car drives
+  there and stops. *Traffic* style keeps to the road's limit and stops at red lights;
+  *Fast* style is the driver's own swerving and dodging at top speed (see *Drive to*).
+- **Target player.** In a session the Players page names who a player behavior is
+  about: Auto, Nearest, or a player by name. Pursuit chases them, Joyride runs from
+  them (see *Multiplayer: follow and flee*).
+- **L2 shortcut toggle.** `menu_shortcut` (and a row on the main page) turns the L2
+  shortcut off; the page is still at Pause -> JERICHO Addons -> Alleycat.
+
+## What changed in 0.5.0
+
+- **The planner's grid is anchored to the world.** It used to be centred on the
+  car's exact position, so every re-plan probed the scenery at a different
+  sub-sample phase and the same wall landed in different samples from one plan
+  to the next. Samples now sit on multiples of the sample step, so the same wall
+  is the same cells on every plan. Waypoint 0 is the car itself, not the centre
+  of the nearest sample; string-pulling keeps its clearance; and the aim point is
+  clipped to what the car can actually see (see *What the planner will and will
+  not route through*).
+- **The driver reads slip and grip.** Slip, wheel lock and speed now feed the
+  steering, the throttle and the brake, the corner model looks at every corner
+  ahead instead of only the sharpest, and the corner grip budget is learned per
+  car (see *Car dynamics*). New knobs are on the menu's Handling page.
+- **The source is split into small single-purpose files** (see *Layout*), and the
+  settings page is a short tree of submenus instead of one long list.
+
 ## How it drives
 
 The car stays **the player's own car** (`CONTROL_TYPE_PLAYER`). Alleycat produces a
@@ -85,6 +125,42 @@ between `st.n.linearVelocity` and the heading) and drives to a **grip budget**:
 - the pad then brakes over that target, lifts slightly over, and powers out under;
 - a **wall-evasion handbrake** tight-turns when scenery is close ahead;
 - `grip` (100 = hooked up) falls with the slide, and is on the HUD.
+
+### Reading the slide (0.5.0)
+
+The slip angle used to be a number on the HUD and nothing more. It now drives the
+car, with the work split over three small files:
+
+- **Counter-steer** (`alleycat_traction.c`, `slip_gain`). Slip beyond an ordinary
+  cornering angle (~8 degrees) is added to the steering error, signed the same way:
+  a velocity to the right of the nose asks for right lock. In a tail slide that is
+  counter-steer, in a push it unwinds some lock. Below the ordinary angle the car
+  steers exactly as before, and past ~90 degrees (a spin, or reversing) it is
+  ignored.
+- **Traction** (`alleycat_traction.c`, `slip_lift`, `wheel_lift`). The pedals are
+  on/off, so the grip budget is spent by *not* pressing: no throttle while the car
+  slides, none with the front wheels near lock at speed, the brake released in a
+  deep slide (a locked wheel steers nothing) and pulsed two frames in three when the
+  car is only slightly over its target speed. Reversing is left to the stuck
+  recovery.
+- **Speed gates** (`alleycat_pad.c`, `fast_steer_max`, `handbrake_max`). The L1 fast
+  steer snaps a heavy car to full lock, so ordinary corrections only get it below
+  `fast_steer_max`. The wall-evasion handbrake throws a heavy car sideways, so above
+  `handbrake_max` the driver brakes and steers for the open side instead.
+- **The grip learner** (`alleycat_speed.c`, `grip_learn`). A truck and a coupe do not
+  share a lateral-g budget and no car table is kept. The configured `corner_g` is
+  scaled by a learned percentage: it drops quickly while the slip angle says the
+  tyres have let go (~25 degrees) and is handed back, slowly, only while the car
+  *corners* without slipping. It restarts when the player's car changes and is
+  clamped to 65-120%. The HUD shows it as `(car NN%)`.
+- **Every corner, not the sharpest one.** `AlleycatScanCurve` used to report the
+  sharpest turn in the look-ahead, so a hairpin 5,000 units away hid a moderate bend
+  1,500 units away that actually allowed less speed (the braking distance to the far
+  one is long). It now reports the corner that limits the speed.
+
+Start from the defaults and tune live from the Handling page with `steer_trace` on:
+`tools/alleycat_steer_stats.py` prints how often the car slid, how often the
+throttle was lifted and why, and the grip the learner settled on.
 
 The A\* cost model hugs the middle hard (a squared clearance penalty), so it
 routes around a block rather than squeezing a short gap past a building.
@@ -176,6 +252,30 @@ The road network is a **preference, never a wall**: an off-road sample costs
 takes the roads when they go the same way as the target, and still leaves them to
 reach a goal that is not on one. At 0 there is no road preference at all.
 
+### Where the grid sits, and what the route is made of (0.5.0)
+
+- **World-anchored lattice.** `AlleycatMapSnapOrigin` puts every sample on a multiple
+  of the sample step (an eighth of an engine cell, so samples line up with the
+  engine's cell edges). Two plans a second apart probe the same points, so the
+  blocked/open picture of a block no longer drifts with the car.
+- **Waypoint 0 is the car.** The route used to start at the centre of the sample
+  nearest the car; it now starts at the car's real position, and the first
+  straight run is tested from there.
+- **Smoothing keeps its clearance.** The string-pulling that turns the cell staircase
+  into straight runs only keeps a run that holds `ALLEYCAT_STAR_SMOOTH_MARGIN`
+  samples from anything blocked (capped at what the run's own ends have, so a start
+  or goal in a tight spot still works). It used to shave every corner down to the
+  edge of the blocked zone, undoing the clearance the cost model had paid for. A
+  plan may hold 40 waypoints (was 24).
+- **The aim is clipped to what the car can see.** The look-ahead grows with speed
+  (up to ~3,400 units), which put the aim point well past a corner, and the line
+  from the car to it then cut across the inside of the block. If that line crosses a
+  blocked sample the look-ahead is shortened to 70, 50, then 35 percent until the
+  car has line of sight. With no window, or the car standing in a blocked sample
+  (hugging a wall), the aim is left alone. `aim_clip` in the steer trace shows how
+  much of the look-ahead was kept.
+
+
 ## Measuring the steering loop
 
 The once-a-second `[Alleycat] drive` line (written only while `steer_trace` is on)
@@ -221,6 +321,36 @@ goes back to following or wandering the moment the pursuit ends.
 `flee_police` (default 1) turns it off. **It needs `immune = 0`** - the default
 since 0.2.0: immunity pins the wanted level at zero, so with it on no pursuit ever
 starts and this can never trigger.
+
+## Drive to
+
+Pause -> JERICHO Addons -> Alleycat -> Drive to -> *Pick destination on map* opens the
+engine's own fullscreen map with a reticle fixed at the centre of the screen. The d-pad pans
+the map under it over the whole city (the engine's own scroll); Cross drives to the spot under
+the reticle, Triangle cancels. The map is held unrotated while picking (R1 is put back). The
+reticle and the destination are drawn as the engine draws its mission targets, a flashing
+light blip, and the destination stays on the overhead and fullscreen maps while it is set.
+
+The screen point becomes a world position through `FullscreenMapScreenToWorld`, a small
+JERICHO-HOOK added to the engine's `overmap.c` / `overmap.h` (scroll included; unrotated map
+only). It is the one engine change Alleycat needs.
+
+The pick is made drivable in three steps (`alleycat_dest.c`): it is clamped two cells
+inside the level so the car is never sent out of bounds; pulled onto the nearest road
+where the engine can answer for it; and, once it is inside the planner's window, pulled
+onto the nearest road sample of the planner's own grid. Past the window the planner
+steers for the window's edge in its direction and re-plans as the car closes in, as the
+pursuit does for a far host.
+
+- **Traffic** (`dest_style` 0): the road's limit plus `pace_pct`, the `max_steer` cap,
+  and a stop at every red light whatever `run_lights` says.
+- **Fast** (`dest_style` 1): no pace limit and no lights, at `top_speed`.
+
+Either way the speed target comes down inside 6,000 units of the destination so the car
+arrives at a walking pace. On arrival (within 1,200 units) it holds until it has stopped
+and is handed back to Manual. The destination is a point in this level and is not saved:
+a new level, or *Cancel destination*, clears it. Choosing Drive to in the Behavior row with
+no destination just holds the car still.
 
 ## Evade
 
@@ -357,33 +487,41 @@ cop sirens chase the test drive. Manual play (`mode = 0`) is left untouched.
 ## Settings page (L2)
 
 Alleycat's settings are a page of the game's own pause menu (`jer_pause_menu.h`,
-id `alleycat`): Continue → JERICHO Addons → Alleycat. **L2** opens the pause straight on
+id `alleycat`): Continue -> JERICHO Addons -> Alleycat. **L2** opens the pause straight on
 that page (`jer_pause_menu_open`), only while Alleycat is enabled. Triangle or Start
 on the page closes the pause; *Close* does too.
 
-| Row | What it does |
-|-----|--------------|
-| Behavior: < Manual / Joyride / Pursuit / Evade > | left/right or Cross |
-| Immunity | `immune` |
-| Follow players | `follow` |
-| Pursuit: ram | `pursuit_ram` (no clearance hold; drive into the target) |
-| Flee players | `flee` |
-| Evade settings | submenu: *Pace* (`pace_pct`, ±5), *Red lights* Run/Stop (`run_lights`), *Cop clearance* (`cop_clearance`, ±500), *Max steer* (`max_steer`, ±32, "no cap" at 352+), *Road limit* (read-only: the limit of the road under the car and the cruise Evade makes of it), *Back* |
-| Road view | `viz_road` |
-| Path view | `viz_path` |
-| HUD lines | `viz_hud` |
-| Steer trace | Cross: off / every 3 frames; left/right: 0-30 (`steer_trace`) |
-| Dump road graph | writes the graph (see *Road-graph dump*) once the game runs again |
-| Close | back to the game |
+```
+Alleycat
+  Behavior: < Manual / Joyride / Pursuit / Evade >     left/right or Cross
+  Driving          Aggression (speed_scale)  Top speed  Corner grip (corner_g)
+                   Look ahead  Immunity
+  Handling         Learn car grip  [This car's grip: readout]  Slide steer
+                   Slide lift  Lock lift  Fast steer to  Handbrake to
+  Players          Target (in a session: Auto / Nearest / a player)  Follow players
+                   Pursuit: ram  Flee players  Flee police
+  Drive to         Pick destination on map  Style (Traffic / Fast)
+                   [Destination readout]  Cancel destination
+  Evade settings   Pace  Red lights  Cop clearance  Max steer  [Road limit: readout]
+  Display          Road view  Path view  Grid view  HUD lines
+  Debug            Steer trace (Cross: off / every 3 frames; left/right: 0-30)
+                   Dump road graph
+  L2 shortcut      On / Off
+  Close
+```
 
-Every change is written to `Alleycat.ini` at once. The pause stops the game, so the
-car gets no input while the page is open; the key that closed it (Cross, Triangle,
-Start, L2) is kept off the car until it is released, so closing never accelerates,
-leaves the car or cycles the control mode. `viz_grid` has no row (it is heavy);
-set it in the ini. L2 is still the camera's look-left (and Caine's Crossfire's
-gun): those read the pad outside the car-pad hook. Before 0.3.0 the menu was a
-bare text list drawn over the game that ran off the bottom of the screen and
-showed `> > Joyride` (the label and the cursor both drew a `>`).
+A number row steps with left/right (Cross steps up); a switch row toggles with Cross.
+`0` reads as `off` on the handling rows that mean "never". Every change is written
+to `Alleycat.ini` at once. The pause stops the game, so the car gets no input while
+the page is open; the key that closed it (Cross, Triangle, Start, L2) is kept off
+the car until it is released, so closing never accelerates, leaves the car or cycles
+the control mode. L2 is still the camera's look-left (and Caine's Crossfire's gun):
+those read the pad outside the car-pad hook.
+
+A row is a descriptor (`ALLEYCAT_MENU_INT` / `ALLEYCAT_MENU_TOGGLE`, in
+`alleycat_menu_priv.h`) and a line in `alleycat_menu_pages.c`: adding a setting to a
+page is one of each. The page ids (`alleycat.driving`, `alleycat.handling`, ...) are
+stable, so another module can add rows with `jer_pause_menu_add_items`.
 
 ## Road-graph dump
 
@@ -396,28 +534,60 @@ the working directory:
 
 ## Layout
 
+Every file does one job, and none is over ~420 lines. `alleycat_internal.h` carries the
+same map for the code; the two headers named in the driver and behavior groups are
+the seams between the parts.
+
 | File | Purpose |
 |------|---------|
-| `alleycat.c/.h` | module entry, config, the CAR_PAD injection and the HUD |
-| `alleycat_internal.h` | shared state + file map (glue between this module's files) |
-| `alleycat_map.*` | the occupancy grid (engine probes: `CellEmpty`, `JerRoadAt`, `MapHeight`) |
-| `alleycat_mapgrid.c` | the pure grid queries + cost model |
-| `alleycat_star.*` | A\* over the grid |
-| `alleycat_local.*` | the local search ("get back to a road") |
+| **module** | |
+| `alleycat.c/.h` | module entry, the hooks (car pad, frame, game start), the shared state; `alleycat.h` is the config key contract |
+| `alleycat_internal.h` | the shared state struct + the file map |
+| `alleycat_config.c` | the tunables: read from / written to `Alleycat.ini` |
+| `alleycat_log.c` | the state line, the steer trace and the drive line |
+| `alleycat_hud.c` | the top-left HUD corner |
+| `alleycat_immune.c` | immunity: no damage, no wanted level |
+| `alleycat_viz.c` | debug drawing |
+| **the world and the planner** (the first four are pure: no engine, host-tested) | |
+| `alleycat_map.*` | the occupancy grid (engine probes: `CellEmpty`, `JerRoadAt`, `MapHeight`), world-anchored |
+| `alleycat_mapgrid.c` | the pure grid queries, cost model and polyline geometry |
+| `alleycat_star.*` | A\* over the grid, smoothed by line of sight with a clearance margin |
+| `alleycat_local.*` | the local search ("get back to a road", bolt-holes) |
 | `alleycat_road.*` | the engine road graph (surfaces + `ConnectIdx`) as nodes/edges |
 | `alleycat_dump.c` | the offline road-graph export |
-| `alleycat_drive.*` | pad injection + waypoint following |
-| `alleycat_behavior.*` | the modular behavior table |
+| **the driver** (`alleycat_drive.h` is the public face, `alleycat_drive_priv.h` the seams, `alleycat_engine.h` the engine includes) | |
+| `alleycat_plan.c` | the window, the route, the corners ahead, the aim (clipped to line of sight) |
+| `alleycat_speed.c` | the corner/braking model and the grip learner |
+| `alleycat_feel.c` | feelers and the traffic probe |
+| `alleycat_pad.c` | the pad: steering, throttle, brake, stuck recovery |
+| `alleycat_traction.c` | counter-steer and traction: what to do about a slide |
+| `alleycat_car.c` | the player's car and what it is doing (speed, slip) |
+| `alleycat_roadinfo.c` | the road under the car: speed limit, traffic lights |
+| `alleycat_rand.c` | the run RNG |
+| `alleycat_drive.c` | the per-level reset |
+| **the behaviors** (`alleycat_behavior.h` is the contract, `alleycat_behavior_priv.h` the seams) | |
+| `alleycat_behavior.c` | the table: mode id -> name -> tick |
+| `alleycat_goal.c` | destinations, bolt-holes, arrival, clamping a far target to the window |
+| `alleycat_wander.c` | Joyride and Pursuit |
+| `alleycat_evade.c` | Evade |
+| `alleycat_driveto.c` | Drive to: a map destination, Traffic or Fast |
+| `alleycat_dest.c` | the destination: bounds, road snap, arrival |
+| `alleycat_mappick.c` | the map cursor that picks it, and its blip on the map |
+| `alleycat_lights.c` | stopping for a red light (Evade and Drive to) |
+| `alleycat_target.c` | the target-player setting |
 | `alleycat_follow.*` | who the AI chases in multiplayer (the mp host, or the nearest player on a dedicated server) + the clearance; the police Evade keeps clear of |
-| `alleycat_viz.c` | debug drawing |
-| `alleycat_menu.c` | the settings page (pause menu) and the L2 key |
+| **the settings page** (`alleycat_menu_priv.h`) | |
+| `alleycat_menu.c` | L2 opens the page; the keys that closed it stay off the car |
+| `alleycat_menu_pages.c` | what is on the pages, in what order |
+| `alleycat_menu_rows.c` | how a number / switch / choice row behaves |
+| **tools** | |
 | `tools/follow_host.*` | join a match on localhost as an extra player that follows the host |
-| `tools/alleycat_steer_stats.py` | summarise a `steer_trace` log (the steering loop's own numbers) |
+| `tools/alleycat_steer_stats.py` | summarise a `steer_trace` log (the steering loop's own numbers, and the handling ones) |
 
 The search library (`alleycat_map` / `alleycat_mapgrid` / `alleycat_star` / `alleycat_local`)
-is a namespaced copy of `mp`'s `ai/` — both modules are compiled into the same
+is a namespaced copy of `mp`'s `ai/` - both modules are compiled into the same
 exe, so the symbols must not collide. The pure half is exercised engine-free by
-`src_rebuild/Game/C/JERICHO/test/test_alleycat_path.c`.
+`test_alleycat_path.c`.
 
 ## Tunables (`JERICHO/CONFIG/Alleycat.ini`, namespace `[Alleycat]`, read live)
 
@@ -435,6 +605,28 @@ See `alleycat.h` for the key names and defaults. The car-dynamics knobs:
 
 `brake_gain` is in speed^2 per world unit; 40 swamps the term (the target never
 drops), so keep it near 1.
+
+The 0.6.0 knobs:
+
+| key | default | meaning |
+|-----|---------|---------|
+| `target_player` | -1 | who a player behavior is about: -1 auto, -2 nearest other player, or a player id (ids belong to a session) |
+| `dest_style` | 0 | Drive to: 0 traffic, 1 fast |
+| `menu_shortcut` | 1 | 1 = L2 opens the Alleycat page |
+
+The handling knobs (see *Reading the slide*; all live on the menu's Handling page):
+
+| key | default | meaning |
+|-----|---------|---------|
+| `slip_gain` | 60 | percent of the slip beyond a normal cornering angle added to the steer error (counter-steer / unwind); 0 = steer at the aim only |
+| `slip_lift` | 220 | slip (game units, 4096 = a turn; 220 ~ 19 deg) past which the throttle is lifted and, at 1.5x, the brake released; 0 = never |
+| `wheel_lift` | 320 | front wheel angle past which the throttle is lifted while fast (352 = regular lock); 0 = never |
+| `fast_steer_max` | 90 | the L1 fast steer is used for ordinary corrections only up to this speed |
+| `handbrake_max` | 90 | the wall-evasion handbrake turn is used only up to this speed; faster, the driver brakes and steers for the open side |
+| `grip_learn` | 1 | 1 = scale `corner_g` by what the car has shown it can do (65-120%); 0 = fixed |
+
+These are starting points chosen for a heavy rear-drive car, not measured values:
+the speed units are the engine's, and the defaults have not been tuned in-game.
 
 The multiplayer follow/pursuit knobs (see *Multiplayer: follow and flee*):
 
@@ -488,3 +680,21 @@ JERICHO\build_game.bat        (the game exe; the module is compiled in)
 
 Enable it from Options → JERICHO (mods menu), or set `Alleycat = 1` in
 `JERICHO/CONFIG/modlist.ini`.
+
+New source files are picked up by the project generator, so run the premake step
+once (`build_game.bat ... premake`, or any full `build_game.bat`) after pulling a
+version that adds files.
+
+## Tests
+
+The pure half of the library (map queries, cost model, A\*, the local search and the
+polyline geometry) is tested without the engine:
+
+```
+sh run_tests.sh      (in the JERICHO test folder, beside test_alleycat_path.c)
+```
+
+`test_alleycat_path.c` covers the world-anchored lattice (`AlleycatMapSnapOrigin`),
+the true start point, the clearance-margin line of sight, and that no smoothed run
+holds less clearance than the margin. It builds as C and as C++ (the module itself is
+compiled as C++).

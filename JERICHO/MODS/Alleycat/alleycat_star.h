@@ -38,7 +38,14 @@ extern "C" {
 
 /* Waypoints a plan may return. Beyond this the tail is dropped rather than the
  * path being rejected (the head is what matters). */
-#define ALLEYCAT_STAR_MAX_WAYPOINTS	24
+#define ALLEYCAT_STAR_MAX_WAYPOINTS	40
+
+/* Smoothing keeps a straight run only while it stays at least this many samples
+ * from anything blocked (or as far as its own endpoints already are: a route that
+ * had to squeeze through a gap may keep that gap). Without it the string-pulling
+ * shaved every corner down to the edge of the blocked zone, undoing the clearance
+ * the cost model had paid for. */
+#define ALLEYCAT_STAR_SMOOTH_MARGIN	2
 
 typedef struct ALLEYCAT_PATH
 {
@@ -65,6 +72,12 @@ int AlleycatStarPlan(const ALLEYCAT_MAP* map, int fromX, int fromZ, int toX, int
 
 /* Would a car get from one world point to another in a straight line? */
 int AlleycatStarLineClear(const ALLEYCAT_MAP* map, int fromX, int fromZ, int toX, int toZ);
+
+/* The same, and additionally every sample along the line must have at least
+ * `margin` samples of clearance - capped at the clearance of the two end samples,
+ * so a line that starts or ends in a tight spot is not refused for that alone.
+ * margin 0 is plain AlleycatStarLineClear. */
+int AlleycatStarLineClearMargin(const ALLEYCAT_MAP* map, int fromX, int fromZ, int toX, int toZ, int margin);
 
 #ifdef __cplusplus
 }

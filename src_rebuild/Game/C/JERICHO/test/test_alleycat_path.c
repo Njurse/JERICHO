@@ -729,6 +729,185 @@ static void test_dist2_no_wrap(void)
 	CHECK(AlleycatDist2(-150000, 0, 150000, 0) == 90000000000LL);
 }
 
+/* ------------------------------------------------------------------ */
+/* World-anchored lattice, true start, clearance-aware smoothing         */
+/* ------------------------------------------------------------------ */
+
+static void test_lattice_anchor(void)
+{
+	int c, last = -1000000, ok = 1;
+
+	/* every window starts on a multiple of the step, whatever the centre: the
+	 * sampling pattern belongs to the WORLD, not to the car (negative coordinates
+	 * included: the level is centred on 0) */
+	for (c = -40000; c <= 40000; c += 37)
+	{
+		int o = AlleycatMapSnapOrigin(c);
+		int centreSample = o + (ALLEYCAT_MAP_SIZE / 2) * ALLEYCAT_MAP_STEP;
+		int off = centreSample - c;
+
+		if (o % ALLEYCAT_MAP_STEP != 0)
+			ok = 0;
+
+		/* the middle sample is the one nearest the centre we asked for */
+		if (off > ALLEYCAT_MAP_STEP / 2 || off < -ALLEYCAT_MAP_STEP / 2)
+			ok = 0;
+
+		/* never steps backwards as the car moves forward */
+		if (o < last)
+			ok = 0;
+
+		last = o;
+	}
+
+	CHECK(ok);
+
+	/* two nearby car positions share ONE lattice - which is the whole point: the
+	 * same wall must land in the same samples on the next re-plan */
+	CHECK(AlleycatMapSnapOrigin(10000) == AlleycatMapSnapOrigin(10060));
+	CHECK(AlleycatMapSnapOrigin(-3) == AlleycatMapSnapOrigin(3));
+	CHECK(AlleycatMapSnapOrigin(0) == -(ALLEYCAT_MAP_SIZE / 2) * ALLEYCAT_MAP_STEP);
+}
+
+static void test_true_start(void)
+{
+	int fx = W(6) + 97, fz = W(6) - 61;
+
+	gridReset();
+
+	/* a car is never exactly on a sample: waypoint 0 is the car, not a cell centre */
+	CHECK(AlleycatStarPlan(&gMap, fx, fz, W(30), W(30), &gPath) == 1);
+	CHECK(gPath.waypoints >= 2);
+	CHECK(gPath.wx[0] == fx && gPath.wz[0] == fz);
+
+	/* ...and the partial route to an unreachable goal starts at the car too */
+	gridReset();
+	gridWallRow(20, 0, ALLEYCAT_MAP_SIZE - 1);
+	CHECK(AlleycatStarPlan(&gMap, fx, fz, W(10), W(30), &gPath) == 0);
+	CHECK(gPath.waypoints > 0);
+	CHECK(gPath.wx[0] == fx && gPath.wz[0] == fz);
+}
+
+static void test_line_clear_margin(void)
+{
+	gridReset();
+	gridWall(20, 20);
+
+	/* a run one sample past the wall is clear, but it brushes it */
+	CHECK(AlleycatStarLineClear(&gMap, W(10), W(21), W(30), W(21)) == 1);
+	CHECK(AlleycatStarLineClearMargin(&gMap, W(10), W(21), W(30), W(21), 2) == 0);
+
+	/* two samples off is the margin */
+	CHECK(AlleycatStarLineClearMargin(&gMap, W(10), W(22), W(30), W(22), 2) == 1);
+
+	/* margin 0 IS the plain test */
+	CHECK(AlleycatStarLineClearMargin(&gMap, W(10), W(20), W(30), W(20), 0) == 0);
+	CHECK(AlleycatStarLineClearMargin(&gMap, W(2), W(2), W(15), W(15), 0) == 1);
+
+	/* an end in a tight spot may still leave it: the margin is capped at what the
+	 * ends have, so a start touching a wall is not refused for that alone */
+	CHECK(AlleycatStarLineClearMargin(&gMap, W(20), W(21), W(20), W(30), 2) == 1);
+}
+
+static void test_smoothing_keeps_clearance(void)
+{
+	int k;
+
+	/* a long wall in open ground, the goal behind it: the route has to go round its
+	 * end. Smoothing may only keep a straight run that holds the clearance margin
+	 * (capped at its own ends), so it can never shave a leg closer to the wall than
+	 * the route A* itself paid for. */
+	gridReset();
+	gridWallRow(20, 5, 30);
+
+	CHECK(AlleycatStarPlan(&gMap, W(18), W(10), W(18), W(32), &gPath) == 1);
+	CHECK(gPath.complete == 1);
+	CHECK(gPath.waypoints >= 3);
+
+	for (k = 1; k < gPath.waypoints; k++)
+	{
+		CHECK(AlleycatStarLineClear(&gMap, gPath.wx[k - 1], gPath.wz[k - 1], gPath.wx[k], gPath.wz[k]) == 1);
+		CHECK(AlleycatStarLineClearMargin(&gMap, gPath.wx[k - 1], gPath.wz[k - 1], gPath.wx[k], gPath.wz[k],
+			ALLEYCAT_STAR_SMOOTH_MARGIN) == 1);
+	}
+
+	/* a pole in the middle of an open road: the straight run past it keeps its
+	 * distance instead of skimming the blocked zone */
+	gridReset();
+	gridWall(24, 24);
+
+	CHECK(AlleycatStarPlan(&gMap, W(10), W(24), W(40), W(24), &gPath) == 1);
+
+	for (k = 1; k < gPath.waypoints; k++)
+		CHECK(AlleycatStarLineClearMargin(&gMap, gPath.wx[k - 1], gPath.wz[k - 1], gPath.wx[k], gPath.wz[k],
+			ALLEYCAT_STAR_SMOOTH_MARGIN) == 1);
+}
+
+/* ------------------------------------------------------------------ */
+/* Route stickiness                                                    */
+/* ------------------------------------------------------------------ */
+
+/* A block with two equally good ways round it. With the previous route marked, the re-plan
+ * takes THAT way round - whichever it was - instead of flipping on noise. */
+static void test_route_stick(void)
+{
+	int topX[4] = { W(5), W(19), W(28), W(40) }, topZ[4] = { W(24), W(15), W(15), W(24) };
+	int botX[4] = { W(5), W(19), W(28), W(40) }, botZ[4] = { W(24), W(33), W(33), W(24) };
+	int k, minZ, maxZ, ix, iz;
+
+	gridReset();
+	for (iz = 18; iz <= 30; iz++)
+		for (ix = 20; ix <= 26; ix++)
+			gridWall(ix, iz);
+
+	/* marked top: the plan goes over the top */
+	AlleycatMapStickPath(&gMap, topX, topZ, 4, ALLEYCAT_MAP_STICK_COST);
+	CHECK(gMap.stickCost == ALLEYCAT_MAP_STICK_COST);
+	CHECK(AlleycatStarPlan(&gMap, W(5), W(24), W(40), W(24), &gPath) == 1);
+	minZ = maxZ = gPath.wz[0];
+	for (k = 0; k < gPath.waypoints; k++)
+	{
+		if (gPath.wz[k] < minZ) minZ = gPath.wz[k];
+		if (gPath.wz[k] > maxZ) maxZ = gPath.wz[k];
+	}
+	CHECK(minZ < W(18));
+	CHECK(maxZ <= W(30));
+
+	/* marked bottom: the same plan goes under */
+	AlleycatMapStickClear(&gMap);
+	CHECK(gMap.stickCost == 0);
+	AlleycatMapStickPath(&gMap, botX, botZ, 4, ALLEYCAT_MAP_STICK_COST);
+	CHECK(AlleycatStarPlan(&gMap, W(5), W(24), W(40), W(24), &gPath) == 1);
+	minZ = maxZ = gPath.wz[0];
+	for (k = 0; k < gPath.waypoints; k++)
+	{
+		if (gPath.wz[k] < minZ) minZ = gPath.wz[k];
+		if (gPath.wz[k] > maxZ) maxZ = gPath.wz[k];
+	}
+	CHECK(maxZ > W(30));
+	CHECK(minZ >= W(18));
+
+	/* a mark that is not worth it: a route 3x as long is NOT kept just because it was the old one */
+	AlleycatMapStickClear(&gMap);
+	{
+		int farX[4] = { W(5), W(19), W(28), W(40) }, farZ[4] = { W(24), W(3), W(3), W(24) };
+
+		AlleycatMapStickPath(&gMap, farX, farZ, 4, ALLEYCAT_MAP_STICK_COST);
+		CHECK(AlleycatStarPlan(&gMap, W(5), W(24), W(40), W(24), &gPath) == 1);
+		minZ = gPath.wz[0];
+		for (k = 0; k < gPath.waypoints; k++)
+			if (gPath.wz[k] < minZ) minZ = gPath.wz[k];
+		CHECK(minZ > W(8));	/* took a way round the block, not the long loop to z=3 */
+	}
+
+	/* off by default, and a bad polyline changes nothing */
+	AlleycatMapStickClear(&gMap);
+	AlleycatMapStickPath(&gMap, topX, topZ, 1, ALLEYCAT_MAP_STICK_COST);
+	AlleycatMapStickPath(&gMap, NULL, NULL, 4, ALLEYCAT_MAP_STICK_COST);
+	CHECK(gMap.stickCost == 0);
+	CHECK(AlleycatMapCost(&gMap, 3, 3) == AlleycatMapCost(&gMap, 4, 4));
+}
+
 int main(void)
 {
 	test_queries();
@@ -748,6 +927,11 @@ int main(void)
 	test_project_polyline();
 	test_aim_point();
 	test_dist2_no_wrap();
+	test_lattice_anchor();
+	test_route_stick();
+	test_true_start();
+	test_line_clear_margin();
+	test_smoothing_keeps_clearance();
 
 	printf("%d check(s), %d failed\n", gChecks, gFails);
 
