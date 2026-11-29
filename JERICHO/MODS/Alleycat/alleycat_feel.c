@@ -7,6 +7,7 @@
  */
 
 #include "alleycat_drive_priv.h"
+#include "cosmetic.h"	/* car_cosmetics[].colBox: the car's own width */
 
 /* ------------------------------------------------------------------ */
 /* traffic                                                              */
@@ -158,7 +159,7 @@ int AlleycatFeelClear(CAR_DATA* car, int off, int dist, int radius)
  * are the emergency paths, and there a fresh reading is the honest one.) */
 #define ALLEYCAT_FEEL_HOLD	6	/* frames a cleared feeler keeps counting */
 
-static int sFeelHold[5];	/* [0..3] the four side feelers, [4] the nose */
+static int sFeelHold[7];	/* [0..3] the four side feelers, [4] the nose, [5..6] the car-width probes */
 
 static int AlleycatFeelBlocked(int which, int clear)
 {
@@ -179,20 +180,71 @@ static int AlleycatFeelBlocked(int which, int clear)
 	return 0;
 }
 
+/* A probe straight ahead, `lat` to the side (+ = right of the nose): the angled feelers fan out from
+ * the nose, but the car is not a point - its flank is as wide as its collision box, and a post that sits
+ * just inside the car's width is invisible to a ray that leaves the nose at an angle. */
+static int AlleycatFeelClearAbeam(CAR_DATA* car, int fwd, int lat, int radius)
+{
+	int dir = car->hd.direction & 0xfff;
+	int sn = RSIN(dir), cs = RCOS(dir);
+	VECTOR v;
+
+	v.vx = car->hd.where.t[0] + (int)(((long long)fwd * sn + (long long)lat * cs) / 4096);
+	v.vz = car->hd.where.t[2] + (int)(((long long)fwd * cs - (long long)lat * sn) / 4096);
+
+	if (v.vx + units_across_halved < 0 || v.vx - units_across_halved >= 0 ||
+	    v.vz + units_down_halved < 0 || v.vz - units_down_halved >= 0)
+		return 0;
+
+	v.vy = MapHeight(&v);
+
+	if (!CellEmpty(&v, radius))
+		return 0;
+
+	return !AlleycatMapCellHasSmashable(&v, radius);
+}
+
+/* the feelers reach further the faster the car goes: 100% at a standstill, 180% at speed 120+. A fixed 900
+ * is 0.4 s of road at 60 and a quarter second at 120 - not enough room to turn, so the bias came when the
+ * wall was already there. */
+static int AlleycatFeelReach(int base, int spd)
+{
+	if (!gAlleycat.feelAdv)
+		return base;
+
+	if (spd > 120)
+		spd = 120;
+
+	return base * (100 + spd * 2 / 3) / 100;
+}
+
 int AlleycatFeelers(CAR_DATA* car, int* frontBlocked)
 {
 	int bias = 0;
+	int spd = car->hd.speed < 0 ? -car->hd.speed : car->hd.speed;
 
 	*frontBlocked = 0;
 	gAlleycat.feelMask = 0;
 
 	/* left feelers push right (negative), right feelers push left (positive) */
-	if (AlleycatFeelBlocked(0, AlleycatFeelClear(car, 512, 900, ALLEYCAT_FEEL_RADIUS_SIDE)))	bias -= 300;
-	if (AlleycatFeelBlocked(1, AlleycatFeelClear(car, 256, 1200, ALLEYCAT_FEEL_RADIUS_SIDE)))	bias -= 150;
-	if (AlleycatFeelBlocked(2, AlleycatFeelClear(car, -256, 1200, ALLEYCAT_FEEL_RADIUS_SIDE)))	bias += 150;
-	if (AlleycatFeelBlocked(3, AlleycatFeelClear(car, -512, 900, ALLEYCAT_FEEL_RADIUS_SIDE)))	bias += 300;
+	if (AlleycatFeelBlocked(0, AlleycatFeelClear(car, 512, AlleycatFeelReach(900, spd), ALLEYCAT_FEEL_RADIUS_SIDE)))	bias -= 300;
+	if (AlleycatFeelBlocked(1, AlleycatFeelClear(car, 256, AlleycatFeelReach(1200, spd), ALLEYCAT_FEEL_RADIUS_SIDE)))	bias -= 150;
+	if (AlleycatFeelBlocked(2, AlleycatFeelClear(car, -256, AlleycatFeelReach(1200, spd), ALLEYCAT_FEEL_RADIUS_SIDE)))	bias += 150;
+	if (AlleycatFeelBlocked(3, AlleycatFeelClear(car, -512, AlleycatFeelReach(900, spd), ALLEYCAT_FEEL_RADIUS_SIDE)))	bias += 300;
 
-	if (AlleycatFeelBlocked(4, AlleycatFeelClear(car, 0, 800, ALLEYCAT_FEEL_RADIUS_NOSE)))	*frontBlocked = 1;
+	if (AlleycatFeelBlocked(4, AlleycatFeelClear(car, 0, AlleycatFeelReach(800, spd), ALLEYCAT_FEEL_RADIUS_NOSE)))	*frontBlocked = 1;
+
+	if (gAlleycat.feelAdv)
+	{
+		int half = car_cosmetics[car->ap.model].colBox.vx;	/* half the car's width */
+		int lat = half + 120;
+		int fwd = AlleycatFeelReach(700, spd);
+
+		/* + is to the right of the nose (the same sense as a positive `off` above and a positive heading
+		 * error): a blocked probe on the right flank pushes the aim left (negative), and the reverse */
+		if (AlleycatFeelBlocked(5, AlleycatFeelClearAbeam(car, fwd, lat, 150)))	bias -= 200;
+		if (AlleycatFeelBlocked(6, AlleycatFeelClearAbeam(car, fwd, -lat, 150)))	bias += 200;
+	}
 
 	return bias;
 }
@@ -225,7 +277,7 @@ void AlleycatFeelReset(void)
 {
 	int i;
 
-	for (i = 0; i < 5; i++)
+	for (i = 0; i < 7; i++)
 		sFeelHold[i] = 0;
 
 	sBiasApplied = 0;
