@@ -34,6 +34,8 @@
 
 static int sStuckFrames;
 static int sRecoverFrames;
+static int sCornered;	/* frames spent crawling with a car in the way */
+
 static int sHasMoved;	/* only start counting "stuck" once the car has driven */
 
 /* COMMITMENT. Three emergency manoeuvres pick a turn side from what the feelers
@@ -82,7 +84,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	int frontBlocked = 0;
 	int bias = AlleycatFeelers(car, &frontBlocked);
 	int diff, spd;
-	int ahead;
+	int ahead, squeeze;
 	long long aheadD2 = -1;
 	int aheadRel = 0;
 	unsigned int pad = 0;
@@ -111,6 +113,21 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	 * the backstop for when there is no room to go around at all. */
 	ahead = AlleycatCarAhead(car, &aheadD2, &aheadRel);
 
+	/* SQUEEZE. Scenery is a hard no; a car is not. Chased, or boxed in by cars
+	 * (crawling with one in the way for ~2/3 s), the bigger win is the gap even if it
+	 * costs a clipped bumper - so the car stops yielding to traffic: it still steers
+	 * for the gap, but no longer lifts or brakes for the car in the way. */
+	{
+		int aspd = car->hd.speed < 0 ? -car->hd.speed : car->hd.speed;
+
+		if (ahead != ALLEYCAT_AHEAD_NONE && aspd < 20)
+			sCornered++;
+		else if (ahead == ALLEYCAT_AHEAD_NONE || aspd >= 40)
+			sCornered = 0;
+
+		squeeze = gAlleycat.panicFlee || sCornered >= 20;
+	}
+
 	if (ahead != ALLEYCAT_AHEAD_NONE)
 	{
 		int rightClear = AlleycatFeelClear(car, 512, 1400, ALLEYCAT_FEEL_RADIUS_SIDE);
@@ -132,7 +149,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		if (bias != 0 && ((bias > 0) != (carBias > 0)))
 			carBias = 0;
 
-		bias += carBias;
+		bias += squeeze ? carBias / 2 : carBias;	/* squeezing: still aim for the gap, less hard */
 
 	}
 
@@ -338,7 +355,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	/* Another car in our lane: lift, and brake if it is genuinely close. Going
 	 * around is the steer bias above; this is the "absolutely do not hit it"
 	 * backstop for when there is nowhere to go around. */
-	if (ahead != ALLEYCAT_AHEAD_NONE)
+	if (ahead != ALLEYCAT_AHEAD_NONE && !squeeze)
 	{
 		pad &= ~(unsigned int)CAR_PAD_ACCEL;
 
@@ -467,6 +484,7 @@ void AlleycatPadReset(void)
 	sStuckFrames = 0;
 	sRecoverFrames = 0;
 	sTurnFrames = 0;
+	sCornered = 0;
 	sHasMoved = 0;
 
 	gAlleycat.lastSteerDir = 0;
