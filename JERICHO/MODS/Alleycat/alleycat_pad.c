@@ -303,9 +303,17 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	{
 		pad = CAR_PAD_ACCEL;		/* under it: power out */
 	}
+	else if (spd < gAlleycat.targetSpeed)
+	{
+		/* just under it: THROTTLE AS A DUTY CYCLE, the pad's stand-in for a
+		 * part-pressed pedal. A heavy car holds speed on a trickle of power; full
+		 * on / full off here made it surge and bleed speed in turn. 0..3 frames of
+		 * every 4, by how far under. */
+		pad = ((int)(gAlleycat.tick & 3) < (gAlleycat.targetSpeed - spd) / 3) ? CAR_PAD_ACCEL : 0;
+	}
 	else
 	{
-		pad = 0;			/* on the target: hold steady */
+		pad = 0;
 	}
 
 	/* STEERING. Lead the heading error with where the nose is ABOUT to be: heavy cars
