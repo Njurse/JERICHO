@@ -52,6 +52,7 @@ extern int gRunFrames;
 /* ------------------------------------------------------------------ */
 
 static int sNavLog, sNavViz, sNavHud;
+static int sFlipTest;
 static int sTestRoutes, sTestSeed, sTestMin, sTestMax, sTestTimeout, sTestDelay, sTestExit;
 
 #define NAV_ARRIVE	1300	/* a route ends this close to its destination (Drive to's own is 1200) */
@@ -70,6 +71,7 @@ void AlleycatNavRefreshConfig(void)
 	sTestMax = jer_config_get_int("Alleycat", ALLEYCAT_CFG_TEST_MAX, 24000);
 	sTestTimeout = jer_config_get_int("Alleycat", ALLEYCAT_CFG_TEST_TIMEOUT, 75);
 	sTestDelay = jer_config_get_int("Alleycat", ALLEYCAT_CFG_TEST_DELAY, 120);
+	sFlipTest = jer_config_get_int("Alleycat", ALLEYCAT_CFG_FLIP_TEST, 0);
 	sTestExit = jer_config_get_int("Alleycat", ALLEYCAT_CFG_TEST_EXIT, 1);
 }
 
@@ -632,6 +634,21 @@ void AlleycatNavFrame(void)
 
 			sWinDist = sDestDist;
 			sWinAt = sRouteTick;
+		}
+
+		/* dev: flip the car onto its roof once, to prove the flip recovery. A half turn about the car's own
+		 * long axis, composed with its yaw: the quaternion TempBuildHandlingMatrix builds
+		 * (handling.c:128-134) is (-cs*dz, sn, sn*dz, cs); a roll of 180 deg about z gives (sn, 0, cs, 0). */
+		if (sFlipTest > 0 && sRoute == 1 && sRouteTick == sFlipTest)
+		{
+			int dir2 = car->hd.direction / 2;
+
+			car->st.n.orientation[0] = RSIN(dir2);
+			car->st.n.orientation[1] = 0;
+			car->st.n.orientation[2] = RCOS(dir2);
+			car->st.n.orientation[3] = 0;
+			RebuildCarMatrix(&car->st, car);
+			AlleycatNavEvent("flip_test", car->hd.where.m[1][1], 0);
 		}
 
 		sRouteTick++;

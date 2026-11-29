@@ -9,6 +9,7 @@
  */
 
 #include "alleycat_drive_priv.h"
+#include "handling.h"	/* TempBuildHandlingMatrix: the flip recovery */
 
 /* Stuck recovery. A car wedged against scenery (or spun so its aim is behind
  * it) will sit at ~0 speed forever if left to steer forward; after a moment of
@@ -35,6 +36,127 @@
 static int sStuckFrames;
 static int sRecoverFrames;
 static int sHasMoved;	/* only start counting "stuck" once the car has driven */
+
+/* PROGRESS-BASED stuck detection (config stuck_adv). The speed test above only sees a car that has STOPPED;
+ * a car grinding along a wall at 20, sawing back and forth, or driving circles reads as moving and sat there
+ * for the rest of the 75 s. So the last PROG_WIN frames of where the car was and which way it faced are kept,
+ * and the car counts as stuck when it is not going anywhere it was told to:
+ *   scrape   moving (speed >= 15) but 60 frames moved it under 450 units net
+ *   circle   150 frames under 1200 units net while the heading swung through 2,800+ (about 0.7 of a turn)
+ *   noprog   240 frames under 1500 units net
+ * (the speed target must be 25+: a car holding at a light, or ramping down to the destination, is not stuck).
+ * The event carries the cause: 0 speed, 1 scrape, 2 circle, 3 noprog. */
+#define ALLEYCAT_PROG_WIN	240
+#define ALLEYCAT_CAUSE_SPEED	0
+#define ALLEYCAT_CAUSE_SCRAPE	1
+#define ALLEYCAT_CAUSE_CIRCLE	2
+#define ALLEYCAT_CAUSE_NOPROG	3
+
+static int sHistX[ALLEYCAT_PROG_WIN], sHistZ[ALLEYCAT_PROG_WIN], sHistTurn[ALLEYCAT_PROG_WIN];
+static int sHistN, sHistHead, sHistPrevDir = -1;
+static int sFlipFrames;
+static int sStuckCause;	/* what the next stuck event reports */
+
+static void AlleycatHistClear(void)
+{
+	sHistN = 0;
+	sHistHead = 0;
+	sHistPrevDir = -1;
+}
+
+/* how far the car is from where it was `k` frames ago (0 when the history is not that long) */
+static int AlleycatHistDisp(int k, int x, int z)
+{
+	int i;
+
+	if (sHistN <= k)
+		return 0x7fffffff;
+
+	i = (sHistHead - 1 - k + ALLEYCAT_PROG_WIN * 2) % ALLEYCAT_PROG_WIN;
+
+	return (int)sqrt((double)AlleycatDist2(x, z, sHistX[i], sHistZ[i]));
+}
+
+static int AlleycatHistTurn(int k)
+{
+	int i, sum = 0;
+
+	for (i = 0; i < k && i < sHistN; i++)
+		sum += sHistTurn[(sHistHead - 1 - i + ALLEYCAT_PROG_WIN * 2) % ALLEYCAT_PROG_WIN];
+
+	return sum;
+}
+
+/* the cause of a not-going-anywhere car, or -1 */
+static int AlleycatProgressStuck(CAR_DATA* car, int spd)
+{
+	int x = car->hd.where.t[0], z = car->hd.where.t[2], dir = car->hd.direction & 0xfff;
+	int turn = 0;
+
+	if (sHistPrevDir >= 0)
+	{
+		turn = ((dir - sHistPrevDir + 2048) & 0xfff) - 2048;
+		turn = turn < 0 ? -turn : turn;
+	}
+
+	sHistPrevDir = dir;
+	sHistX[sHistHead] = x;
+	sHistZ[sHistHead] = z;
+	sHistTurn[sHistHead] = turn;
+	sHistHead = (sHistHead + 1) % ALLEYCAT_PROG_WIN;
+
+	if (sHistN < ALLEYCAT_PROG_WIN)
+		sHistN++;
+
+	/* a car that was not asked to go anywhere (light, arrival ramp, hold) is not stuck */
+	if (gAlleycat.targetSpeed < 25 || gAlleycat.lightHold || !sHasMoved)
+		return -1;
+
+	if (AlleycatHistDisp(150, x, z) < 1200 && AlleycatHistTurn(150) > 2800)
+		return ALLEYCAT_CAUSE_CIRCLE;
+
+	if (spd >= 15 && AlleycatHistDisp(60, x, z) < 450)
+		return ALLEYCAT_CAUSE_SCRAPE;
+
+	if (AlleycatHistDisp(239, x, z) < 1500)
+		return ALLEYCAT_CAUSE_NOPROG;
+
+	return -1;
+}
+
+/* A car on its roof (hd.where.m[1][1] < 100: cars.c:4588-4589, cosmetic.c:592, ai.c:30) cannot drive and the stock
+ * rule ends the game after 180 such frames (mission.c, see JER_EVENT_GET_UPSIDE_DOWN_FRAMES in jer_events.h).
+ * Set it back on its wheels where it lies: the same orientation the engine builds from a heading
+ * (TempBuildHandlingMatrix, handling.c:114-137), with the spin and the velocity taken out
+ * (handling.c:84-89). Returns 1 on the frame it did it. */
+static int AlleycatFlipCheck(CAR_DATA* car)
+{
+	if (!gAlleycat.flipRecover)
+		return 0;
+
+	if (car->hd.where.m[1][1] >= 100)
+	{
+		sFlipFrames = 0;
+		return 0;
+	}
+
+	if (++sFlipFrames < 30)
+		return 0;
+
+	TempBuildHandlingMatrix(car, 1);
+
+	car->st.n.linearVelocity[0] = car->st.n.linearVelocity[1] = car->st.n.linearVelocity[2] = 0;
+	car->st.n.angularVelocity[0] = car->st.n.angularVelocity[1] = car->st.n.angularVelocity[2] = 0;
+
+	AlleycatNavEvent("flip", sFlipFrames, car->hd.where.m[1][1]);
+	sFlipFrames = 0;
+	AlleycatHistClear();
+
+	gAlleycat.havePlan = 0;
+	gAlleycat.forceNewGoal = 1;
+
+	return 1;
+}
 
 static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 {
@@ -116,6 +238,20 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		sStuckFrames++;
 	}
 
+	if (gAlleycat.stuckAdv && sRecoverFrames == 0)
+	{
+		int cause = AlleycatProgressStuck(car, spd);
+
+		if (cause >= 0)
+		{
+			/* the same hand-off as the speed test below, with the cause on the event */
+			sStuckFrames = ALLEYCAT_STUCK_FRAMES;
+			sStuckCause = cause;
+		}
+	}
+
+	AlleycatFlipCheck(car);
+
 	gAlleycat.stuckFrames = sStuckFrames;
 	gAlleycat.recoverFrames = sRecoverFrames;
 
@@ -133,7 +269,9 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 
 	if (sStuckFrames >= ALLEYCAT_STUCK_FRAMES)
 	{
-		AlleycatNavEvent("stuck", sStuckFrames, 0);
+		AlleycatNavEvent("stuck", sStuckFrames, sStuckCause);
+		sStuckCause = ALLEYCAT_CAUSE_SPEED;
+		AlleycatHistClear();
 		gAlleycat.phase = 1;
 		sStuckFrames = 0;
 		sRecoverFrames = ALLEYCAT_RECOVER_FRAMES;
@@ -431,6 +569,9 @@ void AlleycatPadReset(void)
 	sStuckFrames = 0;
 	sRecoverFrames = 0;
 	sHasMoved = 0;
+	sFlipFrames = 0;
+	sStuckCause = 0;
+	AlleycatHistClear();
 
 	gAlleycat.lastSteerDir = 0;
 	gAlleycat.lastDiff = gAlleycat.lastBias = gAlleycat.lastPred = 0;

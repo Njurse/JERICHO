@@ -233,6 +233,7 @@
 #define ALLEYCAT_CFG_TEST_MIN          "test_min"
 #define ALLEYCAT_CFG_TEST_MAX          "test_max"
 #define ALLEYCAT_CFG_TEST_TIMEOUT      "test_timeout"
+#define ALLEYCAT_CFG_FLIP_TEST         "flip_test"	/* dev: roll the car onto its roof N frames into route 1 */
 #define ALLEYCAT_CFG_TEST_DELAY        "test_delay"
 #define ALLEYCAT_CFG_TEST_EXIT         "test_exit"	/* 1 (default) = leave the game when the suite is done */
 
