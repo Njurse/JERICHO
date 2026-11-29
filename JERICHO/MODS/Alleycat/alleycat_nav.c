@@ -164,6 +164,31 @@ static int NavOnCollision(void* userdata, void* args)
 	{
 		sContacts++;
 		AlleycatNavEvent("contact", c->howHard, c->car1 != NULL ? 1 : 0);
+
+		/* where on the car the scenery was met (bcollide.c:1099-1108 passes the hit point and the surface
+		 * normal, world units / 4096-scaled): `rel` is the bearing of the hit from the nose (0 = dead ahead,
+		 * + = right), `nrel` the bearing the surface faces, and `blind` says whether CellEmpty (the feelers'
+		 * probe) would have called that spot empty - an object the feelers cannot see. */
+		if (c->car1 == NULL && c->point != NULL && c->normal != NULL)
+		{
+			VECTOR* hp = (VECTOR*)c->point;
+			VECTOR* nv = (VECTOR*)c->normal;
+			VECTOR probe;
+			int dx = hp->vx - car->hd.where.t[0], dz = hp->vz - car->hd.where.t[2];
+			int rel = ((ratan2(dx, dz) - car->hd.direction + 2048) & 0xfff) - 2048;
+			int nrel = ((ratan2(nv->vx, nv->vz) - car->hd.direction + 2048) & 0xfff) - 2048;
+			int blind;
+
+			probe.vx = hp->vx;
+			probe.vy = hp->vy;
+			probe.vz = hp->vz;
+			blind = CellEmpty(&probe, 150) && !AlleycatMapCellHasSmashable(&probe, 150);
+
+			gAlleycat.ctx->jer_log(gAlleycat.ctx,
+				"[AcNavEvt] t=%d rt=%d type=contact_geo rel=%d dist=%d nrel=%d blind=%d spd=%d hit=%d\n",
+				gAlleycat.tick, sRoute, rel, NavIsqrt64(AlleycatDist2(hp->vx, hp->vz, car->hd.where.t[0], car->hd.where.t[2])),
+				nrel, blind, car->hd.speed, c->howHard);
+		}
 	}
 
 	sLastHitTick = gAlleycat.tick;
