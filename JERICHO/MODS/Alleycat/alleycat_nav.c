@@ -80,6 +80,7 @@ int AlleycatNavHudOn(void) { return sNavHud; }
 /* state                                                               */
 /* ------------------------------------------------------------------ */
 
+static int sSuiteDone;
 static int sLevelTicks;			/* frames since the level started (GAME_START) */
 static int sRoute;			/* route number, 0 = none running */
 static int sContacts, sContactHits;	/* episodes / raw hits since the route began */
@@ -91,7 +92,6 @@ static int sWinDist, sWinAt;		/* the no-progress window: distance at its start *
 static int sLastX, sLastZ, sHaveLast;
 static long long sOdo;			/* distance driven this route (world units) */
 static int sRouteSx, sRouteSz, sRouteDx, sRouteDz;
-static int sSuiteDone;
 static int sPause;			/* frames to wait between routes */
 static int sDestDist;			/* distance to the destination this frame, 0 = none */
 
@@ -169,8 +169,31 @@ static int NavOnCollision(void* userdata, void* args)
 	return JER_RESULT_CONTINUE;
 }
 
+/* The suite refuses a game over (JER_PAUSE_GAMEOVER, jer_events.h:160-177): a car that dropped into an
+ * unstreamed void (y < -1000) would otherwise open the game-over menu, which stops the gameplay
+ * frames and with them the -frames budget - the run would hang until killed. The route is scored
+ * "fell" in the frame hook instead. */
+static int sGameOverSeen;
+
+static int NavOnPauseMenu(void* userdata, void* args)
+{
+	JER_ARGS_PAUSE_MENU* a = (JER_ARGS_PAUSE_MENU*)args;
+
+	(void)userdata;
+
+	if (a != NULL && a->action == JER_PAUSE_GAMEOVER && sTestRoutes > 0 && !sSuiteDone)
+	{
+		sGameOverSeen = 1;
+		AlleycatNavEvent("gameover_refused", 0, 0);
+		return JER_RESULT_STOP;
+	}
+
+	return JER_RESULT_CONTINUE;
+}
+
 void AlleycatNavRegister(JERICHO_CONTEXT* ctx)
 {
+	ctx->jer_register_hook(ctx, JER_EVENT_PAUSE_MENU, NavOnPauseMenu, &gAlleycat, 100);
 	ctx->jer_register_hook(ctx, JER_EVENT_COLLISION, NavOnCollision, &gAlleycat, 100);
 	ctx->jer_log(ctx, "[AcNav] dev instrumentation compiled in (JER_DEV_BUILD)\n");
 }
@@ -381,10 +404,15 @@ static int NavPickRoute(int* sx, int* sz, int* dir, int* dx, int* dz)
 	return 0;
 }
 
-static void NavTeleport(CAR_DATA* pc, int x, int z, int dir)
+/* returns 1 when the car now stands on streamed ground, 0 when it could not be placed (the car is put
+ * back where it was). A destination whose region has data can still refuse to stream (jer_map_spool_to
+ * returns 0) or answer MapHeight with the void's -2048; teleporting a car into that hangs the engine. */
+static int NavTeleport(CAR_DATA* pc, int x, int z, int dir)
 {
 	VECTOR ground;
 	LONGVECTOR4 pos;
+	int ox = pc->hd.where.t[0], oy = pc->hd.where.t[1], oz = pc->hd.where.t[2];
+	int ok, h;
 
 	/* The sandbox's teleport recipe (sandbox.c SandboxTeleportToCursor) with one change that
 	 * matters: MainPlayer.spoolXZ POINTS AT the player car's position (main.c:648), and
@@ -395,14 +423,28 @@ static void NavTeleport(CAR_DATA* pc, int x, int z, int dir)
 	pc->hd.where.t[0] = x;
 	pc->hd.where.t[2] = z;
 
-	jer_map_spool_to(x, z);
+	ok = jer_map_spool_to(x, z);
 
 	ground.vx = x;
 	ground.vz = z;
 	ground.vy = 100;
+	h = MapHeight(&ground);
+
+	if (!ok || h <= -2000)
+	{
+		gAlleycat.ctx->jer_log(gAlleycat.ctx, "[AcNavEvt] t=%d type=teleport_fail to=(%d,%d) spool=%d ground=%d\n",
+			gAlleycat.tick, x, z, ok, h);
+
+		/* back to where the car was, and stream that again */
+		pc->hd.where.t[0] = ox;
+		pc->hd.where.t[2] = oz;
+		jer_map_spool_to(ox, oz);
+		pc->hd.where.t[1] = oy;
+		return 0;
+	}
 
 	pos[0] = x;
-	pos[1] = MapHeight(&ground) - pc->ap.carCos->wheelDisp[0].vy;
+	pos[1] = h - pc->ap.carCos->wheelDisp[0].vy;
 	pos[2] = z;
 	pos[3] = 0;
 
@@ -412,6 +454,8 @@ static void NavTeleport(CAR_DATA* pc, int x, int z, int dir)
 
 	/* and the camera, so the renderer does not cull the new spot */
 	InitCamera(&MainPlayer);
+
+	return 1;
 }
 
 static void NavRouteEnd(const char* result)
@@ -437,15 +481,24 @@ static void NavRouteStart(CAR_DATA* car)
 	int sx, sz, dir, dx, dz;
 	VECTOR v;
 
-	if (!NavPickRoute(&sx, &sz, &dir, &dx, &dz))
+	int attempt, placed = 0;
+
+	for (attempt = 0; attempt < 8 && !placed; attempt++)
 	{
-		gAlleycat.ctx->jer_log(gAlleycat.ctx, "[AcNavEvt] type=no_route (road graph has no usable pair; widen test_min/test_max)\n");
+		if (!NavPickRoute(&sx, &sz, &dir, &dx, &dz))
+			break;
+
+		placed = NavTeleport(car, sx, sz, dir);
+	}
+
+	if (!placed)
+	{
+		gAlleycat.ctx->jer_log(gAlleycat.ctx, "[AcNavEvt] type=no_route (no usable, streamable pair; widen test_min/test_max)\n");
 		sSuiteDone = 1;
 		return;
 	}
 
 	sRoute++;
-	NavTeleport(car, sx, sz, dir);
 
 	{
 		JER_ROAD_INFO ri;
@@ -596,6 +649,13 @@ void AlleycatNavFrame(void)
 
 	if (sRoute > 0 && sRoute <= sTestRoutes && gAlleycat.destSet && gAlleycat.mode == ALLEYCAT_MODE_DRIVETO)
 	{
+		if (sGameOverSeen || car->hd.where.t[1] < -600)
+		{
+			sGameOverSeen = 0;
+			NavRouteEnd("fell");
+			return;
+		}
+
 		if (sDestDist > 0 && sDestDist < NAV_ARRIVE)
 		{
 			NavRouteEnd("arrived");

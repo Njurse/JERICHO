@@ -139,12 +139,16 @@ def analyse(path, vmin):
     rts = sorted({r["rt"] for r in rows if r["rt"] > 0} |
                  {int(e.get("rt", "0")) for e in events if e.get("rt", "0").isdigit() and int(e.get("rt", "0")) > 0})
     per = [route_stats(rt, rows, events, vmin) for rt in rts]
-    tot = {"routes": len(per)}
+    fell = [p for p in per if p["result"] == "fell"]
+    per_all = per
+    per = [p for p in per if p["result"] != "fell"]	# a teleport that landed in a void says nothing about driving
+    valid = {p["rt"] for p in per}
+    tot = {"routes": len(per), "fell_excluded": len(fell)}
     if per:
         tot["arrived"] = sum(1 for p in per if p["result"] == "arrived")
         done = [p for p in per if p["result"] == "arrived"]
         tot["time_s_mean"] = round(sum(p["time_s"] for p in done) / len(done), 1) if done else None
-        allr = [r for r in rows if r["rt"] > 0 and r["spd"] >= vmin]
+        allr = [r for r in rows if r["rt"] in valid and r["spd"] >= vmin]
         tot["head_rms"] = round(rms([deg(r["diff"]) for r in allr]), 2)
         tot["xtk_rms"] = round(rms([abs(r["off"]) for r in allr]), 0)
         tot["xtk_max"] = max((abs(r["off"]) for r in allr), default=0)
@@ -153,7 +157,7 @@ def analyse(path, vmin):
             tot[k] = sum(p[k] for p in per)
         tot["v_mean"] = round(sum(p["v_mean"] for p in per) / len(per), 1)
         tot["wall_frames_pct"] = round(sum(p["wall_frames_pct"] for p in per) / len(per), 1)
-    return per, tot
+    return per_all, tot
 
 
 COLS_OUT = ["rt", "result", "time_s", "path_ratio", "v_mean", "head_rms", "head_p95", "head_max",
@@ -173,6 +177,7 @@ def main():
     ap.add_argument("--vs", help="a second log to compare the totals against")
     ap.add_argument("--vmin", type=int, default=30, help="ignore rows slower than this (engine speed units)")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--quiet", action="store_true", help="only the combined line")
     a = ap.parse_args()
 
     if a.vs:
@@ -186,13 +191,34 @@ def main():
             print(f"{k:>16} {str(b):>12} {str(c):>12} {str(d):>12}")
         return 0
 
+    allper = []
     for path in a.logs:
         per, tot = analyse(path, a.vmin)
+        allper += per
         if a.json:
             print(json.dumps({"log": path, "routes": per, "total": tot}))
-        else:
+        elif not a.quiet:
             print(f"== {path}")
             table(per, tot)
+    if len(a.logs) > 1 or a.quiet:
+        v = [p for p in allper if p["result"] != "fell"]
+        done = [p for p in v if p["result"] == "arrived"]
+        n = max(1, len(v))
+        comb = {
+            "logs": len(a.logs), "routes": len(v), "fell_excluded": len(allper) - len(v),
+            "arrived": len(done), "arrive_pct": round(100.0 * len(done) / n, 1),
+            "time_s_mean_arrived": round(sum(p["time_s"] for p in done) / len(done), 1) if done else None,
+            "head_rms_mean": round(sum(p["head_rms"] for p in v) / n, 2),
+            "xtk_rms_mean": round(sum(p["xtk_rms"] for p in v) / n, 0),
+            "xtk_max": max((p["xtk_max"] for p in v), default=0),
+            "flips_per_s_mean": round(sum(p["flips_per_s"] for p in v) / n, 2),
+            "v_mean": round(sum(p["v_mean"] for p in v) / n, 1),
+            "wall_frames_pct_mean": round(sum(p["wall_frames_pct"] for p in v) / n, 1),
+            "contacts_per_route": round(sum(p["contacts"] for p in v) / n, 2),
+            "stuck_per_route": round(sum(p["stuck"] for p in v) / n, 2),
+            "noprog_per_route": round(sum(p["noprog"] for p in v) / n, 2),
+        }
+        print("ALL", json.dumps(comb))
     return 0
 
 
