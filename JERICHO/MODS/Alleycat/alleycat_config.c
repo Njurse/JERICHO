@@ -50,6 +50,7 @@ void AlleycatRefreshConfig(void)
 	gAlleycat.steerAnalog = jer_config_get_int("Alleycat", ALLEYCAT_CFG_STEER_ANALOG, 1);
 	gAlleycat.feelAdv = jer_config_get_int("Alleycat", ALLEYCAT_CFG_FEEL_ADV, 1);
 	gAlleycat.stuckAdv = jer_config_get_int("Alleycat", ALLEYCAT_CFG_STUCK_ADV, 1);
+	gAlleycat.recoverAdv = jer_config_get_int("Alleycat", ALLEYCAT_CFG_RECOVER_ADV, 1);
 	gAlleycat.flipRecover = jer_config_get_int("Alleycat", ALLEYCAT_CFG_FLIP_RECOVER, 1);
 	gAlleycat.routeGlobal = jer_config_get_int("Alleycat", ALLEYCAT_CFG_ROUTE_GLOBAL, 1);
 	gAlleycat.aimTest = jer_config_get_int("Alleycat", ALLEYCAT_CFG_AIM_TEST, -1);
@@ -64,6 +65,14 @@ void AlleycatRefreshConfig(void)
 	gAlleycat.maxSteer = jer_config_get_int("Alleycat", ALLEYCAT_CFG_MAX_STEER, 512);
 	gAlleycat.cornerG = jer_config_get_int("Alleycat", ALLEYCAT_CFG_CORNER_G, 2);
 	gAlleycat.brakeG = jer_config_get_int("Alleycat", ALLEYCAT_CFG_BRAKE_GAIN, 1);
+	{
+		int c = jer_config_get_int("Alleycat", ALLEYCAT_CFG_CORNER_G_C, 0);
+		int b = jer_config_get_int("Alleycat", ALLEYCAT_CFG_BRAKE_GAIN_C, 0);
+
+		gAlleycat.cornerGc = c > 0 ? c : gAlleycat.cornerG * 100;
+		gAlleycat.brakeGc = b > 0 ? b : gAlleycat.brakeG * 100;
+		gAlleycat.cornerGeom = jer_config_get_int("Alleycat", ALLEYCAT_CFG_CORNER_GEOM, 0);
+	}
 	gAlleycat.cornerLookahead = jer_config_get_int("Alleycat", ALLEYCAT_CFG_CORNER_LOOKAHEAD, 6000);
 	gAlleycat.speedScale = jer_config_get_int("Alleycat", ALLEYCAT_CFG_SPEED_SCALE, 100);
 	gAlleycat.turnCost = jer_config_get_int("Alleycat", ALLEYCAT_CFG_TURN_COST, 80);
@@ -127,6 +136,7 @@ void AlleycatWriteConfigDefaults(void)
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_STEER_ANALOG, gAlleycat.steerAnalog);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_FEEL_ADV, gAlleycat.feelAdv);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_STUCK_ADV, gAlleycat.stuckAdv);
+	jer_config_set_int("Alleycat", ALLEYCAT_CFG_RECOVER_ADV, gAlleycat.recoverAdv);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_FLIP_RECOVER, gAlleycat.flipRecover);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_ROUTE_GLOBAL, gAlleycat.routeGlobal);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_PACE_PCT, gAlleycat.pacePct);
@@ -140,6 +150,7 @@ void AlleycatWriteConfigDefaults(void)
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_MAX_STEER, gAlleycat.maxSteer);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_CORNER_G, gAlleycat.cornerG);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_BRAKE_GAIN, gAlleycat.brakeG);
+	jer_config_set_int("Alleycat", ALLEYCAT_CFG_CORNER_GEOM, gAlleycat.cornerGeom);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_CORNER_LOOKAHEAD, gAlleycat.cornerLookahead);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_SPEED_SCALE, gAlleycat.speedScale);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_TURN_COST, gAlleycat.turnCost);

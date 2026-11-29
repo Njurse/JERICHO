@@ -175,6 +175,8 @@ typedef struct ALLEYCAT_STATE
 	/* corner-speed model (phase: car dynamics) */
 	int	cornerG;		/* lateral-g budget: folds grip + units into one knob */
 	int	brakeG;			/* braking authority, for the braking-distance term */
+	int	cornerGc, brakeGc;	/* the two above in hundredths (fixed point; what the speed model uses) */
+	int	cornerGeom;		/* config corner_geom */
 	int	cornerLookahead;	/* how far ahead the plan is scanned for corners */
 	int	speedScale;		/* the target speed as a percentage (100 = as computed) */
 	int	turnCost;		/* A* extra cost for a direction change between samples */
@@ -230,6 +232,7 @@ typedef struct ALLEYCAT_STATE
 	int	phase;			/* 0 driving, 1 reverse burst, 2 handbrake turn, 3 wall brake */
 	int	feelAdv;		/* config feel_adv */
 	int	stuckAdv;		/* config stuck_adv */
+	int	recoverAdv;		/* config recover_adv */
 	int	flipRecover;		/* config flip_recover */
 	int	routeGlobal;		/* config route_global: far goals routed over the road graph */
 	int	steerAnalog;		/* config steer_analog: 1 = proportional steering through the engine's analog path */

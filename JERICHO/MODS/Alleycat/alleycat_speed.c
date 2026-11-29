@@ -113,23 +113,78 @@ int AlleycatGripPct(void)
 /* the corner model                                                     */
 /* ------------------------------------------------------------------ */
 
+/* integer square root (no floating point in the speed model: the same inputs give the same speed on any build) */
+static int AlleycatIsqrt64(long long v)
+{
+	long long x, y;
+
+	if (v <= 0)
+		return 0;
+
+	x = v;
+	y = (x + 1) / 2;
+
+	while (y < x)
+	{
+		x = y;
+		y = (x + v / x) / 2;
+	}
+
+	return (int)x;
+}
+
 /* The speed that keeps the car inside the lateral-g budget through a corner of
- * radius r. corner_g folds the grip and the unit conversions into one knob:
- * bigger = the car carries more speed through the same curve. The budget is the
- * configured one scaled by what the learner has seen this car do. */
+ * radius r: v^2 = g * r. corner_g (cornerGc, hundredths) folds the grip and the unit
+ * conversions into one knob: bigger = the car carries more speed through the same
+ * curve. The budget is the configured one scaled by what the learner has seen this
+ * car do (percent). */
 static int AlleycatSpeedForRadius(int r)
 {
 	int v, learned = gAlleycat.gripLearned > 0 ? gAlleycat.gripLearned : ALLEYCAT_GRIP_NOMINAL;
+	long long g = gAlleycat.cornerGc > 0 ? gAlleycat.cornerGc : gAlleycat.cornerG * 100;
 
 	if (r <= 0)
 		return gAlleycat.topSpeed;
 
-	v = (int)sqrt((double)gAlleycat.cornerG * (double)learned / 100.0 * (double)r);
+	v = AlleycatIsqrt64(g * learned / 100 * r / 100);
 
 	if (v > gAlleycat.topSpeed) v = gAlleycat.topSpeed;
 	if (v < 8) v = 8;
 
 	return v;
+}
+
+/* The radius of a corner of `turn` (game angle, 4096 = a turn) at a path vertex.
+ *   corner_geom 1: the arc tangent to both legs with tangent length T = span/4 (span = twice the shorter
+ *     leg, see AlleycatScanCurve, so T is half of it and two corners never claim the same stretch of road):
+ *     r = T / tan(turn/2), from the engine's sine table (RSIN/RCOS, 4096 = 1.0). A hairpin gets a small
+ *     radius, a gentle bend a large one, whatever the length of the road around it.
+ *   corner_geom 0: the old span / angle, which grows with the length of the legs (a long street into a
+ *     right angle read as a wide sweeper) and is about 2.5x the real radius at 90 degrees. */
+static int AlleycatCornerRadius(int turn, int span)
+{
+	int at = turn < 0 ? -turn : turn;
+
+	if (!gAlleycat.cornerGeom)
+		return (int)((long long)span * 6519 / (10LL * at));
+
+	{
+		int h = at / 2, sn, cs;
+		long long T = span / 4, r;
+
+		if (T < 300)
+			T = 300;	/* a path kinked by two close waypoints is not a hairpin */
+
+		sn = RSIN(h);
+		cs = RCOS(h);
+
+		if (sn <= 0)
+			return 0x7fffff;
+
+		r = T * cs / sn;
+
+		return r > 0x7fffff ? 0x7fffff : (int)r;
+	}
 }
 
 /* The speed the driver may carry RIGHT NOW so it can still be down to the corner
@@ -139,20 +194,19 @@ static int AlleycatSpeedForRadius(int r)
 int AlleycatCornerSpeed(int turn, int span, int dist)
 {
 	int r, vCorner, vNow;
-	double turnRad;
+	long long brake = gAlleycat.brakeGc > 0 ? gAlleycat.brakeGc : gAlleycat.brakeG * 100;
 
 	if (span <= 0)
 		return gAlleycat.topSpeed;
 
-	turnRad = (double)(turn < 0 ? -turn : turn) * 6.283185307 / 4096.0;
-
-	if (turnRad < 0.02)
+	/* under about 0.02 rad (13 game units) it is a kink, not a corner */
+	if ((turn < 0 ? -turn : turn) < 13)
 		return gAlleycat.topSpeed;
 
-	r = (int)((double)span / turnRad);
+	r = AlleycatCornerRadius(turn, span);
 	vCorner = AlleycatSpeedForRadius(r);
 
-	vNow = (int)sqrt((double)vCorner * (double)vCorner + 2.0 * (double)gAlleycat.brakeG * (double)dist);
+	vNow = AlleycatIsqrt64((long long)vCorner * vCorner + 2LL * brake * dist / 100);
 
 	/* the aggression dial: scale the whole thing, then cap at the car's limit */
 	if (gAlleycat.speedScale > 0 && gAlleycat.speedScale != 100)

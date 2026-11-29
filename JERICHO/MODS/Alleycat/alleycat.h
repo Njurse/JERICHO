@@ -70,6 +70,11 @@
  * braking-distance term, and how far ahead the plan is scanned for corners */
 #define ALLEYCAT_CFG_CORNER_G          "corner_g"
 #define ALLEYCAT_CFG_BRAKE_GAIN        "brake_gain"
+/* fixed-point forms of the two: hundredths (corner_g_c = 250 is 2.5). 0 = use the whole-number key above. */
+#define ALLEYCAT_CFG_CORNER_G_C        "corner_g_c"
+#define ALLEYCAT_CFG_BRAKE_GAIN_C      "brake_gain_c"
+/* corner_geom: 1 = a corner's radius is the arc that fits the turn at its vertex (alleycat_speed.c), 0 = span/angle (default: 1 ran slower and crashed more, see progress.md) */
+#define ALLEYCAT_CFG_CORNER_GEOM       "corner_geom"
 #define ALLEYCAT_CFG_CORNER_LOOKAHEAD  "corner_lookahead"
 
 /* overall aggression: the corner target speed as a percentage (100 = as the
@@ -203,6 +208,7 @@
 #define ALLEYCAT_CFG_STEER_ANALOG      "steer_analog"
 #define ALLEYCAT_CFG_FEEL_ADV          "feel_adv"	/* 1 = feelers reach with speed + car-width probes (default) */
 #define ALLEYCAT_CFG_STUCK_ADV         "stuck_adv"	/* 1 = progress-based stuck detection (scrape/circle/no progress) */
+#define ALLEYCAT_CFG_RECOVER_ADV       "recover_adv"	/* 1 = the reverse burst checks behind it and drives out forward when it is blocked */
 #define ALLEYCAT_CFG_FLIP_RECOVER      "flip_recover"	/* 1 = a car left on its roof is set back on its wheels */
 #define ALLEYCAT_CFG_ROUTE_GLOBAL      "route_global"	/* 1 = far goals are routed over the road graph (default) */
 

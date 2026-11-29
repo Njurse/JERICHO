@@ -154,7 +154,10 @@ ALLEYCAT_CURVE AlleycatScanCurve(int cx, int cz, int horizon)
 			 * 5,000 units off, because the braking distance to the far one is long.
 			 * Ties (gentle bends that all allow top speed) go to the sharper turn,
 			 * so the HUD still names the corner that matters. */
-			int v = AlleycatCornerSpeed(turn, (int)(legIn + legOut), (int)distAhead);
+			/* the length the corner model gets: twice the SHORTER leg with corner_geom (the arc can use half of
+			 * it), else the old sum of both */
+			int span = gAlleycat.cornerGeom ? (int)(2 * (legIn < legOut ? legIn : legOut)) : (int)(legIn + legOut);
+			int v = AlleycatCornerSpeed(turn, span, (int)distAhead);
 
 			if (v < limitV || (v == limitV && (turn < 0 ? -turn : turn) > (sharp < 0 ? -sharp : sharp)))
 			{
@@ -162,7 +165,7 @@ ALLEYCAT_CURVE AlleycatScanCurve(int cx, int cz, int horizon)
 				sharp = turn;
 				sharpDist = (int)distAhead;
 				sharpSign = turn > 0 ? 1 : (turn < 0 ? -1 : 0);
-				sharpSpan = (int)(legIn + legOut);
+				sharpSpan = span;
 			}
 		}
 	}
