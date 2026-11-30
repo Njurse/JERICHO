@@ -67,7 +67,7 @@ def load_game(games_dir, game_id):
     try:
         with open(p, "r", encoding="utf-8") as f:
             return json.load(f)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
     except (OSError, ValueError) as e:
         raise SetupError("could not read %s (%s)." % (p, e), "the manifest was edited by hand or damaged.",
