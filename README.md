@@ -1,6 +1,23 @@
-# JERICHO
+<p align="center">
+  <img src="readme_images/brand/banner.png" width="100%" alt="JERICHO: the mod host for REDRIVER2">
+</p>
 
-Just an Engine Runtime for In-game Callbacks, Handlers and Opt-ins.
+<p align="center">
+  <a href="https://github.com/Njurse/JERICHO/releases/latest"><img src="https://img.shields.io/github/v/release/Njurse/JERICHO?style=for-the-badge&labelColor=0B1F1E&color=02B2A6&label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-02B2A6?style=for-the-badge&labelColor=0B1F1E" alt="Windows and Linux">
+  <img src="https://img.shields.io/badge/SDK%20interface-3-02B2A6?style=for-the-badge&labelColor=0B1F1E" alt="SDK interface 3">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-02B2A6?style=for-the-badge&labelColor=0B1F1E" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#prebuilt-downloads"><img src="https://img.shields.io/badge/%E2%96%B6-Install-0B1F1E?style=for-the-badge&labelColor=02B2A6" alt="Install"></a>
+  <a href="#installing-and-enabling-modules"><img src="https://img.shields.io/badge/%E2%96%B6-Modules-0B1F1E?style=for-the-badge&labelColor=02B2A6" alt="Modules"></a>
+  <a href="#building-and-running"><img src="https://img.shields.io/badge/%E2%96%B6-Build-0B1F1E?style=for-the-badge&labelColor=02B2A6" alt="Build"></a>
+  <a href="src_rebuild/Game/C/JERICHO/docs/HOOKS.md"><img src="https://img.shields.io/badge/%E2%96%B6-HOOKS.md-0B1F1E?style=for-the-badge&labelColor=02B2A6" alt="HOOKS.md"></a>
+  <a href="src_rebuild/Game/C/JERICHO/docs/events.md"><img src="https://img.shields.io/badge/%E2%96%B6-events.md-0B1F1E?style=for-the-badge&labelColor=02B2A6" alt="events.md"></a>
+</p>
+
+<p align="center"><b>Just an Engine Runtime for In-game Callbacks, Handlers and Opt-ins.</b></p>
 
 JERICHO is a mod host built into a fork of [OpenDriver2/REDRIVER2](REDRIVER2.md),
 a source-level reimplementation of Driver 2. It is not a library you drop onto
@@ -22,6 +39,8 @@ live in `JERICHO/CONFIG/<modid>.ini`.*
 | Write an external module | [`HOOKS.md`](src_rebuild/Game/C/JERICHO/docs/HOOKS.md) |
 | Look up an event | [`events.md`](src_rebuild/Game/C/JERICHO/docs/events.md) |
 
+<img src="readme_images/brand/rule-01.png" width="100%" alt="">
+
 ## Install in 4 steps
 
 More detail: [Prebuilt downloads](#prebuilt-downloads) and the [REDRIVER2 installation wiki](https://github.com/OpenDriver2/REDRIVER2/wiki/Installation-instructions).
@@ -41,6 +60,8 @@ More detail: [Prebuilt downloads](#prebuilt-downloads) and the [REDRIVER2 instal
 
 **Mods:** turn them on or off under *Options → JERICHO*. The five built-in ones (mp, carhacks, crumple, bake, Pedestrian Hacks) come with the Release download.
 
+<img src="readme_images/brand/rule-02.png" width="100%" alt="">
+
 ## Stock means behavioral, not byte-for-byte
 
 A build with no modules runs no mod code. That is the whole of it. It is **not**
@@ -54,6 +75,8 @@ linker still emits them.
 - Removing an external library and reloading drops its hooks and override slots.
 
 None of these reproduces a byte-for-byte stock executable.
+
+<img src="readme_images/brand/rule-03.png" width="100%" alt="">
 
 ## Two ways a module is joined
 
@@ -113,6 +136,8 @@ Composition, when several modules are active:
   itself, so nothing is ever disabled by a third party's manifest.
 - Load order is **`modlist.ini` line order**.
 
+<img src="readme_images/brand/rule-04.png" width="100%" alt="">
+
 ## Limits
 
 These are the numbers and behaviours the headers define.
@@ -129,6 +154,8 @@ These are the numbers and behaviours the headers define.
 
 Builds and modules are native code; install them from people you trust, at your
 own risk.
+
+<img src="readme_images/brand/rule-05.png" width="100%" alt="">
 
 ## Repository layout
 
@@ -157,6 +184,8 @@ with [`events.md`](src_rebuild/Game/C/JERICHO/docs/events.md) (the event
 reference), [`HOOKS.md`](src_rebuild/Game/C/JERICHO/docs/HOOKS.md) (writing a
 module) and [`textures.md`](src_rebuild/Game/C/JERICHO/docs/textures.md) (custom
 art) as the entry points.
+
+<img src="readme_images/brand/rule-06.png" width="100%" alt="">
 
 ## Writing a module
 
@@ -203,6 +232,8 @@ The full walkthrough — module anatomy, pause menus, on-screen messages,
 logging, boot arguments — is
 [`HOOKS.md`](src_rebuild/Game/C/JERICHO/docs/HOOKS.md).
 
+<img src="readme_images/brand/rule-07.png" width="100%" alt="">
+
 ## Custom textures and art
 
 A module ships its own art as a 32-bit TGA under `JERICHO/MODS/<id>/textures/`,
@@ -214,6 +245,8 @@ and the traps the API hides — is
 [`textures.md`](src_rebuild/Game/C/JERICHO/docs/textures.md).
 
 ![The extended VRAM buffer: the base 1 MiB above, the lower half pool (rows 512..1023) below](readme_images/extended_vram_example.png)
+
+<img src="readme_images/brand/rule-08.png" width="100%" alt="">
 
 ## Building and running
 
@@ -367,6 +400,8 @@ settings; the game creates `config.ini` from the default when there is none.
   [`tools/README.md`](tools/README.md); each module ships its own workbench in
   its folder.
 
+<img src="readme_images/brand/rule-09.png" width="100%" alt="">
+
 ## Showcase
 
 These modules exist to show what the hook surface can reach. Each is either
@@ -489,6 +524,8 @@ No longer a submodule of this tree. The bridge lives at
 The minimal reference module: logs at boot and fires a custom event every 60
 frames. [README](JERICHO/MODS/example/README.md)
 
+<img src="readme_images/brand/rule-10.png" width="100%" alt="">
+
 ## Credits
 
 **JERICHO and this fork — Jaret ([Njurse](https://github.com/Njurse)).**
@@ -522,3 +559,5 @@ human, and the assistant was kept honest by measurement: it was run against the
 game, and the commits record what was verified rather than assumed. It is
 credited plainly because getting to this level took a lot of technical
 back-and-forth, and because how the work was made is part of judging it.
+
+<p align="center"><img src="readme_images/brand/rule-end.png" width="100%" alt=""></p>
