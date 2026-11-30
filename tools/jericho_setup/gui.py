@@ -27,8 +27,9 @@ from .install import add_image
 from .profiles import BY_ID
 from .store import default_games_dir, find_repo_root, load_game, publish_game, verify_game
 
-PROFILES = [BY_ID[i] for i in ("driver2", "driver1", "driver1-euro43")]     # display order
-BOXART = {"driver2": "driver2", "driver1": "driver1", "driver1-euro43": "euro43"}
+SHOW_DRIVER_PC = True        # set False to hide the Driver (PC) card
+PROFILES = [BY_ID[i] for i in ("driver2", "driver1", "driver1-euro43") + (("driverpc",) if SHOW_DRIVER_PC else ())]     # display order
+BOXART = {"driver2": "driver2", "driver1": "driver1", "driver1-euro43": "euro43", "driverpc": "driverpc"}
 IMG_EXT = (".png", ".jpg", ".jpeg", ".jfif", ".webp", ".gif", ".bmp")
 
 BG, CARD, LINE, HDR = "#1b2024", "#252c32", "#3a434b", "#12161a"
@@ -41,7 +42,8 @@ INK = "#04110f"                     # text on teal
 BLURB = {
     "driver2": "The base game. It has two discs: add both and they merge into one folder.",
     "driver1": "Needed for the Driver 1 cities and cars.",
-    "driver1-euro43": "Optional. Only needed for Beta Miami.",
+    "driver1-euro43": "Optional. Only needed for Beta Miami. A folder with LEVELS and SOUND is fine.",
+    "driverpc": "Optional. The 1999 PC release (folder or disc). Stored for later; nothing uses it yet.",
 }
 
 
@@ -96,8 +98,8 @@ class App(tk.Tk):
         super().__init__()
         self.repo, self.games = repo_root, games_dir
         self.title("JERICHO Setup")
-        self.geometry("900x700")
-        self.minsize(780, 620)
+        self.geometry("900x800")
+        self.minsize(780, 700)
         self.configure(bg=BG)
         fams = set(tkfont.families())
         base = "Segoe UI" if "Segoe UI" in fams else "Helvetica"
@@ -206,6 +208,8 @@ class App(tk.Tk):
         self.status.pack(side="left", padx=14, pady=12)
         self.cancel_btn = self.btn(bar, "Cancel", self.cancel, state="disabled")
         self.cancel_btn.pack(side="right", padx=(6, 14), pady=8)
+        self.finish_btn = self.btn(bar, "Finish", self.finish, primary=True, state="disabled")
+        self.finish_btn.pack(side="right", padx=(6, 14), pady=8)
         self.log_btn = self.btn(bar, "Show details", self.toggle_log)
         self.log_btn.pack(side="right", padx=6, pady=8)
         self.progress = ttk.Progressbar(bar, style="T.Horizontal.TProgressbar", length=200, maximum=100)
@@ -262,10 +266,14 @@ class App(tk.Tk):
         self.cards[prof.id] = {"stat": stat, "add": add, "adopt": adopt, "verify": ver}
 
     def legacy_folder(self, prof):
+        if not prof.legacy_dir:
+            return None
         d = os.path.join(self.repo or "", prof.legacy_dir)
         return d if self.repo and os.path.isdir(d) and not os.path.islink(d) else None
 
     def refresh_games(self):
+        any_ready = any(load_game(self.games, p.id) for p in PROFILES)
+        self.finish_btn.configure(state="normal" if any_ready else "disabled")
         for prof in PROFILES:
             c = self.cards[prof.id]
             g = load_game(self.games, prof.id)
@@ -289,6 +297,17 @@ class App(tk.Tk):
                 c["adopt"].pack(side="left", padx=(0, 6))
             if g:
                 c["verify"].pack(side="left", padx=(0, 6))
+
+    def finish(self):
+        ready = [p.title for p in PROFILES if load_game(self.games, p.id)]
+        todo = [p.title for p in PROFILES if p.id in ("driver2", "driver1") and not load_game(self.games, p.id)]
+        msg = "Ready: %s.\n" % ", ".join(ready)
+        if todo:
+            msg += "Not set up (optional): %s. Run setup again any time to add %s.\n" % (", ".join(todo), "it" if len(todo) == 1 else "them")
+        if load_game(self.games, "driver1") and load_game(self.games, "driver2"):
+            msg += "\nNext: run BAKE_D1_CARS to build the Driver 1 cars."
+        messagebox.showinfo("Setup finished", msg)
+        self.destroy()
 
     def toggle_log(self):
         self.log_shown = not self.log_shown

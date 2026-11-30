@@ -313,6 +313,17 @@ class T(unittest.TestCase):
             add_image(cue, os.path.join(blocker, "GAMES"))
         self.assertIn("could not create the games folder", c.exception.what)
 
+    def test_euro43_folder_with_betamiami_and_driverpc_is_force_only(self):
+        f = os.path.join(self.d, "EURO43"); os.makedirs(os.path.join(f, "LEVELS")); os.makedirs(os.path.join(f, "SOUND"))
+        open(os.path.join(f, "LEVELS", "BETAMIAMI.LEV"), "wb").write(b"b")
+        open(os.path.join(f, "SOUND", "SOUND.SBK"), "wb").write(b"s")
+        self.assertEqual(import_folder(f, self.games)["id"], "driver1-euro43")
+        pc = os.path.join(self.d, "PC"); os.makedirs(pc); open(os.path.join(pc, "DRIVER.EXE"), "wb").write(b"x")
+        with self.assertRaises(SetupError):
+            import_folder(pc, self.games)                      # never auto-detected
+        g = import_folder(pc, self.games, force_game="driverpc")
+        self.assertEqual(publish_game(self.games, g, self.d), "skipped")
+
     def test_serials_and_wrong_game(self):
         tree = {"LEVELS/HAVANA.LEV": b"h" * 3000, "SYSTEM.CNF": b"BOOT = cdrom:\\SLUS_013.18;1\r\n"}
         cue, _ = write_disc(self.d, tree, audio_secs=0)

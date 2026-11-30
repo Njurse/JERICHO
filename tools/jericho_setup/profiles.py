@@ -11,13 +11,16 @@ import re
 
 
 class Profile:
-    def __init__(self, id, title, legacy_dir, required=(), any_of=(), forbidden=(), note="", serials=None):
+    def __init__(self, id, title, legacy_dir, required=(), any_of=(), forbidden=(), note="", serials=None, force_only=False):
         self.id, self.title, self.legacy_dir = id, title, legacy_dir
+        self.force_only = force_only          # never auto-detected; only when the user picks this game
         self.serials = serials or {}          # product code -> disc number (0 = single disc)
         self.required, self.any_of, self.forbidden, self.note = tuple(required), tuple(any_of), tuple(forbidden), note
 
     def match(self, paths):
         """game root (a folder prefix, maybe "") if the disc is this game, else None."""
+        if self.force_only:
+            return "" if paths else None
         up = {p.upper(): p for p in paths}
 
         def find(rel):
@@ -42,7 +45,8 @@ class Profile:
 # Order matters: the most specific profile first.
 PROFILES = [
     Profile("driver1-euro43", "Driver 1 Euro Demo 43", "EURO43",
-            required=["LEVELS/MIAMI.LEV"], forbidden=["LEVELS/FRISCO.LEV"],      # (repo) BAKE_D1_CARS
+            any_of=["LEVELS/MIAMI.LEV", "LEVELS/BETAMIAMI.LEV"],     # MIAMI.LEV (repo, BAKE_D1_CARS); BETAMIAMI.LEV seen in a real folder
+            forbidden=["LEVELS/FRISCO.LEV"],
             note="the Beta Miami source", serials={"SCED-01153": 0}),
     Profile("driver1", "Driver 1", "DRIVER",
             required=["LEVELS/MIAMI.LEV", "LEVELS/FRISCO.LEV", "LEVELS/NEWYORK.LEV", "LEVELS/LA.LEV"],  # (repo)
@@ -52,6 +56,11 @@ PROFILES = [
             note="two discs; install both, they merge into one folder",
             serials={"SLUS-01161": 1, "SLUS-01318": 2}),
 ]
+
+# The 1999 PC release has no PlayStation serial and its layout is not known here,
+# so it is only ever added by choice (folder or disc), never auto-detected, and it
+# is not linked back into DRIVER/. Hide its card with SHOW_DRIVER_PC in gui.py.
+PROFILES.append(Profile("driverpc", "Driver (PC)", None, force_only=True, note="the 1999 PC release; stored, not used yet"))
 
 BY_ID = {p.id: p for p in PROFILES}
 
@@ -67,7 +76,7 @@ def profile_for_serial(serial):
 def identify(paths, force=None):
     """(profile, game_root) or (None, None)."""
     for p in PROFILES:
-        if force and p.id != force:
+        if (force and p.id != force) or (p.force_only and p.id != force):
             continue
         root = p.match(paths)
         if root is not None:

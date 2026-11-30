@@ -168,6 +168,8 @@ def publish_game(games_dir, game, repo_root, mode="auto"):
     prof = BY_ID.get(game["profile"])
     if not prof:
         raise SetupError("unknown game profile \"%s\"." % game["profile"], "game.json was edited.", "run setup again.")
+    if not prof.legacy_dir:
+        return "skipped"
     src = game_root_dir(games_dir, game)
     dst = os.path.join(repo_root, prof.legacy_dir)
     if not os.path.isdir(src):

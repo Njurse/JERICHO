@@ -166,7 +166,7 @@ def interactive(a):
     print("Every game is optional: press Enter to skip one. For each you can give")
     print("a disc image (.cue or .iso; drag it onto this window), or a folder you")
     print("already have (such as your REDRIVER2 DRIVER2 folder, which is copied).\n")
-    names = {"driver2": "Driver 2", "driver1": "Driver 1", "driver1-euro43": "Driver 1 Euro Demo 43 (for Beta Miami)"}
+    names = {"driver2": "Driver 2", "driver1": "Driver 1", "driver1-euro43": "Driver 1 Euro Demo 43 (for Beta Miami)", "driverpc": "Driver (PC)"}
     for p in PROFILES:
         if load_game(games, p.id) and p.id != "driver2":
             print("%s: already set up, skipping." % names[p.id])
@@ -201,12 +201,12 @@ def build_parser():
     s.add_argument("paths", nargs="+")
     s = sub.add_parser("add", help="extract one or more disc images into the games folder")
     s.add_argument("images", nargs="+")
-    s.add_argument("--game", choices=["driver1", "driver1-euro43", "driver2"], help="skip auto-detection")
+    s.add_argument("--game", choices=["driver1", "driver1-euro43", "driver2", "driverpc"], help="skip auto-detection")
     s.add_argument("--no-audio", action="store_true", help="skip CD music tracks")
     s.add_argument("--force", action="store_true", help="extract again even if this disc was added")
     s = sub.add_parser("import", help="bring in a game folder you already have (copies it; --move moves it). No folder = move the DRIVER2/ etc. sitting beside JERICHO/ into GAMES/")
     s.add_argument("folder", nargs="?")
-    s.add_argument("--game", choices=["driver1", "driver1-euro43", "driver2"])
+    s.add_argument("--game", choices=["driver1", "driver1-euro43", "driver2", "driverpc"])
     s.add_argument("--move", action="store_true", help="move instead of copy (frees the original's disk space)")
     s.add_argument("--repo", help="the JERICHO folder")
     sub.add_parser("list", help="show what is set up")

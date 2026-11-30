@@ -85,6 +85,8 @@ def adopt_legacy(repo_root, games_dir):
     """Move DRIVER/, DRIVER2/, EURO43/ that sit beside JERICHO/ into GAMES/. Returns [game]."""
     out = []
     for p in PROFILES:
+        if not p.legacy_dir:
+            continue
         d = os.path.join(repo_root, p.legacy_dir)
         if os.path.isdir(d) and not os.path.islink(d) and not load_game(games_dir, p.id):
             try:
