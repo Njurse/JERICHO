@@ -52,14 +52,23 @@ set "D2=DRIVER2\LEVELS"
 set "OUT=JERICHO\MODS\carhacks\D1CARS"
 set "CITIES=MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 set "BETA=0"
+rem BAKE_VERSION: bump when the bake gains something the game reads (history at the
+rem version check below). The game reads the first BAKE_VERSION= in this file.
+set "BAKE_VERSION=11"
+rem JERICHO\CONFIG\rebake.result tells the game how this run ended (ok, failed,
+rem skipped-no-driver1), so a failed bake is not asked about again on relaunch.
+set "RESULT=ok"
+set "STEP=a step of the bake - the lines just above this say which one"
+set "CAUSE=a game file the bake needs is missing or damaged or is not the retail version, or a file in JERICHO\MODS\carhacks\D1CARS is locked or read-only."
+set "TODO=check that DRIVER\ and DRIVER2\ hold your full unmodified game folders including LEVELS and SOUND, close the game, then run this again."
 
 echo BAKE_D1_CARS: baking Driver 1 car data into %OUT%
 echo.
 
 if not exist "%T%\bake.py" (
-	echo   FAILED: "%T%\bake.py" is missing.
-	echo   This package was built without the bake tools, so there is nothing to
-	echo   bake with. Re-download the package, or run the tools from the repo.
+	set "STEP=the bake tools are missing - %T%\bake.py was not found"
+	set "CAUSE=this copy of JERICHO is incomplete, or this script was moved out of the JERICHO folder."
+	set "TODO=keep BAKE_D1_CARS.bat in the main JERICHO folder beside the JERICHO subfolder, or re-download JERICHO and try again."
 	goto :fail
 )
 
@@ -68,37 +77,53 @@ set "PY=python"
 if errorlevel 1 set "PY=py -3"
 %PY% --version >nul 2>nul
 if errorlevel 1 (
-	echo   FAILED: no python on PATH.
-	echo   Install Python 3 from python.org ^(tick "Add python.exe to PATH"^), then
-	echo   run this again.
+	set "STEP=Python was not found"
+	set "CAUSE=Python 3 is not installed, or it was installed without Add python.exe to PATH."
+	set "TODO=install Python 3 from python.org and tick Add python.exe to PATH in the installer, close this window, then run this again."
 	goto :fail
 )
 
 rem Python packages: Pillow is imported lazily while a texture crop with more
 rem than sixteen colours is quantised, so check it up front and install it for
 rem the player instead of failing halfway through a bake. The helper ships with
-rem the tools; an older package without it runs exactly as before.
+rem the tools; a package without it still gets Pillow from the inline check.
 set "DEPS=%T%\..\require_deps.py"
+echo [deps] checking the Python packages the bake needs ...
+set "STEP=setting up the Python package Pillow"
+set "CAUSE=no internet connection, pip is missing, or you are not allowed to install packages."
+set "TODO=connect to the internet and run this again, or install it by hand: open a Command Prompt and type  python -m pip install --user Pillow"
 if exist "%DEPS%" (
-	echo [deps] checking the Python packages the bake needs ...
 	%PY% "%DEPS%" || goto :fail
+) else (
+	call :inline_deps || goto :fail
 )
 
 rem Pictures only. An existing bake is missing MIAMI.RAW. Do not rebuild the cars.
 if "%PORTRAITS_ONLY%"=="1" (
 	if not exist "%~dp0d1_portraits.py" (
-		echo   FAILED: d1_portraits.py is not beside this script.
+		set "STEP=d1_portraits.py was not found beside this script"
+		set "CAUSE=this copy of JERICHO is incomplete, or the script was moved."
+		set "TODO=re-download JERICHO and keep BAKE_D1_CARS.bat in the main JERICHO folder."
 		goto :fail
 	)
+	set "STEP=encoding the car-select pictures"
+	set "CAUSE=the car-select PNGs are missing, or %OUT% cannot be written to."
+	set "TODO=make sure JERICHO\MODS\carhacks exists and is not read-only, then run this again."
 	%PY% "%~dp0d1_portraits.py" pack --carhacks "%~dp0JERICHO\MODS\carhacks" --out "%OUT%" || goto :fail
 	echo BAKE_D1_CARS: car-select pictures written. The cars were not rebuilt.
 	goto :finish
 )
 
 if not exist "%D2%" (
-	echo   FAILED: no "%D2%".
-	echo   The bake measures its wheels and ride height against Driver 2's own
-	echo   car files, so DRIVER2\ has to be the real game data too.
+	set "STEP=the Driver 2 game files were not found - there is no %D2% folder"
+	set "CAUSE=your Driver 2 data is not in a folder named DRIVER2 beside this script, or it is one folder too deep. The bake needs it for Driver 2 car measurements and the Jericho ped."
+	set "TODO=copy your Driver 2 game folder here so that DRIVER2\LEVELS exists with HAVANA.LEV inside, then run this again."
+	goto :fail
+)
+if not exist "%D2%\HAVANA.LEV" (
+	set "STEP=%D2%\HAVANA.LEV is missing"
+	set "CAUSE=DRIVER2\LEVELS exists but is incomplete or is not the retail Driver 2 data. The Jericho ped is built from HAVANA.LEV."
+	set "TODO=re-copy the full LEVELS folder from your Driver 2 install into DRIVER2, then run this again."
 	goto :fail
 )
 
@@ -108,15 +133,51 @@ rem needs no Driver 1 data, so it runs even when the cars are skipped.
 set "PT=%~dp0JERICHO\MODS\bake\tools\ped"
 if not exist "%PT%\jmpped_player.py" if exist "%~dp0..\..\..\JERICHO\MODS\bake\tools\ped\jmpped_player.py" set "PT=%~dp0..\..\..\JERICHO\MODS\bake\tools\ped"
 echo [peds] building %D2%\JMPPED.LEV from your Driver 2 data ...
+set "STEP=building the Jericho ped (JMPPED.LEV)"
+set "CAUSE=DRIVER2\LEVELS\HAVANA.LEV is damaged, or DRIVER2\LEVELS is read-only so JMPPED.LEV could not be written."
+set "TODO=re-copy HAVANA.LEV from your Driver 2 install and make sure the DRIVER2\LEVELS folder is not read-only."
 set "PEDS="
 if exist "%~dp0JERICHO\MODS\mp\peds" set "PEDS=--characters "%~dp0JERICHO\MODS\mp\peds""
 if exist "%~dp0peds" set "PEDS=--characters "%~dp0peds""
 %PY% "%PT%\jmpped_player.py" --levels "%D2%" %PEDS% || goto :fail
 echo.
 
+rem Vegas MP 2 and 3 (the cut Ghost Town / North Las Vegas maps): four small
+rem mission files built from YOUR DRIVER2\MISSIONS\MISSIONS.BLK. Driver 2 data
+rem only, and not fatal: without them the game simply does not offer those maps.
+set "MT=%~dp0JERICHO\MODS\mp\tools"
+if not exist "%MT%\make_vegas_arenas.py" if exist "%~dp0..\..\..\JERICHO\MODS\mp\tools\make_vegas_arenas.py" set "MT=%~dp0..\..\..\JERICHO\MODS\mp\tools"
+echo [vegas] building Vegas MP 2 and 3 from your Driver 2 missions ...
+if exist "%MT%\make_vegas_arenas.py" (
+	%PY% "%MT%\make_vegas_arenas.py" --missions "DRIVER2\MISSIONS" || echo   ^(Vegas MP 2/3 not built -- those two maps stay hidden^)
+) else (
+	echo   ^(no make_vegas_arenas.py in this package -- Vegas MP 2/3 stay hidden^)
+)
+echo.
+
+rem Say plainly whether the four Vegas map files exist now. When they are missing
+rem the game lists those maps as "content not installed".
+set "VEGAS_MISSING="
+for %%M in (M942 M943 M1382 M1383) do if not exist "DRIVER2\MISSIONS\%%M.D2MS" call set "VEGAS_MISSING=%%VEGAS_MISSING%% %%M.D2MS"
+if not defined VEGAS_MISSING (
+	echo   Vegas map files: all four present ^(M942, M943, M1382, M1383^).
+) else (
+	echo   WARNING: these Vegas map files are missing from DRIVER2\MISSIONS:%VEGAS_MISSING%
+	echo   The game lists those maps as "content not installed" until they exist.
+	if not exist "DRIVER2\MISSIONS\MISSIONS.BLK" (
+		echo   Likely cause: DRIVER2\MISSIONS\MISSIONS.BLK is missing, so there is nothing to build them from.
+		echo   What to do  : copy the MISSIONS folder from your Driver 2 install into DRIVER2, then run this again.
+	) else (
+		echo   Likely cause: the Vegas step above failed ^(read its message^), or DRIVER2\MISSIONS is read-only.
+		echo   What to do  : make DRIVER2\MISSIONS writable, then run this again. The cars are not affected.
+	)
+)
+echo.
+
 if not exist "%LEV%" (
 	echo   No "%LEV%" -- skipping the Driver 1 cars. Put your Driver 1 game data
 	echo   in DRIVER\ ^(so DRIVER\LEVELS\*.LEV exists^) and re-run to bake them.
+	set "RESULT=skipped-no-driver1"
 	goto :finish
 )
 
@@ -136,13 +197,21 @@ if exist "EURO43\LEVELS\MIAMI.LEV" (
 )
 if "%BETA%"=="1" set "CITIES=%CITIES%,BETAMIAMI"
 
+dir /b "%LEV%\*.LEV" >nul 2>nul
+if errorlevel 1 (
+	set "STEP=%LEV% has no .LEV files in it"
+	set "CAUSE=the Driver 1 data was copied into the wrong place, one folder too deep (DRIVER\DRIVER\LEVELS), or only part of the game was copied."
+	set "TODO=make sure the files sit directly in DRIVER\LEVELS (MIAMI.LEV, FRISCO.LEV, LA.LEV, NEWYORK.LEV and so on), then run this again."
+	goto :fail
+)
+
 rem BAKE_VERSION: bump when the bake gains something the game reads. 8 moved the
 rem output into carhacks and made the EURO-43 beta read the demo's MIAMI.LEV;
 rem 9 retuned the beta engine/idle loop rates, which are stamped into the bank;
 rem 10 also builds DRIVER2\LEVELS\JMPPED.LEV (Jericho) from the player's game;
 rem 11 writes unused body-colour CLUT rows into LUMP_PALLET (civ slots 1..5).
 rem A bank from 10 or earlier still has only the colours the source lump named.
-set "BAKE_VERSION=11"
+rem (BAKE_VERSION itself is set at the top of the script.)
 set "HAVE_VERSION="
 if exist "%OUT%\BAKE_VERSION" set /p HAVE_VERSION=<"%OUT%\BAKE_VERSION"
 if exist "%OUT%" if not "%HAVE_VERSION%"=="%BAKE_VERSION%" (
@@ -155,31 +224,54 @@ if not exist "%OUT%" if exist "DRIVER\D1CARS" (
 	echo.
 )
 
-if not exist "%OUT%" mkdir "%OUT%"
+if not exist "%OUT%" mkdir "%OUT%" 2>nul
+2>nul >"%OUT%\.write_test" echo test
+if errorlevel 1 (
+	set "STEP=cannot write to %OUT%"
+	set "CAUSE=the folder is read-only, or JERICHO is installed somewhere your account may not write to such as Program Files."
+	set "TODO=move JERICHO to a normal folder such as Documents or C:\Games, or run this as administrator, then run it again."
+	goto :fail
+)
+del "%OUT%\.write_test" >nul 2>nul
 
 rem The pool first: every distinct traffic shape in your Driver 1 levels.
 echo [1/5] reading Driver 1's car shapes ...
+set "STEP=[1/5] reading Driver 1's car shapes"
+set "CAUSE=the .LEV files in DRIVER\LEVELS are damaged or are not the retail Driver 1 files."
+set "TODO=re-copy DRIVER\LEVELS from your Driver 1 disc or install."
 %PY% "%T%\d1pool.py" --levels "%LEV%" || goto :fail
 
 rem One blob per city -- each is a complete small "level" holding that city's cars,
 rem their palette and their texture pages.
 echo [2/5] baking one blob per city ...
 for %%C in (MIAMI FRISCO LA NEWYORK NEWCASTLE IVIEW TRAIN) do (
+	set "STEP=[2/5] baking the %%C car blob"
+	set "CAUSE=DRIVER\LEVELS\%%C.LEV is missing or damaged or is not the retail file, or Pillow is broken."
+	set "TODO=check that DRIVER\LEVELS\%%C.LEV exists, and re-copy it from your Driver 1 disc if unsure."
 	%PY% "%T%\bake.py" --pool "%T%\out\pool.json" --levels "%LEV%" --city %%C --out "%OUT%" || goto :fail
 )
 if "%BETA%"=="1" (
+	set "STEP=[2/5] baking Beta Miami"
+	set "CAUSE=EURO43\LEVELS\MIAMI.LEV is damaged or is not the Euro Demo 43 file."
+	set "TODO=re-copy EURO43\LEVELS, or delete the EURO43 folder to skip Beta Miami."
 	%PY% "%T%\bake.py" --pool "%T%\out\pool.json" --levels "%LEV%" --city BETAMIAMI --out "%OUT%" || goto :fail
 )
 
 rem The cosmetics: a .LCF per city, carrying the per-car wheel placement. Driver 2's
 rem own files are the donor, so these describe YOUR copy's proportions.
 echo [3/5] writing the car cosmetics ...
+set "STEP=[3/5] writing the car cosmetics"
+set "CAUSE=Driver 2 car files in DRIVER2\LEVELS could not be read - the wheel placement is measured from them."
+set "TODO=re-copy DRIVER2\LEVELS from your Driver 2 install."
 %PY% "%T%\cosmetics1.py" --levels "%LEV%" --donor "%D2%" --cities "%CITIES%" --write "%OUT%" || goto :fail
 
 rem The sounds: Driver 1's engine/idle/horn, from YOUR DRIVER\SOUND\VOICES.BLK,
 rem patched into each freshly baked city. BETAMIAMI uses the Euro-43 beta's own
 rem SOUND.SBK when it is present (pitched-down traffic idle + acceleration loop).
 echo [4/5] adding the car sounds ...
+set "STEP=[4/5] adding the car sounds"
+set "CAUSE=DRIVER\SOUND\VOICES.BLK or EURO43\SOUND\SOUND.SBK is damaged or is not the retail file."
+set "TODO=re-copy DRIVER\SOUND from your Driver 1 disc, or remove VOICES.BLK to bake without Driver 1 sounds."
 if exist "DRIVER\SOUND\VOICES.BLK" (
 	for %%C in (MIAMI FRISCO LA NEWYORK NEWCASTLE IVIEW TRAIN) do (
 		%PY% "%T%\add_car_sounds.py" --lev "%OUT%\%%C.LEV" --voices "DRIVER\SOUND\VOICES.BLK" --city %%C || goto :fail
@@ -203,6 +295,9 @@ rem registers it automatically from the baked file; this cities.ini row is also
 rem written for older builds and to pin the slot. Add it idempotently if we baked it.
 if "%BETA%"=="1" (
 	echo [5/5] registering Beta Miami with the city registry ...
+	set "STEP=[5/5] registering Beta Miami"
+	set "CAUSE=JERICHO\CONFIG\cities.ini cannot be written."
+	set "TODO=make sure JERICHO\CONFIG is writable and the game is closed."
 	call :register_beta
 	if errorlevel 1 goto :fail
 ) else (
@@ -213,6 +308,9 @@ if "%BETA%"=="1" (
 
 rem Sibling MIAMI.RAW. The menu reads page model*0x8000 of that file first.
 if exist "%~dp0d1_portraits.py" (
+	set "STEP=encoding the car-select pictures"
+	set "CAUSE=the car-select PNGs are missing, or %OUT% cannot be written to."
+	set "TODO=make sure JERICHO\MODS\carhacks exists and is not read-only, then run this again."
 	%PY% "%~dp0d1_portraits.py" pack --carhacks "%~dp0JERICHO\MODS\carhacks" --out "%OUT%" || goto :fail
 )
 
@@ -227,6 +325,7 @@ if "%BETA%"=="1" if exist "%OUT%\BETAMIAMI.LEV" (
 	echo   ^(Put the Euro Demo 43's LEVELS and SOUND in EURO43\ and re-run for Beta Miami.^)
 )
 :finish
+call :write_result
 if "%FROM_GAME%"=="1" goto :reopen
 pause
 exit /b 0
@@ -251,10 +350,48 @@ exit /b 0
 
 :fail
 echo.
-echo BAKE_D1_CARS: FAILED -- nothing was changed in a way you cannot re-run.
-if "%FROM_GAME%"=="1" goto :reopen
+echo BAKE_D1_CARS: FAILED
+echo   What failed : %STEP%
+echo   Likely cause: %CAUSE%
+echo   What to do  : %TODO%
+echo.
+echo   Nothing was changed in a way you cannot re-run. Fix the problem above and
+echo   run this again. If you ask for help, include everything printed above.
+set "RESULT=failed"
+call :write_result
+if "%FROM_GAME%"=="1" (
+	rem Leave the error on screen: the game reopens after this and will not ask
+	rem again until the bake tooling changes (rebake.result says it failed).
+	echo.
+	echo   The game reopens in 30 seconds ^(any key now^). It will not ask to bake
+	echo   again; fix the error above, then use Mods - Bake or run this script.
+	timeout /t 30 >nul
+	goto :reopen
+)
 pause
 exit /b 1
+
+rem Fallback when require_deps.py is not in this package: the same Pillow check
+rem and install (--user first, plain for a virtual environment), done inline.
+:inline_deps
+%PY% -c "import PIL" >nul 2>nul && exit /b 0
+echo [deps] Pillow is missing - installing it ...
+%PY% -m pip --version >nul 2>nul || %PY% -m ensurepip --upgrade
+%PY% -m pip install --user --disable-pip-version-check Pillow || %PY% -m pip install --disable-pip-version-check Pillow
+%PY% -c "import PIL" >nul 2>nul && exit /b 0
+set "STEP=could not install the Python package Pillow automatically"
+set "CAUSE=no internet connection, pip is missing, or you are not allowed to install packages."
+set "TODO=open a Command Prompt, type  %PY% -m pip install --user Pillow  then run this again."
+exit /b 1
+
+rem How this run ended, for the game's startup bake question (jer_rebake.c).
+:write_result
+if not exist "%~dp0JERICHO\CONFIG" mkdir "%~dp0JERICHO\CONFIG" 2>nul
+>"%~dp0JERICHO\CONFIG\rebake.result" (
+	echo result=%RESULT%
+	echo version=%BAKE_VERSION%
+)
+exit /b 0
 
 rem Called when the game started this bake: bring the game back up rather than
 rem leave the player on a closed install. The first exe found wins.

@@ -283,8 +283,12 @@ function New-Package {
         New-Item -ItemType Directory -Force -Path $d1dst | Out-Null
         $d1tracked = & git -C $d1repo ls-files 'tools/*.py'
         if ($LASTEXITCODE -ne 0) { throw "cannot list the bake tools" }
+        # Keep the tools/car, tools/ped, tools/common layout: the bake scripts run
+        # tools\car\bake.py and tools\require_deps.py, so flattening breaks them.
         foreach ($rel in $d1tracked) {
-            Copy-Item (Join-Path $d1repo $rel) (Join-Path $d1dst (Split-Path -Leaf $rel)) -Force
+            $dst = Join-Path $d1dst ($rel -replace '^tools/', '')
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+            Copy-Item (Join-Path $d1repo $rel) $dst -Force
         }
         Copy-Item (Join-Path $d1repo 'tools\README.md') (Join-Path $stage 'JERICHO\MODS\bake') -Force
         # The bake scripts come from the REPO ROOT (the canonical copies), and the
