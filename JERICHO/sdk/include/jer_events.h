@@ -950,4 +950,24 @@ typedef struct JER_ARGS_UPSIDE_DOWN
 	int frames;		/* in/out: allowed consecutive upside-down frames, 180 = stock */
 } JER_ARGS_UPSIDE_DOWN;
 
+/* JER_EVENT_GET_DEATH_HELD — query fired in HandleGameOver (mission.c) once a
+ * frame for each player in a car, BEFORE the wreck test (totalDamage at the
+ * cap) and the upside-down count.
+ *
+ * Why it exists: a module that refuses the game over (JER_PAUSE_GAMEOVER) may
+ * want to leave the car WRECKED for a while -- a respawn delay with the camera
+ * on the wreck, a round that is over, a player who is out until the next
+ * round. The engine's death test only looks at the car, so the next frame it
+ * sees the damage still at the cap, sets PLAYER.dying again, shows "You
+ * wrecked your vehicle" again and asks for the game over again, every ~3 s,
+ * for as long as the wreck stays. `held` = 1 says "this death is answered,
+ * do not count it again": the test is skipped and the player's dying and
+ * upside-down counters stay at 0. No handler, or held left 0 = stock. */
+typedef struct JER_ARGS_DEATH_HELD
+{
+	void* car;		/* in: CAR_DATA* the player is in */
+	int playerId;	/* in: player slot */
+	int held;		/* out: 1 = skip the death test this frame */
+} JER_ARGS_DEATH_HELD;
+
 #endif /* JERICHO_JER_EVENTS_H */
