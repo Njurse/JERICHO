@@ -10,7 +10,7 @@ from .errors import SetupError
 from .extract import extract_audio, extract_files, plan_bytes, safe_join
 from .iso9660 import read_tree
 from .profiles import BY_ID, identify, profile_for_serial, serial_from_system_cnf
-from .store import load_game, merge_tree, save_game
+from .store import game_dir, load_game, merge_tree, save_game
 
 
 def _make_dir(path):
@@ -91,27 +91,26 @@ def add_image(path, games_dir, force_game=None, want_audio=True, force=False, pr
             os.makedirs(tmp)
             info = extract_files(img, track, files, os.path.join(tmp, "files"), tick)
             audio = extract_audio(img, os.path.join(tmp, "audio"), tick) if want_audio else []
-            gdir = os.path.join(games_dir, prof.id)
-            moved = merge_tree(os.path.join(tmp, "files"), os.path.join(gdir, "files"), index,
-                               os.path.join(gdir, "conflicts"))
+            gdir = game_dir(games_dir, prof.id)
+            moved = merge_tree(os.path.join(tmp, "files"), gdir, index, os.path.join(gdir, "_CONFLICTS"))
             if audio:
-                os.makedirs(os.path.join(gdir, "audio"), exist_ok=True)
+                os.makedirs(os.path.join(gdir, "_AUDIO"), exist_ok=True)
                 for a in audio:
-                    name = "audio/disc%d_%s" % (index, os.path.basename(a["file"])) if game["discs"] else a["file"]
+                    name = "_AUDIO/disc%d_%s" % (index, os.path.basename(a["file"])) if game["discs"] else "_AUDIO/" + os.path.basename(a["file"])
                     os.replace(os.path.join(tmp, a["file"]), os.path.join(gdir, *name.split("/")))
                     a["file"] = name
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         for rel, meta in info.items():
             meta["disc"] = index
-            game["files"][moved.get(rel, "files/" + rel) if rel in moved else "files/" + rel] = meta
+            game["files"][moved.get(rel, rel)] = meta
         game["audio"] += [dict(a, disc=index) for a in audio]
         game["discs"].append({"index": index, "image": os.path.basename(img.source), "volume": volume,
                               "serial": serial, "disc_no": disc_no, "audio_tracks": len(img.audio_tracks),
                               "added": datetime.datetime.now().isoformat(timespec="seconds"),
                               "setup_version": __version__})
         # the folder that holds LEVELS/, across every disc merged so far
-        paths = [k[len("files/"):] for k in game["files"] if k.startswith("files/")]
+        paths = [k for k in game["files"] if not k.startswith("_")]
         _, game["game_root"] = identify(paths, prof.id)
         game["game_root"] = game["game_root"] or ""
         save_game(games_dir, game)

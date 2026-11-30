@@ -1,10 +1,11 @@
 """The GAMES/ folder: one subfolder per game, each with a game.json manifest.
 
 GAMES/
-  driver1/
-    game.json     what is installed (discs, files with size + SHA-1, audio)
-    files/        the disc's file system, as it is on the disc
-    audio/        CD audio tracks as WAV
+  DRIVER/           (DRIVER2, EURO43, DRIVERPC alike: the game's own folder name)
+    game.json       what is installed (discs, files with size + SHA-1, audio)
+    LEVELS/ SOUND/  the disc's files, exactly as on the disc, names untouched
+    _AUDIO/         CD audio tracks as WAV
+    _CONFLICTS/     same-named files that differ between discs
 """
 
 import hashlib
@@ -58,8 +59,12 @@ def default_games_dir(repo_root=None):
     return os.path.join(root, "GAMES")
 
 
+def game_dir(games_dir, game_id):
+    return os.path.join(games_dir, BY_ID[game_id].folder)
+
+
 def manifest_path(games_dir, game_id):
-    return os.path.join(games_dir, game_id, "game.json")
+    return os.path.join(game_dir(games_dir, game_id), "game.json")
 
 
 def load_game(games_dir, game_id):
@@ -85,17 +90,16 @@ def save_game(games_dir, game):
 
 def list_games(games_dir):
     out = []
-    if os.path.isdir(games_dir):
-        for name in sorted(os.listdir(games_dir)):
-            g = load_game(games_dir, name) if not name.startswith(".") else None
-            if g:
-                out.append(g)
+    for gid in BY_ID:
+        g = load_game(games_dir, gid)
+        if g:
+            out.append(g)
     return out
 
 
 def merge_tree(src_files, dst_files, disc_index, conflicts_dir):
     """Move src into dst. A same-named file with different bytes (SYSTEM.CNF
-    exists on every disc) goes to conflicts/disc<N>/ instead of overwriting."""
+    exists on every disc) goes to _CONFLICTS/disc<N>/ instead of overwriting."""
     moved = {}
     for base, _, names in os.walk(src_files):
         for n in names:
@@ -104,7 +108,7 @@ def merge_tree(src_files, dst_files, disc_index, conflicts_dir):
             dst = os.path.join(dst_files, *rel.split("/"))
             if os.path.exists(dst) and _sha1(dst) != _sha1(src):
                 dst = os.path.join(conflicts_dir, "disc%d" % disc_index, *rel.split("/"))
-                moved[rel] = "conflicts/disc%d/%s" % (disc_index, rel)
+                moved[rel] = "_CONFLICTS/disc%d/%s" % (disc_index, rel)
             elif os.path.exists(dst):
                 continue
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -126,7 +130,7 @@ def verify_game(games_dir, game_id):
     if not g:
         raise SetupError("%s is not set up." % game_id, "it was never added, or GAMES/ was moved.",
                          "run the setup and add its disc.")
-    base = os.path.join(games_dir, game_id)
+    base = game_dir(games_dir, game_id)
     problems = []
     for rel, info in sorted(g["files"].items()):
         p = os.path.join(base, *rel.split("/"))
@@ -145,7 +149,7 @@ def verify_game(games_dir, game_id):
 def game_root_dir(games_dir, game):
     """Absolute folder that holds LEVELS/ (what DRIVER/ must point at)."""
     rel = game.get("game_root", "")
-    return os.path.join(games_dir, game["id"], "files", *([p for p in rel.split("/") if p]))
+    return os.path.join(game_dir(games_dir, game["id"]), *([p for p in rel.split("/") if p]))
 
 
 def _is_link(p):

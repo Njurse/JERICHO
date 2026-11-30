@@ -13,6 +13,7 @@ import re
 class Profile:
     def __init__(self, id, title, legacy_dir, required=(), any_of=(), forbidden=(), note="", serials=None, force_only=False):
         self.id, self.title, self.legacy_dir = id, title, legacy_dir
+        self.folder = legacy_dir or id.upper()       # its folder under GAMES/, capitalised like the game's own
         self.force_only = force_only          # never auto-detected; only when the user picks this game
         self.serials = serials or {}          # product code -> disc number (0 = single disc)
         self.required, self.any_of, self.forbidden, self.note = tuple(required), tuple(any_of), tuple(forbidden), note

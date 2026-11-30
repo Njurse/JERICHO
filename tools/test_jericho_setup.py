@@ -140,23 +140,25 @@ class T(unittest.TestCase):
         self.assertEqual(info["profile"], "driver1")
         self.assertEqual(info["serial"], "SLUS-00279")
         g = add_image(cue, self.games)
-        base = os.path.join(self.games, "driver1")
+        base = os.path.join(self.games, "DRIVER")
         for p, data in tree.items():
-            self.assertEqual(open(os.path.join(base, "files", *p.split("/")), "rb").read(), data, p)
-            self.assertEqual(g["files"]["files/" + p]["sha1"], hashlib.sha1(data).hexdigest())
-        with wave.open(os.path.join(base, "audio", "track02.wav")) as w:
+            self.assertEqual(open(os.path.join(base, *p.split("/")), "rb").read(), data, p)
+            self.assertEqual(g["files"][p]["sha1"], hashlib.sha1(data).hexdigest())
+        with wave.open(os.path.join(base, "_AUDIO", "track02.wav")) as w:
             self.assertEqual((w.getnchannels(), w.getframerate(), w.getnframes()), (2, 44100, alen // 4))
         self.assertEqual(verify_game(self.games, "driver1"), [])
         self.assertEqual(g["game_root"], "")
+        self.assertTrue(os.path.isfile(os.path.join(base, "game.json")))           # manifest sits in the game root
+        self.assertFalse(os.path.exists(os.path.join(base, "files")))
         self.assertEqual([x["id"] for x in list_games(self.games)], ["driver1"])
         self.assertFalse([n for n in os.listdir(self.games) if n.startswith(".")])   # temp cleaned
 
     def test_verify_catches_damage(self):
         cue, _ = write_disc(self.d, d1_tree())
         add_image(cue, self.games)
-        with open(os.path.join(self.games, "driver1", "files", "LEVELS", "MIAMI.LEV"), "r+b") as f:
+        with open(os.path.join(self.games, "DRIVER", "LEVELS", "MIAMI.LEV"), "r+b") as f:
             f.write(b"X")
-        self.assertEqual(verify_game(self.games, "driver1"), ["changed or damaged: files/LEVELS/MIAMI.LEV"])
+        self.assertEqual(verify_game(self.games, "driver1"), ["changed or damaged: LEVELS/MIAMI.LEV"])
 
     def test_plain_iso_and_bare_bin(self):
         secs, _ = build_iso(d1_tree())
@@ -172,10 +174,10 @@ class T(unittest.TestCase):
         tree["XA/MUSIC.XA"] = os.urandom(2048 * 4)
         cue, _ = write_disc(self.d, tree, form2={"XA/MUSIC.XA"})
         g = add_image(cue, self.games)
-        meta = g["files"]["files/XA/MUSIC.XA"]
+        meta = g["files"]["XA/MUSIC.XA"]
         self.assertTrue(meta["raw"])
         self.assertEqual(meta["size"], 2352 * 4)
-        self.assertNotIn("raw", g["files"]["files/LEVELS/MIAMI.LEV"])
+        self.assertNotIn("raw", g["files"]["LEVELS/MIAMI.LEV"])
 
     def test_two_discs_merge_and_conflicts(self):
         t1 = {"LEVELS/HAVANA.LEV": b"h" * 3000, "SYSTEM.CNF": b"BOOT = cdrom:\\SLUS_011.61;1\r\n"}
@@ -186,11 +188,11 @@ class T(unittest.TestCase):
         add_image(c1, self.games)
         g = add_image(c2, self.games)
         self.assertEqual([x["index"] for x in g["discs"]], [1, 2])
-        base = os.path.join(self.games, "driver2")
-        self.assertTrue(os.path.isfile(os.path.join(base, "files", "LEVELS", "CHICAGO.LEV")))
-        self.assertTrue(os.path.isfile(os.path.join(base, "files", "LEVELS", "HAVANA.LEV")))
-        self.assertIn(b"011.61", open(os.path.join(base, "files", "SYSTEM.CNF"), "rb").read())
-        self.assertIn(b"012.67", open(os.path.join(base, "conflicts", "disc2", "SYSTEM.CNF"), "rb").read())
+        base = os.path.join(self.games, "DRIVER2")
+        self.assertTrue(os.path.isfile(os.path.join(base, "LEVELS", "CHICAGO.LEV")))
+        self.assertTrue(os.path.isfile(os.path.join(base, "LEVELS", "HAVANA.LEV")))
+        self.assertIn(b"011.61", open(os.path.join(base, "SYSTEM.CNF"), "rb").read())
+        self.assertIn(b"012.67", open(os.path.join(base, "_CONFLICTS", "disc2", "SYSTEM.CNF"), "rb").read())
         self.assertEqual(verify_game(self.games, "driver2"), [])
 
     def test_already_added_and_force(self):
@@ -206,7 +208,7 @@ class T(unittest.TestCase):
         with self.assertRaises(SetupError) as c:
             add_image(cue, self.games)
         self.assertIn("not one JERICHO knows", c.exception.what)
-        self.assertFalse(os.path.exists(os.path.join(self.games, "driver1")))
+        self.assertFalse(os.path.exists(os.path.join(self.games, "DRIVER")))
 
     def test_friendly_errors(self):
         def err(path):
@@ -289,7 +291,7 @@ class T(unittest.TestCase):
         repo = os.path.join(self.d, "repo"); os.makedirs(os.path.join(repo, "JERICHO"))
         got = adopt_legacy(repo, self.games)
         self.assertEqual([g["id"] for g in got], ["driver2"])
-        self.assertTrue(os.path.isdir(os.path.join(self.games, "driver2", "files", "LEVELS")))
+        self.assertTrue(os.path.isdir(os.path.join(self.games, "DRIVER2", "LEVELS")))
         self.assertFalse(os.path.exists(f))
         self.assertEqual(verify_game(self.games, "driver2"), [])
 

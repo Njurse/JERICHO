@@ -27,7 +27,7 @@ converting game formats (the bake and mods still do that); network access.
 | GUI toolkit | **tkinter/ttk**, a thin layer over the same core | Ships with python.org's Windows installer, no dependency. Pillow (already required by the bake) is used only to show the JPG/WebP box art and header. Rejected: PyQt (large dependency, licensing), Electron/.NET (second toolchain), in-game menu (cannot extract before the game has data). |
 | CLI parity | Every GUI action is a CLI subcommand; the GUI shows the equivalent command | One code path, scriptable, testable without a display. |
 | Disc reading | Own ISO 9660 reader (about 200 lines) | PS1 discs are plain ISO 9660, so no 7-Zip/xorriso dependency. Reads 2048 (`.iso`), 2352 (`.bin`) and 2336 sectors, and cue sheets with several tracks. |
-| Where games live | `GAMES/<game>/` beside `JERICHO/` | One obvious folder users can back up, move or delete. |
+| Where games live | `GAMES/<DRIVER|DRIVER2|EURO43|DRIVERPC>/` beside `JERICHO/` | One obvious folder users can back up, move or delete. |
 | Bake compatibility | `publish` links `DRIVER/`, `DRIVER2/`, `EURO43/` to `GAMES/` | Existing scripts and the game keep working unchanged on day one. A later step makes the bake look in `GAMES/` first and drops the link. |
 
 ## Pieces
@@ -53,26 +53,27 @@ Planned, not built: the `BAKE_D1_CARS` change to read `GAMES/`.
 
 ```
 GAMES/
-  driver1/
-    game.json       schema, discs [{index,image,volume,serial,added}], files {path:{size,sha1,disc,raw?}}, audio, game_root
-    files/          the disc's file system exactly as on the disc (LEVELS/, SOUND/, music, MOVIES/ ...)
-    audio/          CD audio tracks as track02.wav ... (disc2_track02.wav for a second disc)
-    conflicts/disc2/  same-named files that differ between discs (SYSTEM.CNF); nothing is overwritten
-  driver2/          both discs merge into one files/
-  driver1-euro43/   the Euro Demo 43 (Beta Miami source)
+  DRIVER/            Driver 1   (DRIVER2, EURO43, DRIVERPC alike: the game's own folder name)
+    game.json        what is installed: discs, every file with size + SHA-1, audio, game_root
+    LEVELS/ SOUND/ ...   the disc's files exactly as on the disc, names and capitals untouched
+    _AUDIO/          CD audio tracks as track02.wav ... (disc2_track02.wav for a second disc)
+    _CONFLICTS/disc2/   same-named files that differ between discs (SYSTEM.CNF); nothing is overwritten
+  DRIVER2/           both discs merge into one folder
 ```
 
-`game_root` is the folder inside `files/` that holds `LEVELS/` (found from the disc
-contents, since I could not confirm whether the Driver 1 disc keeps it in a
-`DRIVER/` subfolder). `publish` points `DRIVER/` at exactly that folder, so
-`DRIVER/LEVELS/MIAMI.LEV` resolves either way.
+The game's files sit directly in its folder with `game.json` beside them, so
+`GAMES/DRIVER/LEVELS/MIAMI.LEV` is exactly the path the bake expects, and `publish` links
+`DRIVER/` (beside `JERICHO/`) straight to `GAMES/DRIVER/`. The `_` folders cannot clash
+with a disc's own files. `game_root` is the folder inside the game folder that holds
+`LEVELS/` (normally empty, i.e. the game folder itself); it is found from the disc
+contents because I could not confirm Driver 1's disc layout.
 
 **Raw files.** Mode 2 Form 2 sectors (XA audio, FMV video) cannot be saved as
 2048-byte user data without dropping the audio. Such files are written as raw
 2352-byte sectors under the same name and flagged `"raw": true`; jpsxdec and xa
 decoders read that form. Everything else is plain user data, byte-identical to the
 disc. This choice means music is preserved whichever way Driver 1 stores it (XA
-streams in `files/`, or Red Book tracks in `audio/`).
+streams in the game folder, or Red Book tracks in `_AUDIO/`).
 
 ## Existing folders (import)
 

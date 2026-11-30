@@ -8,7 +8,7 @@ import shutil
 from . import SCHEMA, __version__
 from .errors import SetupError
 from .profiles import BY_ID, PROFILES, identify
-from .store import _sha1, load_game, save_game
+from .store import _sha1, game_dir, load_game, save_game
 
 
 def _walk(folder):
@@ -34,8 +34,8 @@ def import_folder(folder, games_dir, force_game=None, move=False, progress=None)
                          "pick the folder that directly contains LEVELS (DRIVER2\\LEVELS\\HAVANA.LEV should exist inside it). Use --game if you are sure.")
     if load_game(games_dir, prof.id):
         raise SetupError("%s is already set up in %s." % (prof.title, games_dir), "it was added before.",
-                         "nothing to do. To replace it, delete GAMES/%s first." % prof.id)
-    dest = os.path.join(games_dir, prof.id, "files")
+                         "nothing to do. To replace it, delete GAMES/%s first." % prof.folder)
+    dest = game_dir(games_dir, prof.id)
     if os.path.exists(dest):
         raise SetupError("%s already exists." % dest, "a previous import stopped half way.", "delete that folder and run again.")
     need = sum(os.path.getsize(os.path.join(folder, *r.split("/"))) for r in rels)
@@ -63,8 +63,7 @@ def import_folder(folder, games_dir, force_game=None, move=False, progress=None)
     files = {}
     for r in rels:
         p = os.path.join(tmp, *r.split("/"))
-        files["files/" + r] = {"size": os.path.getsize(p), "sha1": _sha1(p), "disc": 1}
-    os.makedirs(os.path.join(games_dir, prof.id), exist_ok=True)
+        files[r] = {"size": os.path.getsize(p), "sha1": _sha1(p), "disc": 1}
     os.replace(tmp, dest)
     game = {"schema": SCHEMA, "id": prof.id, "title": prof.title, "profile": prof.id, "audio": [], "files": files,
             "game_root": root,
