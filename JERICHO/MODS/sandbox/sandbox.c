@@ -13,6 +13,8 @@
 #include "jer_pause_menu.h"
 #include "jer_map.h"		/* jer_map_spool_to: a hop must stream its destination */
 #include "jer_carquery.h"	/* the car-source contract: carhacks answers JER_CARQ_* */
+#include "jer_session.h"	/* the session contract: mp answers JER_SESSQ_* */
+#include "jer_notify.h"
 
 #include "driver2.h"
 #include "cars.h"
@@ -82,8 +84,82 @@ extern DENTUVS* gTempCarUVPtr;
 /* Time-scale: replaces the world-step override slot                   */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* WHERE THE SANDBOX MAY RUN                                            */
+/*                                                                     */
+/* Take a Ride only: single player GAME_TAKEADRIVE, or a multiplayer    */
+/* session whose mode is Take a Ride. Asked of whoever owns the session  */
+/* (mp, through jer_session.h); nobody answering means single player.    */
+/* In a session the host's Allow cheats rule decides the cheat rows, and */
+/* anything that would make this machine's world differ from the others' */
+/* (the world step, auto-retry, local-only objects) stays off.          */
+/* ------------------------------------------------------------------ */
+
+static JER_SESSQ_STATE_ARGS SandboxSession(void)
+{
+	JER_SESSQ_STATE_ARGS q;
+
+	memset(&q, 0, sizeof(q));
+
+	if (gCtx != NULL)
+		gCtx->jer_fire(gCtx, JER_SESSQ_STATE, &q);
+
+	return q;
+}
+
+static int SandboxInSession(void)
+{
+	return SandboxSession().active;
+}
+
+static int SandboxAllowed(void)
+{
+	JER_SESSQ_STATE_ARGS q = SandboxSession();
+
+	if (q.active)
+		return q.takeARide;
+
+	return GameType == GAME_TAKEADRIVE;
+}
+
+static int SandboxCheatsOk(void)
+{
+	JER_SESSQ_STATE_ARGS q = SandboxSession();
+
+	return !q.active || q.cheatsAllowed;
+}
+
+static void SandboxSay(const char* text)
+{
+	jer_notify(text, 2, 3);
+	if (gCtx != NULL)
+		gCtx->jer_log(gCtx, "[sandbox] %s\n", text);
+}
+
+/* may the sandbox touch car_data[slot]? Everything in single player; in a
+ * session only this machine's own band -- the rest are other machines' cars
+ * (their players, their traffic mirrored here), and pinging one out locally
+ * leaves this machine's world different from theirs. */
+static int SandboxSlotIsOurs(const JER_SESSQ_STATE_ARGS* q, int slot)
+{
+	if (!q->active)
+		return 1;
+
+	return q->ownFirst >= 0 && slot >= q->ownFirst && slot <= q->ownLast;
+}
+
 static void SandboxStepSim(void)
 {
+	/* in a session every machine steps the world at the same rate */
+	if (gTimeScale != 4096 && SandboxInSession())
+	{
+		if (gOriginalStepSim != NULL)
+			gOriginalStepSim();
+		else
+			StepSim();
+		return;
+	}
+
 	if (gTimeScale <= 0)
 		return;		/* world frozen; the game still renders */
 
@@ -112,6 +188,7 @@ static void SandboxStepSim(void)
 
 static int SandboxClearSpawnSpot(const LONGVECTOR4* pos)
 {
+	JER_SESSQ_STATE_ARGS q = SandboxSession();
 	int i, removed = 0;
 
 	for (i = 0; i < MAX_CARS; i++)
@@ -120,6 +197,9 @@ static int SandboxClearSpawnSpot(const LONGVECTOR4* pos)
 		long dx, dz;
 
 		if (cp->controlType != CONTROL_TYPE_CIV_AI)
+			continue;
+
+		if (!SandboxSlotIsOurs(&q, i))
 			continue;
 
 		if (i == player[0].playerCarId || i == player[1].playerCarId)
@@ -140,7 +220,95 @@ static int SandboxClearSpawnSpot(const LONGVECTOR4* pos)
 	return removed;
 }
 
-static int SandboxSpawnCarModel(int model, int palette)
+/* THE ONE PLACE A SPAWNED CAR GETS ITS car_data SLOT.
+ *
+ * It used to be "the first slot with nothing in it", and slots 0..15 are the
+ * PLAYERS' -- in a session an empty one belongs to someone who has not joined
+ * yet, or is between cars, and a sandbox car built there is overwritten (or
+ * overwrites them) the moment that player's state arrives.
+ *
+ * In a session the session owner answers (mp: a slot in this machine's own
+ * traffic band, so the car is published to everyone like the rest of our
+ * traffic); with no answer there is no slot, never a guess. In single player:
+ * the spare managed slots first, then traffic, never a player slot. `reuse` is
+ * the slot of our previous spawn, already taken away by the caller. */
+static int SandboxFreeSpawnSlot(int reuse)
+{
+	int i;
+
+	if (SandboxInSession())
+	{
+		JER_SESSQ_SPAWN_SLOT_ARGS q;
+		CAR_DATA* cp;
+
+		memset(&q, 0, sizeof(q));
+		q.reuse = reuse;
+		q.slot = -1;
+		gCtx->jer_fire(gCtx, JER_SESSQ_SPAWN_SLOT, &q);
+
+		if (q.slot < JER_SLOT_MANAGED_FIRST || q.slot >= MAX_CARS)
+			return -1;
+
+		if (q.slot == player[0].playerCarId || q.slot == player[1].playerCarId)
+			return -1;
+
+		cp = &car_data[q.slot];
+
+		if (cp->controlType == CONTROL_TYPE_CIV_AI)
+			PingOutCar(cp);
+
+		return (cp->controlType == CONTROL_TYPE_NONE) ? q.slot : -1;
+	}
+
+	for (i = JER_SLOT_MANAGED_FIRST; i < MAX_CARS; i++)
+	{
+		if (i == player[0].playerCarId || i == player[1].playerCarId)
+			continue;
+
+		if (car_data[i].controlType == CONTROL_TYPE_NONE)
+			return i;
+	}
+
+	return -1;
+}
+
+/* take the car we spawned last away, if it is still ours (an AI car nobody is
+ * driving). Returns its slot so the next spawn can reuse it, or -1. */
+static int SandboxRemoveOwnSpawn(int* tracked)
+{
+	int slot = *tracked;
+	CAR_DATA* old;
+
+	*tracked = -1;
+
+	if (slot < 0 || slot >= MAX_CARS)
+		return -1;
+
+	if (slot == player[0].playerCarId || slot == player[1].playerCarId)
+		return -1;	/* the player got into it: it is their car now */
+
+	old = &car_data[slot];
+
+	if (old->controlType == CONTROL_TYPE_PURSUER_AI)
+	{
+		numCopCars--;
+
+		if (old->ai.p.dying == 0)
+			numActiveCops--;
+	}
+
+	if (old->controlType == CONTROL_TYPE_CIV_AI ||
+		old->controlType == CONTROL_TYPE_PURSUER_AI ||
+		old->controlType == CONTROL_TYPE_LEAD_AI)
+	{
+		PingOutCar(old);
+		return slot;
+	}
+
+	return -1;
+}
+
+static int SandboxSpawnCarModel(int model, int palette, int reuse)
 {
 	CAR_DATA* carCnt;
 	CAR_DATA* pNewCar = NULL;
@@ -157,25 +325,25 @@ static int SandboxSpawnCarModel(int model, int palette)
 	if (pc->controlType == CONTROL_TYPE_NONE)
 		return -1;
 
-	carCnt = car_data;
+	(void)carCnt;
 
-	do
 	{
-		if (carCnt->controlType == CONTROL_TYPE_NONE)
+		int slot = SandboxFreeSpawnSlot(reuse);
+
+		if (slot < 0)
 		{
-			pNewCar = carCnt;
-			break;
+			SandboxSay("No free car slot to spawn into");
+			return -1;
 		}
 
-		carCnt++;
-	} while (carCnt < &car_data[MAX_CARS]);
-
-	if (pNewCar == NULL)
-		return -1;
+		pNewCar = &car_data[slot];
+	}
 
 	direction = pc->hd.direction;
 
-	if (gSandboxSpawnMode == 1)
+	/* a session's player car lives in that player's own slot: never move them
+	 * into a spawned car there (mp's Vehicle Options swaps cars instead) */
+	if (gSandboxSpawnMode == 1 && !SandboxInSession())
 	{
 		/* teleport-in: the new car replaces the player's, same spot */
 		pos[0] = pc->hd.where.t[0];
@@ -782,6 +950,12 @@ static void SandboxSpawnSelectedCar(CAR_DATA* pc)
 		return;
 	}
 
+	if (SandboxInSession() && SandboxSession().spawnLimit <= 0)
+	{
+		SandboxSay("This session does not allow spawned cars");
+		return;
+	}
+
 	city = SandboxActiveCity();
 	model = gSandboxCarModels[gSandboxCarIdx];
 
@@ -800,15 +974,11 @@ static void SandboxSpawnSelectedCar(CAR_DATA* pc)
 	 * both. ("Teleport In" has no such problem -- it moves the player into the new car
 	 * and pings the old one out itself.) Only a car that is STILL OURS is removed: if
 	 * the player has since got into it, it is their car now. */
-	if (gSandboxSpawnedCar >= 0 && gSandboxSpawnedCar < MAX_CARS)
 	{
-		CAR_DATA* old = &car_data[gSandboxSpawnedCar];
+		int reuse = SandboxRemoveOwnSpawn(&gSandboxSpawnedCar);
 
-		if (old->controlType == CONTROL_TYPE_CIV_AI)
-			PingOutCar(old);
+		gSandboxSpawnedCar = SandboxSpawnCarModel(slot, pc != NULL ? pc->ap.palette : 0, reuse);
 	}
-
-	gSandboxSpawnedCar = SandboxSpawnCarModel(slot, pc != NULL ? pc->ap.palette : 0);
 
 	/* an import may have landed it in a slot the list did not name */
 	gSandboxSpawnModel = slot;
@@ -950,6 +1120,8 @@ static void SandboxMenuRemoveAICars(void)
 	CAR_DATA* cp;
 	int i;
 
+	JER_SESSQ_STATE_ARGS q = SandboxSession();
+
 	pc = SandboxPlayerCar();
 
 	for (i = 0; i < MAX_CARS; i++)
@@ -957,6 +1129,9 @@ static void SandboxMenuRemoveAICars(void)
 		cp = &car_data[i];
 
 		if (cp == pc)
+			continue;
+
+		if (!SandboxSlotIsOurs(&q, i))
 			continue;
 
 		if (cp->controlType == CONTROL_TYPE_CIV_AI ||
@@ -1388,25 +1563,42 @@ static void SandboxSpawnAICar(void)
 	if (pc == NULL)
 		return;
 
-	carCnt = car_data;
+	(void)carCnt;
 
-	do
 	{
-		if (carCnt->controlType == CONTROL_TYPE_NONE)
+		/* in a session the AI car and the Spawn Car row share ONE spawned car per
+		 * player (the session's limit): a new one replaces the last. In single
+		 * player AI cars still pile up, as they always did. */
+		int reuse = -1, slot;
+
+		if (SandboxInSession())
 		{
-			pNewCar = carCnt;
-			break;
+			if (SandboxSession().spawnLimit <= 0)
+			{
+				SandboxSay("This session does not allow spawned cars");
+				return;
+			}
+
+			reuse = SandboxRemoveOwnSpawn(&gSandboxSpawnedCar);
 		}
 
-		carCnt++;
-	} while (carCnt < &car_data[MAX_CARS]);
+		slot = SandboxFreeSpawnSlot(reuse);
 
-	if (pNewCar == NULL)
-		return;
+		if (slot < 0)
+		{
+			SandboxSay("No free car slot to spawn into");
+			return;
+		}
+
+		pNewCar = &car_data[slot];
+
+		if (SandboxInSession())
+			gSandboxSpawnedCar = slot;
+	}
 
 	direction = pc->hd.direction;
 
-	if (gSandboxSpawnMode == 1)
+	if (gSandboxSpawnMode == 1 && !SandboxInSession())
 	{
 		/* teleport-in: the new car spawns at the player's position and the
 		 * player is warped inside — the chosen AI routine takes over */
@@ -1464,9 +1656,65 @@ static void SandboxSpawnAICar(void)
 		pNewCar->ai.l.roadPosition = gSandboxAIParam;
 }
 
+/* WHICH ROWS A SESSION TURNS OFF, and why -- the one list both the press and the
+ * left/right paths consult. NULL = the row works. Single player: everything. */
+static const char* SandboxRowBlocked(int page, int cursor)
+{
+	JER_SESSQ_STATE_ARGS q = SandboxSession();
+	int cheats;
+
+	if (!q.active)
+		return NULL;
+
+	cheats = q.cheatsAllowed;
+
+	switch (page)
+	{
+	case SBX_PAGE_MAIN:
+		if (cursor == 3 || cursor == 5)		/* Cheats page, Teleport to Map */
+			return cheats ? NULL : "The host has not allowed cheats";
+		break;
+
+	case SBX_PAGE_VEHICLE:
+		if (cursor == 0 || cursor == 2 || cursor == 3 || cursor == 5)	/* Repair, Damage, Felony, Tune */
+			return cheats ? NULL : "The host has not allowed cheats";
+		break;
+
+	case SBX_PAGE_CHEATS:
+	case SBX_PAGE_TUNE:
+		return cheats ? NULL : "The host has not allowed cheats";
+
+	case SBX_PAGE_WORLD:
+		if (cursor == 2)
+			return "Auto-retry is off in multiplayer";
+		return cheats ? NULL : "The host has not allowed cheats";
+
+	case SBX_PAGE_SPAWN:
+		if (cursor == 0)
+			return "Teleport In is off in multiplayer: use Vehicle Options";
+		if (cursor == 4)
+			return "Objects are not shared in multiplayer yet";
+		break;
+
+	case SBX_PAGE_AICAR:
+		if (cursor == 3)
+			return "Teleport In is off in multiplayer: use Vehicle Options";
+		break;
+	}
+
+	return NULL;
+}
+
 static void SandboxMenuDoAction(int page, int cursor)
 {
 	CAR_DATA* pc = SandboxPlayerCar();
+	const char* blocked = SandboxRowBlocked(page, cursor);
+
+	if (blocked != NULL)
+	{
+		SandboxSay(blocked);
+		return;
+	}
 
 	switch (page)
 	{
@@ -1600,6 +1848,17 @@ static void SandboxMenuDoAction(int page, int cursor)
 static void SandboxAdjustItem(int dir)
 {
 	CAR_DATA* pc = SandboxPlayerCar();
+	const char* blocked = SandboxRowBlocked(gSandboxPage, gSandboxCursor);
+
+	if (blocked != NULL)
+	{
+		/* only the rows that DO something on left/right speak up */
+		if (gSandboxPage == SBX_PAGE_TUNE || gSandboxAdjust ||
+			(gSandboxPage == SBX_PAGE_AICAR && gSandboxCursor == 3))
+			SandboxSay(blocked);
+		gSandboxAdjust = 0;
+		return;
+	}
 
 	if (gSandboxPage == SBX_PAGE_TUNE)
 	{
@@ -2001,6 +2260,9 @@ static int SandboxOnGameStart(void* userdata, void* args)
 	gSandboxCity = SBX_CITY_NATIVE;
 	SandboxCarSourceRefresh();
 
+	/* a new level has none of our cars in it */
+	gSandboxSpawnedCar = -1;
+
 	/* new level = new session: drop the pristine-cosmetics cache and the
 	 * multiplier so the next tune session starts from the level's values */
 	memset(gSandboxOrigValid, 0, sizeof(gSandboxOrigValid));
@@ -2183,6 +2445,19 @@ static int SandboxOnFrame(void* userdata, void* args)
 
 	gFrameCount++;
 
+	/* OFF OUTSIDE TAKE A RIDE: nothing below runs, and an overlay left open (a
+	 * session changing mode under it) is closed */
+	if (!SandboxAllowed())
+	{
+		if (gSandboxMenuOpen)
+			SandboxMenuClose();
+		return JER_RESULT_CONTINUE;
+	}
+
+	/* the host can turn cheats off mid-session: Buddha mode goes with them */
+	if (gNoDamage && !SandboxCheatsOk())
+		gNoDamage = 0;
+
 	SandboxTestSpawnTick();
 
 	if (gSandboxMenuOpen)
@@ -2235,7 +2510,7 @@ static int SandboxOnFrame(void* userdata, void* args)
 	/* Auto-Retry: when the game is over, restart the game mode immediately
 	 * instead of sitting on the failed/finished screen — same exit the
 	 * 'Retry Mission' / 'Play Again' items trigger (MENU_QUIT_RESTART) */
-	if (gSandboxAutoRetry)
+	if (gSandboxAutoRetry && !SandboxInSession())
 	{
 		extern MR_MISSION Mission;
 
@@ -2723,9 +2998,13 @@ static int SandboxOnPauseMenu(void* userdata, void* args)
 
 	if (jerArgs->action == JER_PAUSE_SANDBOX_GET_LABEL)
 	{
-		jerArgs->result = (void*)"Sandbox Menu";
+		jerArgs->result = SandboxAllowed() ? (void*)"Sandbox Menu" : NULL;
 		return JER_RESULT_CONTINUE;
 	}
+
+	/* outside Take a Ride the sandbox claims nothing: START is the game's own */
+	if (!SandboxAllowed())
+		return JER_RESULT_CONTINUE;
 
 	/* START pressed: when "replace pause menu" is on, open the overlay
 	 * instead of the engine pause (claimed with JER_RESULT_STOP so the
@@ -2775,10 +3054,25 @@ static int SandboxActivateMenu(void* userdata, int direction)
 	return JER_PAUSE_QUIT_NONE;
 }
 
+/* the rows are labelled each time the pause opens: an empty label hides the row,
+ * and a page with every row hidden is left out (jer_pause_menu.h), so outside
+ * Take a Ride there is no Sandbox page at all */
+static void SandboxLabelOpen(void* userdata, char* out, int max)
+{
+	(void)userdata;
+	snprintf(out, max, "%s", SandboxAllowed() ? "Open Sandbox Menu" : "");
+}
+
+static void SandboxLabelTeleport(void* userdata, char* out, int max)
+{
+	(void)userdata;
+	snprintf(out, max, "%s", (SandboxAllowed() && SandboxCheatsOk()) ? "Teleport to Map" : "");
+}
+
 static const JER_PAUSE_MENU_ITEM SandboxMenuItems[] =
 {
-	{ "Open Sandbox Menu", NULL, SandboxActivateMenu, NULL, NULL, 0 },
-	{ "Teleport to Map", NULL, SandboxTeleportStart, NULL, NULL, 0 },
+	{ NULL, SandboxLabelOpen, SandboxActivateMenu, NULL, NULL, 0 },
+	{ NULL, SandboxLabelTeleport, SandboxTeleportStart, NULL, NULL, 0 },
 };
 
 static const JER_PAUSE_MENU SandboxPauseMenu =
