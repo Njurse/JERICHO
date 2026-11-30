@@ -19,7 +19,7 @@ from jericho_setup.errors import SetupError  # noqa: E402
 from jericho_setup.folderimport import adopt_legacy, import_folder  # noqa: E402
 from jericho_setup.install import add_image, inspect  # noqa: E402
 from jericho_setup.profiles import identify, profile_for_serial, serial_from_system_cnf  # noqa: E402
-from jericho_setup.store import list_games, publish_game, verify_game  # noqa: E402
+from jericho_setup.store import find_repo_root,  list_games, publish_game, verify_game  # noqa: E402
 
 
 def _rec(name, extent, size, is_dir=False):
@@ -297,6 +297,21 @@ class T(unittest.TestCase):
         os.makedirs(os.path.join(self.d, "x"))
         with self.assertRaises(SetupError):
             import_folder(os.path.join(self.d, "x"), self.games)
+
+    def test_repo_root_is_found_from_where_the_tool_lives_not_the_cwd(self):
+        repo = os.path.join(self.d, "repo")
+        os.makedirs(os.path.join(repo, "JERICHO")); os.makedirs(os.path.join(repo, "tools", "x"))
+        open(os.path.join(repo, "jericho_setup.py"), "w").close()
+        self.assertEqual(find_repo_root(os.path.join(repo, "tools", "x")), repo)
+        other = os.path.join(self.d, "elsewhere"); os.makedirs(other)
+        self.assertIsNone(find_repo_root(other))
+
+    def test_unwritable_games_folder_is_a_friendly_error(self):
+        blocker = os.path.join(self.d, "file"); open(blocker, "w").close()
+        cue, _ = write_disc(self.d, d1_tree())
+        with self.assertRaises(SetupError) as c:
+            add_image(cue, os.path.join(blocker, "GAMES"))
+        self.assertIn("could not create the games folder", c.exception.what)
 
     def test_serials_and_wrong_game(self):
         tree = {"LEVELS/HAVANA.LEV": b"h" * 3000, "SYSTEM.CNF": b"BOOT = cdrom:\\SLUS_013.18;1\r\n"}

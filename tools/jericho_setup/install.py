@@ -13,6 +13,15 @@ from .profiles import BY_ID, identify, profile_for_serial, serial_from_system_cn
 from .store import load_game, merge_tree, save_game
 
 
+def _make_dir(path):
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError as e:
+        raise SetupError("could not create the games folder \"%s\" (%s)." % (path, e.strerror or e),
+                         "Windows does not allow writing there (for example C:\\Windows or Program Files), or the drive is read-only.",
+                         "keep JERICHO in a normal folder such as Documents, or choose another games folder with --games-dir.")
+
+
 def inspect(path):
     """Look at an image without writing anything. Returns a dict."""
     with open_image(path) as img:
@@ -65,7 +74,7 @@ def add_image(path, games_dir, force_game=None, want_audio=True, force=False, pr
                                  "nothing to do. Use --force to extract it again, or add the game's other disc.")
         index = max([d["index"] for d in game["discs"]] + [0]) + 1
         total = plan_bytes(files, img, want_audio)
-        os.makedirs(games_dir, exist_ok=True)
+        _make_dir(games_dir)
         free = shutil.disk_usage(games_dir).free
         if free < total * 1.05 + (64 << 20):
             raise SetupError("not enough free space: this disc needs about %d MB and %d MB is free." % (total >> 20, free >> 20),

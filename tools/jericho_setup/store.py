@@ -22,14 +22,28 @@ from .profiles import BY_ID
 
 
 def find_repo_root(start=None):
-    """The folder that holds JERICHO/ (where DRIVER/ and DRIVER2/ belong)."""
-    d = os.path.abspath(start or os.getcwd())
-    for _ in range(8):
-        if os.path.isdir(os.path.join(d, "JERICHO")):
-            return d
-        if os.path.dirname(d) == d:
-            break
-        d = os.path.dirname(d)
+    """The folder that holds JERICHO/ (where DRIVER/ and DRIVER2/ belong).
+
+    Looks from where this tool lives first, then from the current folder. Not
+    the current folder alone: a double-clicked script can start in
+    C:\\Windows\\system32, and the games would be written there."""
+    starts = [start] if start else [os.path.dirname(os.path.abspath(__file__)), os.getcwd()]
+    for s0 in starts:
+        d = os.path.abspath(s0)
+        for _ in range(8):
+            if os.path.isdir(os.path.join(d, "JERICHO")) and os.path.isfile(os.path.join(d, "jericho_setup.py")):
+                return d
+            if os.path.dirname(d) == d:
+                break
+            d = os.path.dirname(d)
+    for s0 in starts:
+        d = os.path.abspath(s0)
+        for _ in range(8):
+            if os.path.isdir(os.path.join(d, "JERICHO")):
+                return d
+            if os.path.dirname(d) == d:
+                break
+            d = os.path.dirname(d)
     return None
 
 
@@ -37,7 +51,11 @@ def default_games_dir(repo_root=None):
     env = os.environ.get("JERICHO_GAMES_DIR")
     if env:
         return os.path.abspath(env)
-    return os.path.join(repo_root or find_repo_root() or os.getcwd(), "GAMES")
+    root = repo_root or find_repo_root()
+    if not root:
+        raise SetupError("could not find the JERICHO folder.", "this tool was moved out of the JERICHO folder.",
+                         "keep jericho_setup.py in the main JERICHO folder (beside the JERICHO folder), or pass --games-dir <folder>.")
+    return os.path.join(root, "GAMES")
 
 
 def manifest_path(games_dir, game_id):

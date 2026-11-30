@@ -110,15 +110,19 @@ disc in the Driver 2 card, and a disc added under the wrong game is refused with
 
 ## The window (tkinter)
 
-One conventional light desktop window with a teal header and teal highlights.
-Content packs are **not** part of this version.
+Graphite background, teal for identity, buttons and progress, white for headings,
+condensed uppercase headings (Bahnschrift Condensed where Windows has it) over the
+normal UI font, and large cinematic panels. Content packs are **not** part of this
+version. Pictures live in `JERICHO/CORE/wizard/` and are replaced by overwriting the
+file; a missing one falls back to plain text:
 
-* **Splash** on first start (banner, "Skip next time" box; replace it with
-  `JERICHO/SETUP/splash.png`).
-* **Header** `JERICHO/CORE/wizard/wizard_header.jpg`; its corner colour fills the bar.
+* `logo.png` header logo (transparent, white; currently a labelled placeholder),
+* `panels/splash_panel.png` splash (1600x700) and `panels/side_panel.png` (480x1120),
+  both labelled placeholders that say what art belongs there,
+* `boxart/driver2.png`, `driver1.png`, `euro43.png` (`driverpc.png` for later).
+
 * **Games**: one card per game, each optional (Driver 2, Driver 1, Euro Demo 43) with
-  box art from `JERICHO/CORE/wizard/boxart/` (`driver2`, `driver1`, `euro43`; png, jpg,
-  jfif, webp, gif, bmp). Buttons: Add disc image, Use a folder, Move my DRIVER2 folder
+  box art. Buttons: Add disc image, Use a folder, Move my DRIVER2 folder
   here (only if one sits beside JERICHO/), Verify. Driver 2's card shows disc 1 and
   disc 2 separately, from the disc serials.
 * **Details** pane (hidden until asked, or until something fails) lists every action

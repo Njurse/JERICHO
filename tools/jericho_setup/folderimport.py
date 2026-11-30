@@ -39,7 +39,8 @@ def import_folder(folder, games_dir, force_game=None, move=False, progress=None)
     if os.path.exists(dest):
         raise SetupError("%s already exists." % dest, "a previous import stopped half way.", "delete that folder and run again.")
     need = sum(os.path.getsize(os.path.join(folder, *r.split("/"))) for r in rels)
-    os.makedirs(games_dir, exist_ok=True)
+    from .install import _make_dir
+    _make_dir(games_dir)
     same_drive = os.stat(folder).st_dev == os.stat(games_dir).st_dev
     if (not move or not same_drive) and shutil.disk_usage(games_dir).free < need * 1.05 + (64 << 20):
         raise SetupError("not enough free space: this folder is %d MB and %d MB is free." % (need >> 20, shutil.disk_usage(games_dir).free >> 20),
