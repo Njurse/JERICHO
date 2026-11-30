@@ -1,0 +1,178 @@
+"""The GAMES/ folder: one subfolder per game, each with a game.json manifest.
+
+GAMES/
+  driver1/
+    game.json     what is installed (discs, files with size + SHA-1, audio)
+    files/        the disc's file system, as it is on the disc
+    audio/        CD audio tracks as WAV
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from . import SCHEMA
+from .errors import SetupError
+from .extract import safe_join
+from .profiles import BY_ID
+
+
+def find_repo_root(start=None):
+    """The folder that holds JERICHO/ (where DRIVER/ and DRIVER2/ belong)."""
+    d = os.path.abspath(start or os.getcwd())
+    for _ in range(8):
+        if os.path.isdir(os.path.join(d, "JERICHO")):
+            return d
+        if os.path.dirname(d) == d:
+            break
+        d = os.path.dirname(d)
+    return None
+
+
+def default_games_dir(repo_root=None):
+    env = os.environ.get("JERICHO_GAMES_DIR")
+    if env:
+        return os.path.abspath(env)
+    return os.path.join(repo_root or find_repo_root() or os.getcwd(), "GAMES")
+
+
+def manifest_path(games_dir, game_id):
+    return os.path.join(games_dir, game_id, "game.json")
+
+
+def load_game(games_dir, game_id):
+    p = manifest_path(games_dir, game_id)
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise SetupError("could not read %s (%s)." % (p, e), "the manifest was edited by hand or damaged.",
+                         "delete that game.json and run setup again: it will re-check what is on disk.")
+
+
+def save_game(games_dir, game):
+    p = manifest_path(games_dir, game["id"])
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(game, f, indent=2, sort_keys=True)
+    os.replace(tmp, p)           # a crash never leaves half a manifest
+
+
+def list_games(games_dir):
+    out = []
+    if os.path.isdir(games_dir):
+        for name in sorted(os.listdir(games_dir)):
+            g = load_game(games_dir, name) if not name.startswith(".") else None
+            if g:
+                out.append(g)
+    return out
+
+
+def merge_tree(src_files, dst_files, disc_index, conflicts_dir):
+    """Move src into dst. A same-named file with different bytes (SYSTEM.CNF
+    exists on every disc) goes to conflicts/disc<N>/ instead of overwriting."""
+    moved = {}
+    for base, _, names in os.walk(src_files):
+        for n in names:
+            src = os.path.join(base, n)
+            rel = os.path.relpath(src, src_files).replace(os.sep, "/")
+            dst = os.path.join(dst_files, *rel.split("/"))
+            if os.path.exists(dst) and _sha1(dst) != _sha1(src):
+                dst = os.path.join(conflicts_dir, "disc%d" % disc_index, *rel.split("/"))
+                moved[rel] = "conflicts/disc%d/%s" % (disc_index, rel)
+            elif os.path.exists(dst):
+                continue
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.replace(src, dst)
+    return moved
+
+
+def _sha1(path):
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def verify_game(games_dir, game_id):
+    """List of problems (empty = every recorded file is present and intact)."""
+    g = load_game(games_dir, game_id)
+    if not g:
+        raise SetupError("%s is not set up." % game_id, "it was never added, or GAMES/ was moved.",
+                         "run the setup and add its disc.")
+    base = os.path.join(games_dir, game_id)
+    problems = []
+    for rel, info in sorted(g["files"].items()):
+        p = os.path.join(base, *rel.split("/"))
+        if not os.path.isfile(p):
+            problems.append("missing: %s" % rel)
+        elif os.path.getsize(p) != info["size"]:
+            problems.append("wrong size: %s" % rel)
+        elif _sha1(p) != info["sha1"]:
+            problems.append("changed or damaged: %s" % rel)
+    for a in g.get("audio", []):
+        if not os.path.isfile(os.path.join(base, *a["file"].split("/"))):
+            problems.append("missing: %s" % a["file"])
+    return problems
+
+
+def game_root_dir(games_dir, game):
+    """Absolute folder that holds LEVELS/ (what DRIVER/ must point at)."""
+    rel = game.get("game_root", "")
+    return os.path.join(games_dir, game["id"], "files", *([p for p in rel.split("/") if p]))
+
+
+def _is_link(p):
+    if os.path.islink(p):
+        return True
+    if sys.platform == "win32" and os.path.isdir(p):
+        try:
+            import ctypes
+            attrs = ctypes.windll.kernel32.GetFileAttributesW(p)
+            return attrs != -1 and bool(attrs & 0x400)       # REPARSE_POINT: junction
+        except Exception:
+            return False
+    return False
+
+
+def publish_game(games_dir, game, repo_root, mode="auto"):
+    """Make DRIVER/ (or DRIVER2/, EURO43/) beside the exe show this game, so
+    BAKE_D1_CARS and the game work unchanged. Never touches a folder the user
+    already filled in. Returns "link", "copy" or "already"."""
+    prof = BY_ID.get(game["profile"])
+    if not prof:
+        raise SetupError("unknown game profile \"%s\"." % game["profile"], "game.json was edited.", "run setup again.")
+    src = game_root_dir(games_dir, game)
+    dst = os.path.join(repo_root, prof.legacy_dir)
+    if not os.path.isdir(src):
+        raise SetupError("%s has no LEVELS folder to publish." % game["title"], "its disc was not fully extracted.",
+                         "run setup again for this game with --force.")
+    if os.path.lexists(dst):
+        if _is_link(dst) and os.path.realpath(dst) == os.path.realpath(src):
+            return "already"
+        raise SetupError("\"%s\" already exists and is not managed by setup." % dst,
+                         "you copied your game files there yourself earlier.",
+                         "nothing is needed: the game and the bake already use that folder. To switch to GAMES/, rename or delete it and publish again.")
+    if mode in ("auto", "link"):
+        try:
+            if sys.platform == "win32":
+                r = subprocess.run(["cmd", "/c", "mklink", "/J", dst, src], capture_output=True)
+                if r.returncode != 0:
+                    raise OSError(r.stdout.decode(errors="replace"))
+            else:
+                os.symlink(src, dst, target_is_directory=True)
+            return "link"
+        except OSError:
+            if mode == "link":
+                raise SetupError("could not link %s to the games folder." % dst, "linking is not allowed on this drive (for example a USB stick or network share).",
+                                 "run again with --copy to copy the files instead (uses more disk space).")
+    shutil.copytree(src, dst)
+    return "copy"

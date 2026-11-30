@@ -115,3 +115,5 @@ JERICHO/sdk/test/*.exe
 # the bake script's last result, read by the startup bake question (jer_rebake.c)
 JERICHO/CONFIG/rebake.result
 src_rebuild/bin/*/JERICHO/CONFIG/rebake.result
+# game data extracted by jericho_setup.py: the player's own discs, never committed
+/GAMES/
