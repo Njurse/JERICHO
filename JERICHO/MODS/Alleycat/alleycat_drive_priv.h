@@ -58,6 +58,7 @@ void AlleycatSpeedReset(void);
 
 int  AlleycatCarAhead(CAR_DATA* car, long long* dist2Out, int* relOut);
 int  AlleycatFeelClear(CAR_DATA* car, int off, int dist, int radius);
+int  AlleycatDodgeBias(CAR_DATA* car, int aheadRel);	/* signed aim offset around the traffic ahead */
 int  AlleycatFeelers(CAR_DATA* car, int* frontBlocked);
 int  AlleycatBiasSlew(int want);
 void AlleycatFeelReset(void);

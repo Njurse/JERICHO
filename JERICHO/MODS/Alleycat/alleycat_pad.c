@@ -131,17 +131,8 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 
 	if (ahead != ALLEYCAT_AHEAD_NONE)
 	{
-		int rightClear = AlleycatFeelClear(car, 512, 1400, ALLEYCAT_FEEL_RADIUS_SIDE);
-		int leftClear = AlleycatFeelClear(car, -512, 1400, ALLEYCAT_FEEL_RADIUS_SIDE);
-
-		int carBias;
-
-		if (rightClear && !leftClear)
-			carBias = 220;		/* room to the right -> aim right */
-		else if (leftClear && !rightClear)
-			carBias = -220;		/* room to the left -> aim left */
-		else
-			carBias = (aheadRel > 0) ? -220 : 220;	/* else away from the car */
+		/* the dodge: a swept corridor, clear of scenery AND cars (see AlleycatDodgeBias) */
+		int carBias = AlleycatDodgeBias(car, aheadRel);
 
 		/* PRIORITY: scenery beats traffic. A car can be hit-and-run past; a wall
 		 * cannot. When the feelers are already pushing off a wall, a dodge that

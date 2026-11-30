@@ -227,3 +227,70 @@ void AlleycatFeelReset(void)
 
 	sBiasApplied = 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* the dodge sweep                                                      */
+/* ------------------------------------------------------------------ */
+
+/* The feelers above read SCENERY: a car is not scenery, so "room to the right" used
+ * to mean "no wall there" while a car sat in it. This sweeps candidate headings
+ * either side of the nose - narrow first - and takes the first that is clear of
+ * BOTH scenery and other cars along its corridor. The offset it returns is the
+ * dodge: a small one is a gentle veer, a big one a sharp swerve. */
+#define ALLEYCAT_DODGE_CAR_RADIUS	480	/* a car's half-width plus ours, with room */
+
+static int AlleycatCorridorFree(CAR_DATA* car, int off)
+{
+	static const int probe[3] = { 600, 1000, 1400 };
+	int dir = (car->hd.direction + off) & 0xfff;
+	int p, i;
+
+	for (p = 0; p < 3; p++)
+	{
+		int x = car->hd.where.t[0] + (int)((long long)probe[p] * RSIN(dir) / 4096);
+		int z = car->hd.where.t[2] + (int)((long long)probe[p] * RCOS(dir) / 4096);
+
+		if (!AlleycatFeelClear(car, off, probe[p], ALLEYCAT_FEEL_RADIUS_SIDE))
+			return 0;
+
+		for (i = 0; i < MAX_CARS; i++)
+		{
+			const CAR_DATA* o = &car_data[i];
+			long long dx, dz;
+
+			if (o == car || o->controlType == CONTROL_TYPE_NONE)
+				continue;
+
+			dx = (long long)o->hd.where.t[0] - x;
+			dz = (long long)o->hd.where.t[2] - z;
+
+			if (dx * dx + dz * dz < (long long)ALLEYCAT_DODGE_CAR_RADIUS * ALLEYCAT_DODGE_CAR_RADIUS)
+				return 0;
+		}
+	}
+
+	return 1;
+}
+
+int AlleycatDodgeBias(CAR_DATA* car, int aheadRel)
+{
+	static const int offs[3] = { 256, 512, 768 };
+	int k;
+
+	for (k = 0; k < 3; k++)
+	{
+		int r = AlleycatCorridorFree(car, offs[k]);
+		int l = AlleycatCorridorFree(car, -offs[k]);
+
+		if (r && !l)
+			return offs[k];
+
+		if (l && !r)
+			return -offs[k];
+
+		if (r && l)
+			return (aheadRel > 0) ? -offs[k] : offs[k];	/* both open: away from the car */
+	}
+
+	return (aheadRel > 0) ? -512 : 512;	/* nowhere clear: the way AWAY from it, firmly */
+}
