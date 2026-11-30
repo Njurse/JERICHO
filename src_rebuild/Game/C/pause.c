@@ -1470,6 +1470,19 @@ static int JerPauseBuildModuleMenus(void)
 	return gJerTopCount;
 }
 
+/* append the "JERICHO Addons" row to the root copy at *n */
+static void JerPauseAddAddonsItem(int* n)
+{
+	MENU_ITEM* it = &gJerPauseRootItems[*n];
+
+	memset(it, 0, sizeof(MENU_ITEM));
+	it->Text = "JERICHO Addons";
+	it->Type = PAUSE_TYPE_SUBMENU;
+	it->Justify = 2;
+	it->SubMenu = &gJerModulesHeader;
+	(*n)++;
+}
+
 /* splice a "Modules" submenu into a copy of the root pause menu; returns
  * the dynamic root (or the original when no module menus are registered) */
 static MENU_HEADER* JerPauseRootOr(MENU_HEADER* original)
@@ -1477,6 +1490,7 @@ static MENU_HEADER* JerPauseRootOr(MENU_HEADER* original)
 	MENU_ITEM* src;
 	int n = 0;
 	int i;
+	int addonsPending;
 
 	if (gJerTopCount == 0)
 		return original;
@@ -1546,23 +1560,25 @@ static MENU_HEADER* JerPauseRootOr(MENU_HEADER* original)
 		gJerModulesListed = m;
 	}
 
-	/* the Modules entry inside the root copy (after Continue and any promoted
-	 * page); left out when every page was promoted -- an empty submenu would wrap */
-	if (gJerModulesListed > 0 && n < JER_PAUSE_ROOT_ITEMS - 2)
-	{
-		memset(&gJerPauseRootItems[n], 0, sizeof(MENU_ITEM));
-		gJerPauseRootItems[n].Text = "JERICHO Addons";
-		gJerPauseRootItems[n].Type = PAUSE_TYPE_SUBMENU;
-		gJerPauseRootItems[n].Justify = 2;
-		gJerPauseRootItems[n].SubMenu = &gJerModulesHeader;
-		n++;
-	}
+	/* the Modules entry inside the root copy: just above Exit so it stands out
+	 * (experiment; was right after Continue and any promoted page). Left out when
+	 * every page was promoted -- an empty submenu would wrap */
+	addonsPending = (gJerModulesListed > 0);
 
 	/* remaining engine items */
 	while (src->Type != PAUSE_TYPE_ENDITEMS && n < JER_PAUSE_ROOT_ITEMS - 1)
 	{
+		if (addonsPending && src->SubMenu == &YesNoQuitHeader && n < JER_PAUSE_ROOT_ITEMS - 2)
+		{
+			JerPauseAddAddonsItem(&n);
+			addonsPending = 0;
+		}
 		gJerPauseRootItems[n++] = *src++;
 	}
+
+	/* no Exit row in this menu: Addons goes last */
+	if (addonsPending && n < JER_PAUSE_ROOT_ITEMS - 1)
+		JerPauseAddAddonsItem(&n);
 
 	memset(&gJerPauseRootItems[n], 0, sizeof(MENU_ITEM));
 	gJerPauseRootItems[n].Type = PAUSE_TYPE_ENDITEMS;
