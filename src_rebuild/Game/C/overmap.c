@@ -80,13 +80,31 @@ static int old_y_mod = 0;
 static int x_map = 0;
 static int y_map = 0;
 
-// JERICHO: the tile the 4x4 streaming window was last built around. The stock
-// streamer only shifts the window by one tile when the player crosses a half
-// tile, so a TELEPORT (a multiplayer spawn, respawn or warp; the level start
-// itself when mp places the car away from the mission start) left the window
-// showing the old place. A jump of more than one tile rebuilds it.
-static int jer_map_tile_x = 0;
-static int jer_map_tile_y = 0;
+// JERICHO: what each of the 16 VRAM map slots really holds. The stock streamer
+// keeps maptile[d][c] (column d, row c of the 4x4 window) on map tile
+// ((x_map >> 5) + d, (y_map >> 5) + c) by rotating ONE row or column when the
+// player crosses a tile edge, and nothing ever checks it. It goes wrong on its own:
+// crossing a tile CORNER (x and y edges on the same frame) loads the new column for
+// the new y before the rows rotate, so one tile shows the wrong place. Anything else left the
+// minimap showing the wrong place (or the wrong pixels) until the player had driven
+// four tiles away: a teleport (an mp spawn, respawn, warp, or a level start away from
+// the mission start), a jump of exactly half a tile or of one whole tile, frames the
+// minimap was not drawn on while the car moved, the fullscreen map (it streams its
+// own tiles through the same 16 slots), or a texture page replay/import rewriting the
+// OVERHEAD page in VRAM. LoadMapTile records what it put in each slot and
+// JerOverheadMapValidate reloads any slot that is not what its window cell wants, so
+// a wrong minimap corrects itself on the next frame it is drawn.
+#define JER_MAP_SLOT_NONE	(-0x7fffffff)
+static int jer_slot_tx[16];
+static int jer_slot_ty[16];
+static int jer_slot_level = -1;		// the GameLevel the slots were loaded for
+static int jer_map_fix_logs = 0;
+#ifndef PSX
+static u_int jer_slot_sum[16];		// checksum of the bytes uploaded to each slot
+static int jer_verify_slot = 0;		// round-robin: one slot read back a frame
+static int jer_verify_off = 0;		// this renderer's readback never matches: stop
+#endif
+void JerOverheadMapForget(void);
 
 static int map_x_offset = 0;
 static int map_z_offset = 0;
@@ -425,8 +443,25 @@ void ProcessOverlayLump(char *lump_ptr, int lump_size)
 	// load CLUT
 	LoadImage(&mapclutpos, (u_long*)(MapBitMaps + 512));
 	DrawSync(0);
+
+	JerOverheadMapForget();	// JERICHO: new map data, new slot positions
+	jer_slot_level = -1;
 }
 
+
+#ifndef PSX
+// JERICHO: FNV-1a over one 512-byte map slot (see jer_slot_tx)
+static u_int JerMapSum(const char* p)
+{
+	u_int h = 2166136261u;
+	int i;
+
+	for (i = 0; i < 512; i++)
+		h = (h ^ (u_char)p[i]) * 16777619u;
+
+	return h;
+}
+#endif
 
 // [D] [T]
 void LoadMapTile(int tpage, int x, int y)
@@ -461,6 +496,124 @@ void LoadMapTile(int tpage, int x, int y)
 #else
 	LoadImage(&MapSegment, (u_long*)MapBuffer);
 #endif
+
+	// JERICHO: remember what this slot holds (see jer_slot_tx)
+	if (tpage >= 0 && tpage < 16)
+	{
+		jer_slot_tx[tpage] = x;
+		jer_slot_ty[tpage] = y;
+#ifndef PSX
+		jer_slot_sum[tpage] = JerMapSum(MapBuffer);
+#endif
+	}
+}
+
+// JERICHO: forget what the slots hold - the next drawn minimap reloads all 16
+void JerOverheadMapForget(void)
+{
+	int i;
+
+	for (i = 0; i < 16; i++)
+	{
+		jer_slot_tx[i] = JER_MAP_SLOT_NONE;
+		jer_slot_ty[i] = JER_MAP_SLOT_NONE;
+	}
+}
+
+#ifndef PSX
+// JERICHO: read a slot back from VRAM; 1 when it still holds what LoadMapTile put there
+static int JerMapSlotIntact(int slot)
+{
+	RECT16 r;
+	u_short back[8 * 32];
+
+	r.x = MapRect.x + (MapSegmentPos[slot].x >> 2);
+	r.y = MapRect.y + MapSegmentPos[slot].y;
+	r.w = 8;
+	r.h = 32;
+
+	StoreImage(&r, (u_long*)back);
+
+	return JerMapSum((char*)back) == jer_slot_sum[slot];
+}
+#endif
+
+// JERICHO: make every window cell's slot hold the tile it should (see jer_slot_tx).
+// Run each drawn frame after the stock streamer; costs nothing while it is right.
+static void JerOverheadMapValidate(void)
+{
+	int c, d, slot, tx, ty, n = 0;
+	u_int seen = 0;
+
+	if (jer_slot_level != GameLevel)
+	{
+		JerOverheadMapForget();
+		tilehnum = overlaidmaps[GameLevel].width / 32;
+		jer_slot_level = GameLevel;
+	}
+
+	// the window must use each of the 16 slots exactly once
+	for (c = 0; c < 4; c++)
+		for (d = 0; d < 4; d++)
+			seen |= 1u << (maptile[d][c] & 15);
+
+	if (seen != 0xffff)
+	{
+		for (c = 0; c < 4; c++)
+			for (d = 0; d < 4; d++)
+				maptile[d][c] = c * 4 + d;
+
+		JerOverheadMapForget();
+	}
+
+	tx = x_map >> 5;
+	ty = y_map >> 5;
+
+	for (c = 0; c < 4; c++)
+	{
+		for (d = 0; d < 4; d++)
+		{
+			slot = maptile[d][c] & 15;
+
+			if (jer_slot_tx[slot] != tx + d || jer_slot_ty[slot] != ty + c)
+			{
+				LoadMapTile(slot, tx + d, ty + c);
+				n++;
+			}
+		}
+	}
+
+#ifndef PSX
+	// something else (a texture page replay, an import) may have written over the
+	// OVERHEAD page: check one slot a frame, reload it if its pixels changed
+	if (n == 0 && !jer_verify_off)
+	{
+		slot = jer_verify_slot;
+		jer_verify_slot = (jer_verify_slot + 1) & 15;
+
+		if (!JerMapSlotIntact(slot))
+		{
+			for (c = 0; c < 4; c++)
+				for (d = 0; d < 4; d++)
+					if ((maptile[d][c] & 15) == slot)
+						LoadMapTile(slot, tx + d, ty + c);
+
+			if (!JerMapSlotIntact(slot))
+			{
+				jer_verify_off = 1;
+				printInfo("JERICHO: minimap VRAM readback does not match what was uploaded - slot check off\n");
+			}
+			else
+				n++;
+		}
+	}
+#endif
+
+	if (n > 0 && jer_map_fix_logs < 16)
+	{
+		jer_map_fix_logs++;
+		printInfo("JERICHO: minimap was out of step - reloaded %d tile(s) at map tile %d,%d\n", n, tx, ty);
+	}
 }
 
 // [D] [T]
@@ -939,6 +1092,8 @@ void InitMultiplayerMap(void)
 		LoadImage(&rect, (u_long*)MapBitMaps);
 
 		DrawSync(0);
+
+		JerOverheadMapForget();	// JERICHO: the region image covers the minimap slots
 	}
 }
 
@@ -979,8 +1134,7 @@ void InitOverheadMap(void)
 
 	old_x_mod = x_map & 0x1f;
 	old_y_mod = y_map & 0x1f;
-	jer_map_tile_x = x_map >> 5;	// JERICHO: see jer_map_tile_x
-	jer_map_tile_y = y_map >> 5;
+	jer_slot_level = GameLevel;	// JERICHO: tilehnum is this level's (see jer_slot_tx)
 }
 
 
@@ -1331,34 +1485,6 @@ void DrawOverheadMap(void)
 	x_mod = x_map & 31;
 	y_mod = y_map & 31;
 
-	// JERICHO: a teleport (more than a tile since the window was last moved)
-	// rebuilds the whole window around the new position, as InitOverheadMap does.
-	{
-		int dx = (x_map >> 5) - jer_map_tile_x;
-		int dy = (y_map >> 5) - jer_map_tile_y;
-
-		if (dx > 1 || dx < -1 || dy > 1 || dy < -1)
-		{
-			int c, d, tp = 0;
-
-			for (c = 0; c < 4; c++)
-			{
-				for (d = 0; d < 4; d++)
-				{
-					maptile[d][c] = tp;
-					LoadMapTile(tp, (x_map >> 5) + d, (y_map >> 5) + c);
-					tp++;
-				}
-			}
-
-			old_x_mod = x_mod;
-			old_y_mod = y_mod;
-		}
-
-		jer_map_tile_x = x_map >> 5;
-		jer_map_tile_y = y_map >> 5;
-	}
-
 	// next code loads map tiles depending on player position changes
 	
 	// X axis
@@ -1429,6 +1555,9 @@ void DrawOverheadMap(void)
 	
 	old_x_mod = x_mod;
 	old_y_mod = y_mod;
+
+	// JERICHO: fix whatever the streamer above could not (see jer_slot_tx)
+	JerOverheadMapValidate();
 
 	// make grid coordinates
 	for (i = 0; i < 5; i++)
