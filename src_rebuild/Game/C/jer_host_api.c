@@ -333,6 +333,18 @@ static int hostCarCellEmpty(const JER_VEC* position, int flags)
 	return CellEmpty(&v, flags);
 }
 
+static int hostCarCellScan(const JER_VEC* centre, int range, JER_HOST_OBSTACLE* out, int max)
+{
+	VECTOR v;
+
+	if (centre == NULL || out == NULL || max <= 0)
+		return 0;
+
+	v = hostVector(centre);
+	/* JER_HOST_OBSTACLE is six ints, the layout CellScanBoxes writes */
+	return CellScanBoxes(&v, range, (int*)out, max);
+}
+
 static int hostCarActiveSlots(int* out, int max)
 {
 	int i;
@@ -527,7 +539,7 @@ static const JER_HOST_CAR_API gCar =
 	hostCarGetMatrix, hostCarRebuildMatrix, hostCarAddAngularAccel,
 	hostCarWheelState, hostCarCosmeticInfo,
 	hostCarSetMotion, hostCarSetSpeed, hostCarMarkCollision,
-	hostCarDrawVertices
+	hostCarDrawVertices, hostCarCellScan
 };
 
 /* ------------------------------------------------------------------ */

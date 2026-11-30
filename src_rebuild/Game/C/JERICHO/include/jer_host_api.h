@@ -175,6 +175,16 @@ typedef struct JER_HOST_CONFIG_API
 	void (*set_str)(const char* mod, const char* key, const char* value);
 } JER_HOST_CONFIG_API;
 
+/* One collision box from cell_scan(). Box axes: x = (cos t, -sin t), z = (sin t, cos t),
+ * t = theta * 2*pi / 4096. flags bit 0 = smashable (pole, lamp post, chair). */
+typedef struct JER_HOST_OBSTACLE
+{
+	int x, z;		/* world position of the box centre */
+	int halfX, halfZ;	/* half extents along the box's x and z axes */
+	int theta;		/* 0..4095 */
+	int flags;
+} JER_HOST_OBSTACLE;
+
 typedef struct JER_HOST_CAR_API
 {
 	unsigned int size;
@@ -203,6 +213,11 @@ typedef struct JER_HOST_CAR_API
 	int  (*set_speed)(void* car, int speed);
 	int  (*mark_collision)(void* car, int otherId);
 	int  (*draw_vertices)(void* car, JER_SVEC** out, int* capacity);
+	/* Collision boxes within `range` of `centre`, neighbouring map cells and smashables
+	 * (poles, lamp posts) included - things cell_empty() skips. Fills up to `max`
+	 * JER_HOST_OBSTACLE entries and returns how many. Appended at the END of the table:
+	 * check `size` covers it before calling (older hosts end earlier). */
+	int  (*cell_scan)(const JER_VEC* centre, int range, JER_HOST_OBSTACLE* out, int max);
 } JER_HOST_CAR_API;
 
 typedef struct JER_HOST_PLAYER_API

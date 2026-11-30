@@ -201,6 +201,97 @@ char CellEmpty(VECTOR *pPosition, int radius)
 }
 
 
+
+// [JERICHO] CellScanBoxes: list the collision boxes near a point, for external drivers/AI.
+//
+// CellEmpty() answers "is this one spot free?" but deliberately skips smashable objects and
+// chairs (poles, lamp posts...) and only looks at the objects stored in the single map cell
+// that contains the probe, so anything just across a map-cell border is missed. This walks the
+// map cells around the centre instead and reports every box, smashables included.
+//
+// Writes up to 'max' boxes as 6 ints each: world x, world z, half-width along the box's x axis,
+// half-width along its z axis, theta (0..4095, same angle CellEmpty uses) and flags
+// (bit 0 = smashable/chair). Box axes: x = (cos t, -sin t), z = (sin t, cos t).
+// Returns the number of boxes written.
+int CellScanBoxes(VECTOR* pCentre, int range, int* out, int max)
+{
+	PACKED_CELL_OBJECT* ppco;
+	CELL_OBJECT tempCO;
+	CELL_ITERATOR ci;
+	MODEL* pModel;
+	COLLISION_PACKET* collide;
+	int cx, cz, cx0, cz0, reach, ring;
+	int num_cb, box_loop;
+	int n = 0;
+
+	cx0 = (pCentre->vx + units_across_halved) / MAP_CELL_SIZE;
+	cz0 = (pCentre->vz + units_down_halved) / MAP_CELL_SIZE;
+	reach = range / MAP_CELL_SIZE + 1;
+
+	// Walk the map cells in rings outward from the centre, so that if 'max' is reached the
+	// boxes we drop are the far ones, never the ones next to the car.
+	for (ring = 0; ring <= reach; ring++)
+	{
+		for (cz = cz0 - ring; cz <= cz0 + ring; cz++)
+		{
+			for (cx = cx0 - ring; cx <= cx0 + ring; cx++)
+			{
+			int dxr = cx - cx0, dzr = cz - cz0;
+
+			if ((dxr < 0 ? -dxr : dxr) != ring && (dzr < 0 ? -dzr : dzr) != ring)
+				continue;	// interior cells were done by an earlier ring
+			if (cx < 0 || cz < 0 || cx >= cells_across || cz >= cells_down)
+				continue;
+
+			for (ppco = GetFirstPackedCop(cx, cz, &ci, 0); ppco; ppco = GetNextPackedCop(&ci))
+			{
+				int type = (ppco->value >> 6) | ((ppco->pos.vy & 1) << 10);
+				pModel = modelpointers[type];
+
+				if (pModel->collision_block <= 0)
+					continue;
+
+				QuickUnpackCellObject(ppco, &ci.nearCell, &tempCO);
+
+				// cheap reject: object further than range + its own size
+				{
+					int xd = tempCO.pos.vx - pCentre->vx;
+					int zd = tempCO.pos.vz - pCentre->vz;
+					int reachObj = range + pModel->bounding_sphere + 600;
+
+					if ((long long)xd * xd + (long long)zd * zd > (long long)reachObj * reachObj)
+						continue;
+				}
+
+				num_cb = *GET_MODEL_DATA(int, pModel, collision_block);
+				collide = GET_MODEL_DATA_OFS(COLLISION_PACKET, pModel, collision_block, sizeof(int));
+
+				for (box_loop = 0; box_loop < num_cb; box_loop++, collide++)
+				{
+					int yang = -tempCO.yang & 63;
+					MATRIX2* mat = &matrixtable[yang];
+					int xxd = FIXEDH(collide->xpos * mat->m[0][0] + collide->zpos * mat->m[2][0]);
+					int zzd = FIXEDH(collide->xpos * mat->m[0][2] + collide->zpos * mat->m[2][2]);
+
+					if (n >= max)
+						return n;
+
+					out[n * 6 + 0] = tempCO.pos.vx + xxd;
+					out[n * 6 + 1] = tempCO.pos.vz + zzd;
+					out[n * 6 + 2] = (collide->xsize + 10) / 2;
+					out[n * 6 + 3] = (collide->zsize + 10) / 2;
+					out[n * 6 + 4] = ((tempCO.yang + collide->yang) * 64) & 4095;
+					out[n * 6 + 5] = (pModel->flags2 & (MODEL_FLAG_CHAIR | MODEL_FLAG_SMASHABLE)) ? 1 : 0;
+					n++;
+				}
+			}
+			}
+		}
+	}
+
+	return n;
+}
+
 // [D] [T]
 int GlobalPositionToCellNumber(VECTOR *pPosition)
 {
