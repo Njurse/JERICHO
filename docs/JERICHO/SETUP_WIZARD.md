@@ -126,6 +126,9 @@ file; a missing one falls back to plain text:
   box art. Buttons: Add disc image, Use a folder, Move my DRIVER2 folder
   here (only if one sits beside JERICHO/), Verify. Driver 2's card shows disc 1 and
   disc 2 separately, from the disc serials.
+* **Steps**: games, then a first-time bake page (runs `BAKE_D1_CARS` and streams its output; **Bake now** or
+  **Skip**; Cancel stops it), then a finished page with a "Start JERICHO when I click Finish" box
+  (launches `JERICHO.exe` / `JERICHO_dev.exe` beside the folder if found).
 * **Details** pane (hidden until asked, or until something fails) lists every action
   with its command-line equivalent. Progress bar and Cancel at the bottom; work runs
   on a background thread and Cancel keeps nothing half-written.

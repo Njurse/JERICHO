@@ -10,6 +10,7 @@ missing one falls back to plain text. CustomTkinter is installed on first run
 (like Pillow for the bake); if that is impossible the text prompt takes over.
 """
 
+import glob
 import json
 import os
 import queue
@@ -68,6 +69,32 @@ def ensure_customtkinter():
         return True
     except ImportError:
         return False
+
+
+def bake_script(repo):
+    name = "BAKE_D1_CARS.bat" if sys.platform == "win32" else "BAKE_D1_CARS.sh"
+    p = os.path.join(repo or "", name)
+    return p if repo and os.path.isfile(p) else None
+
+
+def bake_result(repo):
+    """'ok' / 'failed' / 'skipped-no-driver1' as the bake wrote it, or ''."""
+    try:
+        with open(os.path.join(repo, "JERICHO", "CONFIG", "rebake.result"), "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("result="):
+                    return line.strip().split("=", 1)[1]
+    except OSError:
+        pass
+    return ""
+
+
+def find_game_exe(repo):
+    if not repo:
+        return None
+    cands = [os.path.join(repo, n) for n in ("JERICHO.exe", "JERICHO_dev.exe", "JERICHO", "JERICHO_dev")]
+    cands += sorted(glob.glob(os.path.join(repo, "src_rebuild", "bin", "*", "JERICHO*.exe")))
+    return next((c for c in cands if os.path.isfile(c)), None)
 
 
 def make_app(repo_root, games_dir):
@@ -190,7 +217,7 @@ def make_app(repo_root, games_dir):
             bar.pack_propagate(False)
             self.status = ctk.CTkLabel(bar, text="Games folder: %s" % self.games, font=self.f_small, text_color=MU, anchor="w")
             self.status.pack(side="left", padx=16)
-            self.finish_btn = self.button(bar, "Finish", self.finish, primary=True, width=90, state="disabled")
+            self.finish_btn = self.button(bar, "Next", self.next_step, primary=True, width=90, state="disabled")
             self.finish_btn.pack(side="right", padx=(6, 16))
             self.cancel_btn = self.button(bar, "Cancel", self.cancel, width=80, state="disabled")
             self.cancel_btn.pack(side="right", padx=4)
@@ -201,7 +228,10 @@ def make_app(repo_root, games_dir):
             self.progress.pack(side="right", padx=10)
 
             main = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
-            main.pack(fill="both", expand=True)
+            self.pages = {"games": main}
+            self.build_bake_page()
+            self.build_done_page()
+            self.show_page("games")
             side = pic(self.asset("panels/side_panel"), 200, 460) if self.asset("panels/side_panel") else None
             if side:
                 sf = ctk.CTkFrame(main, fg_color=HDR, corner_radius=0, width=220)
@@ -297,15 +327,152 @@ def make_app(repo_root, games_dir):
             self.logbox.see("end")
             self.logbox.configure(state="disabled")
 
-        def finish(self):
+        # ---- steps: games -> first-time bake -> finished ----
+        def show_page(self, name):
+            for k, f in self.pages.items():
+                f.pack_forget()
+            self.pages[name].pack(fill="both", expand=True)
+            self.page = name
+            self.finish_btn.pack_forget()
+            if name in ("games", "done"):
+                self.finish_btn.configure(text="Next" if name == "games" else "Finish", command=self.next_step if name == "games" else self.finish)
+                self.finish_btn.pack(side="right", padx=(6, 16), before=self.cancel_btn)
+            if name == "bake":
+                self.refresh_bake_page()
+            if name == "done":
+                self.refresh_done_page()
+
+        def next_step(self):
+            self.show_page("bake")
+
+        def build_bake_page(self):
+            f = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
+            self.pages["bake"] = f
+            ctk.CTkLabel(f, text="FIRST-TIME BAKE", font=self.f_big, text_color=TX, anchor="w").pack(fill="x", padx=28, pady=(22, 0))
+            self.bake_text = ctk.CTkLabel(f, text="", font=self.f_body, text_color=MU, anchor="w", justify="left", wraplength=760)
+            self.bake_text.pack(fill="x", padx=28, pady=(4, 8))
+            self.bake_out = ctk.CTkTextbox(f, fg_color=HDR, text_color="#cfe9e6", corner_radius=6, border_width=1, border_color=LINE,
+                                           font=("Consolas" if sys.platform == "win32" else "Courier", 12))
+            self.bake_out.pack(fill="both", expand=True, padx=28, pady=(0, 8))
+            self.bake_out.configure(state="disabled")
+            self.bake_status = ctk.CTkLabel(f, text="", font=self.f_body, text_color=MU, anchor="w")
+            self.bake_status.pack(fill="x", padx=28)
+            row = ctk.CTkFrame(f, fg_color="transparent")
+            row.pack(fill="x", padx=28, pady=12)
+            self.bake_btn = self.button(row, "Bake now", self.start_bake, primary=True, width=130)
+            self.bake_btn.pack(side="left")
+            self.skip_btn = self.button(row, "Skip", lambda: self.show_page("done"), width=130)
+            self.skip_btn.pack(side="left", padx=8)
+            self.baked = ""            # "", "ok", "failed", "skipped"
+
+        def refresh_bake_page(self):
+            have2, have1 = load_game(self.games, "driver2"), load_game(self.games, "driver1")
+            can = bool(have2) and bake_script(self.repo) is not None
+            if not bake_script(self.repo):
+                why = "The bake script (BAKE_D1_CARS) was not found beside JERICHO, so it can't run from here."
+            elif not have2:
+                why = "The bake needs Driver 2 set up. Go back and add it, or skip for now."
+            else:
+                why = ("The bake builds the Driver 1 cars and the Jericho ped from your games. It takes a few minutes and only needs doing once"
+                       "%s. You can also run BAKE_D1_CARS yourself later." % ("" if have1 else "; without Driver 1 it will build the ped only"))
+            self.bake_text.configure(text="Do this once so the Driver 1 cars show up in game.\n" + why)
+            if self.baked != "ok":
+                self.bake_btn.configure(state="normal" if can and not self.busy else "disabled")
+
+        def start_bake(self):
+            if self.busy:
+                return
+            script = bake_script(self.repo)
+            self.busy = True
+            self.baked = ""
+            self.cancel_btn.configure(state="normal")
+            self.bake_btn.configure(state="disabled")
+            self.skip_btn.configure(state="disabled")
+            self.bake_status.configure(text="Baking… please keep this window open.", text_color=MU)
+            self.progress.configure(mode="indeterminate")
+            self.progress.start()
+            self.log("> %s" % os.path.basename(script))
+            cmd = ["cmd", "/c", script] if sys.platform == "win32" else ["bash", script]
+
+            def work():
+                try:
+                    kw = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+                    self.proc = subprocess.Popen(cmd, cwd=self.repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                                 stderr=subprocess.STDOUT, text=True, errors="replace", **kw)
+                    for line in self.proc.stdout:
+                        self.q.put(("bakeline", line.rstrip("\r\n"), None))
+                    self.q.put(("bakedone", self.proc.wait(), None))
+                except OSError as e:
+                    self.q.put(("bakeline", "could not start the bake: %s" % e, None))
+                    self.q.put(("bakedone", -1, None))
+            threading.Thread(target=work, daemon=True).start()
+
+        def bake_finished(self, rc):
+            self.busy = False
+            self.progress.stop()
+            self.progress.configure(mode="determinate")
+            self.cancel_btn.configure(state="disabled")
+            self.skip_btn.configure(state="normal")
+            res = bake_result(self.repo) if rc == 0 else "failed"
+            if self.cancel_ev.is_set():
+                self.progress.set(0)
+                self.baked = ""
+                self.bake_status.configure(text="Stopped. You can try again or skip.", text_color=MU)
+                self.bake_btn.configure(text="Bake now", state="normal")
+                return
+            if rc == 0 and res in ("ok", ""):
+                self.baked = "ok"
+                self.progress.set(1)
+                self.bake_status.configure(text="Bake finished.", text_color=OK)
+                self.bake_btn.pack_forget()
+                self.skip_btn.configure(text="Continue", fg_color=AC, hover_color=AC_DK, text_color=INK)
+            elif rc == 0 and res.startswith("skipped"):
+                self.baked = "skipped"
+                self.progress.set(0)
+                self.bake_status.configure(text="The bake skipped the Driver 1 cars (no Driver 1 data found). The ped was still built.", text_color="#e8c14a")
+                self.bake_btn.configure(text="Bake again", state="normal")
+            else:
+                self.baked = "failed"
+                self.progress.set(0)
+                self.bake_status.configure(text="The bake did not finish. Read the text above, fix it, and try again, or skip and run BAKE_D1_CARS later.", text_color="#ff7b7b")
+                self.bake_btn.configure(text="Try again", state="normal")
+            self.log("bake: %s" % (self.baked or "stopped"))
+
+        def build_done_page(self):
+            f = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
+            self.pages["done"] = f
+            ctk.CTkLabel(f, text="YOU'VE FINISHED THE SETUP", font=self.f_big, text_color=TX).pack(pady=(70, 6))
+            self.done_text = ctk.CTkLabel(f, text="", font=self.f_body, text_color=MU, justify="center", wraplength=640)
+            self.done_text.pack(pady=10)
+            self.launch = ctk.BooleanVar(value=True)
+            self.launch_cb = ctk.CTkCheckBox(f, text="Start JERICHO when I click Finish", variable=self.launch, font=self.f_body, text_color=TX,
+                                             fg_color=AC, hover_color=AC_DK, checkmark_color=INK, border_color=LINE)
+            self.launch_cb.pack(pady=18)
+
+        def refresh_done_page(self):
             ready = [p.title for p in PROFILES if load_game(self.games, p.id)]
             todo = [p.title for p in PROFILES if p.id in ("driver2", "driver1") and not load_game(self.games, p.id)]
-            msg = "Ready: %s.\n" % ", ".join(ready)
+            msg = "Ready: %s." % (", ".join(ready) or "nothing yet")
             if todo:
-                msg += "Not set up (optional): %s. Run setup again any time to add %s.\n" % (", ".join(todo), "it" if len(todo) == 1 else "them")
-            if load_game(self.games, "driver1") and load_game(self.games, "driver2"):
-                msg += "\nNext: run BAKE_D1_CARS to build the Driver 1 cars."
-            messagebox.showinfo("Setup finished", msg)
+                msg += "\nNot set up (optional): %s. Run setup again any time." % ", ".join(todo)
+            msg += "\nBake: %s." % {"ok": "done", "failed": "did not finish (run BAKE_D1_CARS later)", "skipped": "partly skipped"}.get(self.baked, "skipped for now (run BAKE_D1_CARS when you like)")
+            self.done_text.configure(text=msg)
+            exe = find_game_exe(self.repo)
+            if exe:
+                self.launch_cb.configure(state="normal")
+            else:
+                self.launch.set(False)
+                self.launch_cb.configure(state="disabled", text="Start JERICHO (JERICHO.exe was not found beside this folder)")
+
+        def finish(self):
+            exe = find_game_exe(self.repo)
+            if self.launch.get() and exe:
+                try:
+                    kw = {"creationflags": 0x00000008} if sys.platform == "win32" else {"start_new_session": True}
+                    subprocess.Popen([exe], cwd=os.path.dirname(exe), **kw)
+                except OSError as e:
+                    messagebox.showerror("JERICHO setup", "Could not start JERICHO (%s).\nStart it yourself from %s." % (e.strerror or e, exe))
+                    return
             self.destroy()
 
         # ---- actions ----
@@ -360,6 +527,9 @@ def make_app(repo_root, games_dir):
 
         def cancel(self):
             self.cancel_ev.set()
+            proc = getattr(self, "proc", None)
+            if self.page == "bake" and proc and proc.poll() is None:
+                proc.terminate()
             self.status.configure(text="Stopping… nothing half-finished is kept.")
 
         def _poll(self):
@@ -369,6 +539,13 @@ def make_app(repo_root, games_dir):
                     if ev[0] == "progress":
                         if ev[2]:
                             self.progress.set(min(1.0, ev[1] / float(ev[2])))
+                    elif ev[0] == "bakeline":
+                        self.bake_out.configure(state="normal")
+                        self.bake_out.insert("end", ev[1] + "\n")
+                        self.bake_out.see("end")
+                        self.bake_out.configure(state="disabled")
+                    elif ev[0] == "bakedone":
+                        self.bake_finished(ev[1])
                     else:
                         self._finish(*ev)
             except queue.Empty:
