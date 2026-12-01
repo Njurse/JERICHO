@@ -84,7 +84,7 @@ extern int gJerUpdateForce;	/* -forceupdatecheck (redriver2_psxpc.cpp) */
 
 #define JER_UPD_URL	"https://api.github.com/repos/Njurse/JERICHO/releases/latest"
 #define JER_UPD_WAIT_S	5	/* how long the main menu waits for THIS launch's answer */
-#define JER_UPD_LINES	96	/* changelog lines kept (after wrapping) */
+#define JER_UPD_LINES	144	/* changelog lines kept (after wrapping) */
 #define JER_UPD_LINE_W	120
 
 #define JER_UPD_DEV	(jer_build_is_dev() != 0)

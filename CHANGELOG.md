@@ -6,6 +6,58 @@ below it hold the details. Engine/module internals are documented in
 [HOOKS.md](src_rebuild/Game/C/JERICHO/docs/HOOKS.md); the inherited REDRIVER2 history
 is in [changelog.txt](changelog.txt).
 
+## v0.14.2
+
+0.14.2 brings a setup wizard that installs your games for you, Driver 1 PC cars, a tabbed pause menu and replaceable menu art.
+
+- **Setup wizard:** extracts your discs and bakes the cars.
+- **Driver 1 PC cars:** the Miami cars in three banks.
+- **Tabbed pause menu:** Game, Audio, Tools, JERICHO.
+- **Custom menu art:** drop in a BMP for menus, splash, loading.
+- **Alleycat 0.6.2:** five skill levels, smarter driving.
+- **Host Game round rules:** respawn, car swap, leave car.
+
+### Setup wizard
+
+- **SETUP_JERICHO** (next to the exe) reads Driver, Driver 2 and Euro Demo 43 discs (.cue/.bin/.iso) or an existing folder, extracts levels, sound and music into `GAMES/<GAME>/` with a checksum list, and offers the first car bake with live output. A finished page has a "start JERICHO" box.
+- **The game offers it itself:** with no game files found, or the old folder layout, JERICHO asks to run the wizard (Run / Later / Don't remind me).
+- A new folder, not inside a REDRIVER2 install, is recommended. Folders from earlier 0.14 builds use the old layout: delete and add them again.
+- Driver (PC) is optional and never auto-detected. The wizard has new art, and runs on Linux with a text fallback.
+
+### Driver 1 PC cars
+
+- **Driver 1 PC Cars** (mod, needs carhacks) adds the PC game's Miami cars: PCD1A (hero Buick and the player cars), PCD1B, PCD1C (civilian cars in five paints, plus the cop car). Pick the city on the Take a Ride car screen.
+- The cars are built from your own Driver PC install, read-only. No retail art ships. The bake handles the 16-colour squeeze, with new portraits for every city and damage meshes.
+- The baked Driver 1 cars get stricter denting: glass and decals no longer turn black, and roofs keep their clean art in a hit.
+
+### Menus
+
+- **Tabbed pause menu:** Game, Audio, Tools and JERICHO tabs; Left/Right or L1/R1 switch tab. JERICHO Settings can turn it off for the classic list, and holds the update-check switch. JERICHO Addons sits just above Exit.
+- **Custom backgrounds:** put femenu, cityback, carback, splash1n, feload or a city's loading screen in `JERICHO/CORE/custom_frontend/` as BMP or TGA. Two tools match the 16-colour palette. See docs/CUSTOM_FRONTEND.md.
+- Host Game > Round Settings has Respawn, Car swap and Leave car rows per mode.
+
+### Cars
+
+- **A swapped car carries over** a level change. The stale car-select pick no longer starts the old car.
+- A Driver 1 pick no longer rides as another import of the same model number.
+- Each city name has one row, so a bank is no longer offered twice, and a row that changes owner drops the previous car list.
+- Unchanged car picks no longer ping-pong between machines.
+
+### Alleycat 0.6.2
+
+- Five Skill steps, Novice to Inhuman. A world-anchored planner prefers the middle of the road, with lane preference, wheel-angle steering and corner speed by turn radius.
+- Dodging is car-aware: from a gentle veer to a sharp swerve, squeezing through traffic when chased. No more reversing into walls. New "Drive to" destination.
+
+### Fixes and engine
+
+- Detached pedestrian limbs no longer drift.
+- The minimap corrects a wrong tile after a teleport or the fullscreen map.
+- A wrecked car held by a module no longer repeats "You wrecked your vehicle" every 3 s.
+- The gamepad's analogue stick comes back after keyboard use.
+- Sandbox runs in Take a Ride only; cheats follow the session's rules.
+- Modules get `cell_scan` for collision boxes. First-bake prompts stop repeating, and the bake checks for Pillow.
+- Blender city guide and NICED2 design notes added to the docs.
+
 ## v0.14.1
 
 0.14.1 tightens multiplayer and imported cars. Other players' cars have engine sound; Cops n Robbers sirens and police radio reach every cop; the bomb and fox roles transfer only on a real collision; between rounds the centre of the screen counts down "Next round in N"; opening chat with T no longer kills the gamepad; and Cops n Robbers shows the suspect's damage on the top-right Damage bar only, without a second percentage next to the clock. You can type your player name, Multiplayer is on the main pause menu, and Vegas Ghost Town and North Vegas (MP 2 and 3) can be used when they have been baked. Imported cars are turned away if they cannot get texture room, find their banks on their own, and keep their colours, wheels, damage and radio; world textures stay the level's after a car is let go; a bank can describe its police lights; Caine's Crossfire weapons sound like weapons and Fixer's lock tells you when to fire. Host commands, per-mode round times, kept car picks, arena-local spawns, and several crash and map fixes come with it.
