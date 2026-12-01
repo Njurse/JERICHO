@@ -3,6 +3,7 @@
 #include "jericho.h"	// JERICHO-HOOK: mod runtime (inert without modules)
 #include "jer_events.h"	// JERICHO-HOOK: event argument structs
 #include "jer_pause_menu.h"	// JERICHO-HOOK: module pause menus
+#include "jer_config.h"	// JERICHO-HOOK: "tabbed_pause" setting
 #include "system.h"
 #include "mission.h"
 #include "overlay.h"
@@ -1000,6 +1001,101 @@ static MENU_HEADER* JerPauseFilteredMenu(MENU_HEADER* menu)
 	return &gJerFilterHdr[i];
 }
 
+/* ------------------------------------------------------------------ */
+/* JERICHO: TABBED PAUSE MENU
+ *
+ * With JERICHO running, the main pause menu is shown as a few short TABS instead of one
+ * long list (it ran off the screen at 12 rows):
+ *
+ *     Paused
+ *     Game | Audio | Tools | JERICHO
+ *       Continue / Multiplayer / Show Map / Restart / Exit
+ *
+ * The tabs are built from the same flat root JerPauseRootOr() produces, by sorting its
+ * rows (JerPauseTabOf), so every row keeps its handler and whatever a module promoted
+ * to the root still shows up -- anything unrecognised lands on "Game". The strip is
+ * itself a row: Up from the first item focuses it and Left/Right (or L1/R1 anywhere)
+ * switch tab, so it needs no extra keys. Sub-menus, the Addons container and the
+ * direct-open path behave as before, one level below the tab.
+ *
+ * Switchable from JERICHO > JERICHO Settings (JERICHO config "tabbed_pause", default on);
+ * off gives the classic flat list, with JERICHO Settings inside JERICHO Addons.
+ * Without JERICHO (-nomods) nothing here runs and the stock menus are untouched. */
+#define JER_PAUSE_TAB_MAX	4
+#define JER_PAUSE_TAB_ITEMS	28
+static const char* gJerTabName[JER_PAUSE_TAB_MAX] = { "Game", "Audio", "Tools", "JERICHO" };
+static MENU_HEADER gJerTabHdr[JER_PAUSE_TAB_MAX];
+static MENU_ITEM gJerTabItems[JER_PAUSE_TAB_MAX][JER_PAUSE_TAB_ITEMS];
+static int gJerTabCat[JER_PAUSE_TAB_MAX];	/* tab slot -> category (name + item array) */
+static int gJerTabCount = 0;
+static int gJerTabCur = 0;
+static int gJerTabFocus = 0;		/* the tab strip, not an item, has the cursor */
+static int gJerTabsActive = 0;		/* this pause is tabbed */
+static int gJerUseTabs = 0;			/* the setting, read when the root is built */
+static int gJerTabMaxItems = 0;		/* rows on the tallest tab: every tabbed page is laid out for it */
+static int gJerTabWidth = 0;		/* widest tab: every tabbed page gets this width */
+
+static int JerPauseTabsOn(void)
+{
+	return jer_config_get_bool("jericho", "tabbed_pause", 1);
+}
+
+/* the strip is only on the root level */
+static int JerPauseTabsShown(void)
+{
+	return gJerTabsActive && VisibleMenu == 0;
+}
+
+static int JerPauseTabStripWidth(void)
+{
+	int i, w = 0;
+
+	for (i = 0; i < gJerTabCount; i++)
+		w += StringWidth((char*)gJerTabName[gJerTabCat[i]]) + 12;
+
+	return w;
+}
+
+/* JERICHO Settings page */
+static char gJerTabbedText[40];
+static char gJerUpdateText[40];
+
+static void JerPauseSettingsRefresh(void)
+{
+	snprintf(gJerTabbedText, sizeof(gJerTabbedText), "Tabbed pause menu: %s", JerPauseTabsOn() ? "On" : "Off");
+	snprintf(gJerUpdateText, sizeof(gJerUpdateText), "Update checks: %s",
+		jer_config_get_bool("jericho", "update_check", 1) ? "On" : "Off");
+}
+
+/* same switch as the update screen's "Disable update checks" (jer_update.c) */
+static void JerPauseToggleUpdates(int direction)
+{
+	(void)direction;
+	jer_config_set_bool("jericho", "update_check", !jer_config_get_bool("jericho", "update_check", 1));
+	JerPauseSettingsRefresh();
+}
+
+static void JerPauseToggleTabbed(int direction)
+{
+	(void)direction;
+	jer_config_set_bool("jericho", "tabbed_pause", !JerPauseTabsOn());
+	JerPauseSettingsRefresh();
+}
+
+static MENU_ITEM gJerSettingsItems[] =
+{
+	{ gJerTabbedText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleTabbed, MENU_QUIT_NONE, NULL },
+	{ gJerUpdateText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleUpdates, MENU_QUIT_NONE, NULL },
+	{ "Back", 1u, 2u, NULL, MENU_QUIT_BACKMENU, NULL },
+	{ NULL, PAUSE_TYPE_ENDITEMS, 0u, NULL, MENU_QUIT_NONE, NULL }
+};
+
+static MENU_HEADER gJerSettingsHeader =
+{ "JERICHO Settings", { 0, 0, 0, 0 }, 0u, gJerSettingsItems };
+
+static MENU_ITEM gJerSettingsRow =
+{ "JERICHO Settings", PAUSE_TYPE_SUBMENU, 2u, NULL, MENU_QUIT_NONE, &gJerSettingsHeader };
+
 void SetupMenu(MENU_HEADER *menu, int back)
 {
 	int len;
@@ -1039,6 +1135,12 @@ void SetupMenu(MENU_HEADER *menu, int back)
 
 	len = MaxMenuStringLength(ActiveMenu);
 
+	if (JerPauseTabsShown() && len < JerPauseTabStripWidth())
+		len = JerPauseTabStripWidth();		/* the tab strip must fit the box */
+
+	if (gJerTabsActive && len < gJerTabWidth)
+		len = gJerTabWidth;		/* one frame width for every tab and sub-page */
+
 	ActiveMenu->Bound.x = ((304 - len) / 2) - 4;
 	ActiveMenu->Bound.w = len + 24;
 
@@ -1058,12 +1160,24 @@ void SetupMenu(MENU_HEADER *menu, int back)
 	 * A list too tall for the screen even at the top cannot be fixed by nudging, so
 	 * it starts at the top margin and is left as it comes. */
 	{
-		int rows = numItems + 1;
-		int y = (SCREEN_H - rows * 15) / 2;
+		int rows = numItems + 1 + (JerPauseTabsShown() ? 1 : 0);		/* +1: the tab strip */
+		int layoutRows = rows;
+		int y;
+
+		/* tabbed: the top edge and the root's height come from the TALLEST tab, so the
+		 * frame stays put when the tab changes instead of re-centring on its own rows */
+		if (gJerTabsActive)
+		{
+			layoutRows = gJerTabMaxItems + 2;		/* title + strip */
+			if (JerPauseTabsShown())
+				rows = layoutRows;
+		}
+
+		y = (SCREEN_H - layoutRows * 15) / 2;
 
 		if (y < 48)
 		{
-			y = (48 + rows * 15 > SCREEN_H) ? (SCREEN_H - rows * 15 - 8) : 48;
+			y = (48 + layoutRows * 15 > SCREEN_H) ? (SCREEN_H - layoutRows * 15 - 8) : 48;
 
 			if (y < 4)
 				y = 4;
@@ -1111,7 +1225,7 @@ void SetupMenu(MENU_HEADER *menu, int back)
 static MENU_ITEM gJerModuleItems[JER_PAUSE_MAX_ITEMS];
 static char gJerModuleText[JER_PAUSE_MAX_ITEMS][JER_PAUSE_ITEM_TEXT];
 static MENU_HEADER gJerModuleHeaders[JER_PAUSE_MAX_MENUS];
-static MENU_ITEM gJerModulesItems[JER_PAUSE_MAX_MENUS + 1];	/* "Modules" container */
+static MENU_ITEM gJerModulesItems[JER_PAUSE_MAX_MENUS + 2];	/* "Modules" container */
 static char gJerModulesText[JER_PAUSE_MAX_MENUS][JER_PAUSE_ITEM_TEXT];
 static MENU_HEADER gJerModulesHeader;				/* "Modules" container */
 static int gJerModulesRow[JER_PAUSE_MAX_MENUS];	/* top menu -> its row in the container, -1 = promoted */
@@ -1495,6 +1609,8 @@ static MENU_HEADER* JerPauseRootOr(MENU_HEADER* original)
 	if (gJerTopCount == 0)
 		return original;
 
+	gJerUseTabs = JerPauseTabsOn();
+
 	gJerPauseRoot = *original;
 	gJerPauseRoot.MenuItems = gJerPauseRootItems;
 
@@ -1555,6 +1671,11 @@ static MENU_HEADER* JerPauseRootOr(MENU_HEADER* original)
 			m++;
 		}
 
+		/* classic layout: JERICHO Settings is the last row of JERICHO Addons (the tabbed
+		 * layout has it on the JERICHO tab) */
+		if (!gJerUseTabs)
+			gJerModulesItems[m++] = gJerSettingsRow;
+
 		memset(&gJerModulesItems[m], 0, sizeof(MENU_ITEM));
 		gJerModulesItems[m].Type = PAUSE_TYPE_ENDITEMS;
 		gJerModulesListed = m;
@@ -1586,6 +1707,135 @@ static MENU_HEADER* JerPauseRootOr(MENU_HEADER* original)
 	return &gJerPauseRoot;
 }
 
+/* which tab a root row belongs on; anything unknown goes on Game */
+static int JerPauseTabOf(const MENU_ITEM* it)
+{
+	if (it->Type & (PAUSE_TYPE_SFXVOLUME | PAUSE_TYPE_MUSICVOLUME))
+		return 1;
+	if (it->SubMenu == &gJerModulesHeader)
+		return 3;
+	if (it->ExitValue == MENU_QUIT_DIRECTOR || it->ExitValue == MENU_QUIT_QUICKREPLAY)
+		return 2;
+	if (it->func == (pauseFunc)&ReloadCarAssets)
+		return 2;
+#if (defined(_DEBUG) || defined(DEBUG_OPTIONS)) && !defined(JERICHO_RELEASE_MODS)
+	if (it->SubMenu == &DebugOptionsHeader)
+		return 2;
+#endif
+	return 0;
+}
+
+/* split the flat root into tabs; returns the first tab (or the flat root when the
+ * tabbed layout is off or pointless) */
+static MENU_HEADER* JerPauseBuildTabs(MENU_HEADER* flat)
+{
+	int n[JER_PAUSE_TAB_MAX];
+	MENU_ITEM* it;
+	int c;
+
+	gJerTabsActive = 0;
+	gJerTabCount = 0;
+	gJerTabCur = 0;
+	gJerTabFocus = 0;
+
+	if (!gJerUseTabs)
+		return flat;
+
+	memset(n, 0, sizeof(n));
+
+	for (it = flat->MenuItems; it->Type != PAUSE_TYPE_ENDITEMS; it++)
+	{
+		c = JerPauseTabOf(it);
+		if (n[c] < JER_PAUSE_TAB_ITEMS - 1)
+			gJerTabItems[c][n[c]++] = *it;
+	}
+
+	if (n[3] < JER_PAUSE_TAB_ITEMS - 1)
+		gJerTabItems[3][n[3]++] = gJerSettingsRow;
+
+	for (c = 0; c < JER_PAUSE_TAB_MAX; c++)
+	{
+		if (n[c] == 0)
+			continue;
+
+		memset(&gJerTabItems[c][n[c]], 0, sizeof(MENU_ITEM));
+		gJerTabItems[c][n[c]].Type = PAUSE_TYPE_ENDITEMS;
+
+		gJerTabHdr[gJerTabCount] = *flat;		/* same title, size is set per tab */
+		gJerTabHdr[gJerTabCount].MenuItems = gJerTabItems[c];
+		gJerTabCat[gJerTabCount] = c;
+		gJerTabCount++;
+	}
+
+	if (gJerTabCount < 2)
+	{
+		gJerTabCount = 0;
+		return flat;
+	}
+
+	gJerTabMaxItems = 0;
+	gJerTabWidth = 0;
+
+	for (c = 0; c < gJerTabCount; c++)
+	{
+		int w = MaxMenuStringLength(&gJerTabHdr[c]);
+		int k = n[gJerTabCat[c]];
+
+		if (w > gJerTabWidth)
+			gJerTabWidth = w;
+		if (k > gJerTabMaxItems)
+			gJerTabMaxItems = k;
+	}
+
+	if (gJerTabWidth < JerPauseTabStripWidth())
+		gJerTabWidth = JerPauseTabStripWidth();
+
+	gJerTabsActive = 1;
+	return &gJerTabHdr[0];
+}
+
+static void JerPauseTabSwitch(int dir)
+{
+	gJerTabCur = (gJerTabCur + dir + gJerTabCount) % gJerTabCount;
+	VisibleMenus[0] = &gJerTabHdr[gJerTabCur];
+	ActiveItem[0] = NULL;
+	SetupMenu(VisibleMenus[0], 0);
+}
+
+/* where a root row lives: in the flat root, or in the tab that holds it (which then
+ * becomes the root level). NULL when there is no such row. */
+static MENU_ITEM* JerPauseFindRootItem(MENU_HEADER* sub)
+{
+	MENU_ITEM* it;
+	int t;
+
+	if (gJerTabsActive)
+	{
+		for (t = 0; t < gJerTabCount; t++)
+		{
+			for (it = gJerTabItems[gJerTabCat[t]]; it->Type != PAUSE_TYPE_ENDITEMS; it++)
+			{
+				if (it->SubMenu == sub)
+				{
+					gJerTabCur = t;
+					VisibleMenus[0] = &gJerTabHdr[t];
+					return it;
+				}
+			}
+		}
+
+		return NULL;
+	}
+
+	for (it = gJerPauseRootItems; it->Type != PAUSE_TYPE_ENDITEMS; it++)
+	{
+		if (it->SubMenu == sub)
+			return it;
+	}
+
+	return NULL;
+}
+
 /* JERICHO-HOOK: jer_pause_menu_open (jer_pause_menu.h). Ask for the pause and
  * remember which module page it should open on; InitaliseMenu walks there. */
 int jer_pause_menu_open(const char* target)
@@ -1605,7 +1855,8 @@ int jer_pause_menu_open(const char* target)
 static void JerPauseEnterRequestedPage(MENU_HEADER* root, PAUSEMODE mode)
 {
 	char target[sizeof(gJerPauseOpenTarget)];
-	int k, a;
+	int k;
+	MENU_ITEM* ri;
 
 	if (gJerPauseOpenTarget[0] == '\0')
 		return;
@@ -1632,19 +1883,15 @@ static void JerPauseEnterRequestedPage(MENU_HEADER* root, PAUSEMODE mode)
 	/* a PROMOTED page is a root row: root -> page */
 	if (k < gJerTopCount && gJerModulesRow[k] < 0)
 	{
-		for (a = 0; gJerPauseRootItems[a].Type != PAUSE_TYPE_ENDITEMS; a++)
-		{
-			if (gJerPauseRootItems[a].SubMenu == gJerTopHeaders[k])
-				break;
-		}
+		ri = JerPauseFindRootItem(gJerTopHeaders[k]);
 
-		if (gJerPauseRootItems[a].Type == PAUSE_TYPE_ENDITEMS)
+		if (ri == NULL)
 		{
 			jer_log("[jericho] pause menu: no page '%s' to open - showing the normal pause\n", target);
 			return;
 		}
 
-		ActiveItem[0] = &gJerPauseRootItems[a];
+		ActiveItem[0] = ri;
 		VisibleMenu = 1;
 		VisibleMenus[1] = gJerTopHeaders[k];
 		SetupMenu(gJerTopHeaders[k], 0);
@@ -1652,19 +1899,15 @@ static void JerPauseEnterRequestedPage(MENU_HEADER* root, PAUSEMODE mode)
 		return;
 	}
 
-	for (a = 0; gJerPauseRootItems[a].Type != PAUSE_TYPE_ENDITEMS; a++)
-	{
-		if (gJerPauseRootItems[a].SubMenu == &gJerModulesHeader)
-			break;
-	}
+	ri = (k < gJerTopCount) ? JerPauseFindRootItem(&gJerModulesHeader) : NULL;
 
-	if (k >= gJerTopCount || gJerPauseRootItems[a].Type == PAUSE_TYPE_ENDITEMS)
+	if (ri == NULL)
 	{
 		jer_log("[jericho] pause menu: no page '%s' to open - showing the normal pause\n", target);
 		return;
 	}
 
-	ActiveItem[0] = &gJerPauseRootItems[a];		/* backing up lands on JERICHO Addons */
+	ActiveItem[0] = ri;		/* backing up lands on JERICHO Addons */
 
 	VisibleMenu = 1;
 	VisibleMenus[1] = &gJerModulesHeader;
@@ -1691,6 +1934,10 @@ void InitaliseMenu(PAUSEMODE mode)
 	}
 
 	gJerPauseDirectLevel = -1;
+	gJerTabsActive = 0;
+	gJerTabCount = 0;
+	gJerUseTabs = 0;
+	JerPauseSettingsRefresh();
 
 	// JERICHO-HOOK: (re)build the module-provided pause menus whenever the
 	// pause opens (this also refreshes their dynamic labels).
@@ -1723,6 +1970,10 @@ void InitaliseMenu(PAUSEMODE mode)
 				 * off the header it is GIVEN, so this copies the multiplayer layout. */
 				pNewMenu = JerPauseRootOr(&MultiplayerPauseHeader);
 			}
+
+			/* JERICHO: show the root as tabs (only when JERICHO built its root copy) */
+			if (pNewMenu == &gJerPauseRoot)
+				pNewMenu = JerPauseBuildTabs(pNewMenu);
 
 			break;
 		case PAUSEMODE_GAMEOVER:
@@ -1871,12 +2122,35 @@ void InitaliseMenu(PAUSEMODE mode)
 		SetupMenu(pNewMenu, 0);
 
 		// JERICHO-HOOK: a module asked for its own page (jer_pause_menu_open)
-		JerPauseEnterRequestedPage(pNewMenu, mode);
+		JerPauseEnterRequestedPage(gJerTabsActive ? &gJerPauseRoot : pNewMenu, mode);
 	}
 	else
 	{
 		printError("pNewMenu is NULL!\n");
 	}
+}
+
+/* JERICHO: a thin solid line (a 2px POLY_F4) for the tabbed menu's dividers. Added before
+ * the box's background so it draws over it, like the text. */
+static void JerPauseDrawRule(int x1, int y1, int x2, int y2, int r, int g, int b)
+{
+	POLY_F4* rule = (POLY_F4*)current->primptr;
+
+	setPolyF4(rule);
+	rule->x0 = x1;
+	rule->y0 = y1;
+	rule->x1 = x2;
+	rule->y1 = y1;
+	rule->x2 = x1;
+	rule->y2 = y2;
+	rule->x3 = x2;
+	rule->y3 = y2;
+	rule->r0 = r;
+	rule->g0 = g;
+	rule->b0 = b;
+
+	addPrim(current->ot, rule);
+	current->primptr += sizeof(POLY_F4);
 }
 
 // [D] [T]
@@ -1914,6 +2188,42 @@ void DrawVisibleMenus(void)
 		ypos += 15;
 	}
 
+	// JERICHO: the tab strip
+	if (JerPauseTabsShown())
+	{
+		int tx = xpos + (menuWidth - JerPauseTabStripWidth()) / 2;
+		int k;
+
+		for (k = 0; k < gJerTabCount; k++)
+		{
+			char* nm = (char*)gJerTabName[gJerTabCat[k]];
+
+			if (k == gJerTabCur)
+			{
+				r = gJerTabFocus ? 0 : 128;		/* green when it has the cursor, else yellow */
+				b = 0;
+				OutputString(nm, 1, tx, ypos, menuWidth, r, 128, b);
+			}
+			else
+				OutputString(nm, 1, tx, ypos, menuWidth, 64, 64, 64);
+
+			/* underline the current tab, and a divider between neighbours */
+			if (k == gJerTabCur)
+				JerPauseDrawRule(tx, ypos + 13, tx + StringWidth(nm), ypos + 15,
+					gJerTabFocus ? 0 : 128, 128, 0);
+			if (k > 0)
+				JerPauseDrawRule(tx - 7, ypos + 2, tx - 6, ypos + 13, 90, 90, 90);
+
+			tx += StringWidth(nm) + 12;
+		}
+
+		/* rules: under the title and under the tab strip */
+		JerPauseDrawRule(xpos, ypos - 1, xpos + menuWidth, ypos + 1, 90, 90, 90);
+		JerPauseDrawRule(xpos, ypos + 15, xpos + menuWidth, ypos + 17, 128, 128, 128);
+
+		ypos += 17;		/* clear of the rule */
+	}
+
 	// show all menu items
 	for (i = 0; i < pActive->NumItems; i++)
 	{
@@ -1922,7 +2232,7 @@ void DrawVisibleMenus(void)
 		if (!pItem->Text)
 			continue;
 	
-		if (pItem == ActiveItem[VisibleMenu])
+		if (pItem == ActiveItem[VisibleMenu] && !(JerPauseTabsShown() && gJerTabFocus))
 		{
 			r = 0;
 			b = 0;
@@ -2058,7 +2368,7 @@ void ControlMenu(void)
 
 	pItem = ActiveItem[VisibleMenu];
 
-	if ((paddirect & 0xA000) && (pItem->Type & PAUSE_TYPE_DIRFUNC))
+	if ((paddirect & 0xA000) && (pItem->Type & PAUSE_TYPE_DIRFUNC) && !(JerPauseTabsShown() && gJerTabFocus))
 	{
 		doit = 0;
 
@@ -2096,6 +2406,48 @@ void ControlMenu(void)
 		paddata = 0;
 	}
 #endif
+
+	// JERICHO: tabbed root. L1/R1 switch tab anywhere; Up from the first row focuses
+	// the tab strip, where Left/Right/Cross switch tab and Down returns to the rows.
+	if (JerPauseTabsShown())
+	{
+		if (paddata & (MPAD_L1 | MPAD_R1))
+		{
+			JerPauseTabSwitch((paddata & MPAD_R1) ? 1 : -1);
+			return;
+		}
+
+		if (gJerTabFocus)
+		{
+			if (paddata & (MPAD_D_LEFT | MPAD_D_RIGHT | MPAD_CROSS))
+			{
+				JerPauseTabSwitch((paddata & MPAD_D_LEFT) ? -1 : 1);
+				return;
+			}
+
+			if (paddata & (MPAD_D_UP | MPAD_D_DOWN))
+			{
+				gJerTabFocus = 0;
+
+				if (paddata & MPAD_D_UP)
+				{
+					ActiveMenuItem = ActiveMenu->NumItems - 1;
+					ActiveItem[VisibleMenu] = &ActiveMenu->MenuItems[ActiveMenuItem];
+				}
+				return;
+			}
+		}
+		else if ((paddata & MPAD_D_UP) && ActiveMenuItem == 0)
+		{
+			gJerTabFocus = 1;
+			return;
+		}
+		else if ((paddata & (MPAD_D_LEFT | MPAD_D_RIGHT)) && !(pItem->Type & PAUSE_TYPE_DIRFUNC))
+		{
+			JerPauseTabSwitch((paddata & MPAD_D_LEFT) ? -1 : 1);
+			return;
+		}
+	}
 
 	if (paddata & MPAD_D_UP)
 	{
@@ -2194,6 +2546,10 @@ void ControlMenu(void)
 					return;
 				}
 			}
+
+			// JERICHO: Continue lives on the Game tab only; Start on another tab still unpauses
+			if (JerPauseTabsShown())
+				PauseReturnValue = MENU_QUIT_CONTINUE;
 		}
 		else
 		{
