@@ -17,6 +17,7 @@ from jericho_setup.cli import find_images, main  # noqa: E402
 from jericho_setup.discimage import SYNC, open_image  # noqa: E402
 from jericho_setup.errors import SetupError  # noqa: E402
 from jericho_setup.folderimport import adopt_legacy, import_folder  # noqa: E402
+from jericho_setup.iniedit import get_value, set_value  # noqa: E402
 from jericho_setup.install import add_image, inspect  # noqa: E402
 from jericho_setup.profiles import identify, profile_for_serial, serial_from_system_cnf  # noqa: E402
 from jericho_setup.store import find_repo_root,  list_games, publish_game, verify_game  # noqa: E402
@@ -325,6 +326,16 @@ class T(unittest.TestCase):
             import_folder(pc, self.games)                      # never auto-detected
         g = import_folder(pc, self.games, force_game="driverpc")
         self.assertEqual(publish_game(self.games, g, self.d), "skipped")
+
+    def test_ini_edit_in_place(self):
+        p = os.path.join(self.d, "CONFIG", "jericho.ini")
+        self.assertIsNone(get_value(p, "tabbed_pause"))
+        set_value(p, "tabbed_pause", "0")
+        self.assertEqual(open(p).read(), "tabbed_pause=0\n")
+        open(p, "w", newline="").write("# note\r\nupdate_check=0\r\ntabbed_pause=1\r\n")
+        set_value(p, "tabbed_pause", "0"); set_value(p, "other", "x")
+        self.assertEqual(open(p, newline="").read(), "# note\r\nupdate_check=0\r\ntabbed_pause=0\r\nother=x\r\n")
+        self.assertEqual(get_value(p, "tabbed_pause"), "0")
 
     def test_serials_and_wrong_game(self):
         tree = {"LEVELS/HAVANA.LEV": b"h" * 3000, "SYSTEM.CNF": b"BOOT = cdrom:\\SLUS_013.18;1\r\n"}

@@ -148,6 +148,8 @@ file; a missing one falls back to plain text:
 * **Steps**: games, then a first-time bake page (runs `BAKE_D1_CARS` and streams its output; **Bake now** or
   **Skip**; Cancel stops it), then a finished page with a "Start JERICHO when I click Finish" box
   (launches `JERICHO.exe` / `JERICHO_dev.exe` beside the folder if found).
+  A second box picks the updated (tabbed) or original pause menu; on Finish it writes
+  `tabbed_pause=1|0` to `JERICHO/CONFIG/jericho.ini`, the key the in-game JERICHO Settings toggle uses.
 * **Details** pane (hidden until asked, or until something fails) lists every action
   with its command-line equivalent. Progress bar and Cancel at the bottom; work runs
   on a background thread and Cancel keeps nothing half-written.

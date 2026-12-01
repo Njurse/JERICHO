@@ -22,6 +22,7 @@ from tkinter import filedialog, messagebox
 from . import __version__
 from .errors import SetupError
 from .folderimport import import_folder
+from .iniedit import get_value, set_value
 from .install import add_image
 from .profiles import BY_ID
 from .store import default_games_dir, find_repo_root, load_game, publish_game, verify_game
@@ -187,6 +188,8 @@ def make_app(repo_root, games_dir):
             ctk.CTkLabel(f, text="Point JERICHO at the Driver games you own. Everything stays on this computer.\n"
                                  "Each game is optional: set up what you have and come back for the rest any time.",
                          font=self.f_body, text_color=MU, justify="center").pack(pady=8)
+            ctk.CTkLabel(f, text="Tip: if JERICHO is inside an existing REDRIVER2 folder, download it fresh into a new folder.",
+                         font=self.f_small, text_color="#e8c14a").pack(pady=(0, 6))
             self.skip = ctk.BooleanVar(value=False)
             ctk.CTkCheckBox(f, text="Skip this screen next time", variable=self.skip, font=self.f_small, text_color=MU,
                             fg_color=AC, hover_color=AC_DK, checkmark_color=INK, border_color=LINE).pack(pady=4)
@@ -448,7 +451,11 @@ def make_app(repo_root, games_dir):
             self.launch = ctk.BooleanVar(value=True)
             self.launch_cb = ctk.CTkCheckBox(f, text="Start JERICHO when I click Finish", variable=self.launch, font=self.f_body, text_color=TX,
                                              fg_color=AC, hover_color=AC_DK, checkmark_color=INK, border_color=LINE)
-            self.launch_cb.pack(pady=18)
+            self.launch_cb.pack(pady=(18, 6))
+            self.tabbed = ctk.BooleanVar(value=True)
+            self.tabbed_cb = ctk.CTkCheckBox(f, text="Use the updated (tabbed) pause menu  -  untick for the original", variable=self.tabbed,
+                                             font=self.f_body, text_color=TX, fg_color=AC, hover_color=AC_DK, checkmark_color=INK, border_color=LINE)
+            self.tabbed_cb.pack(pady=6)
 
         def refresh_done_page(self):
             ready = [p.title for p in PROFILES if load_game(self.games, p.id)]
@@ -458,6 +465,8 @@ def make_app(repo_root, games_dir):
                 msg += "\nNot set up (optional): %s. Run setup again any time." % ", ".join(todo)
             msg += "\nBake: %s." % {"ok": "done", "failed": "did not finish (run BAKE_D1_CARS later)", "skipped": "partly skipped"}.get(self.baked, "skipped for now (run BAKE_D1_CARS when you like)")
             self.done_text.configure(text=msg)
+            cur = get_value(self.jericho_ini(), "tabbed_pause")      # keep an earlier choice; unset = the updated menu
+            self.tabbed.set(cur not in ("0", "false", "off", "no"))
             exe = find_game_exe(self.repo)
             if exe:
                 self.launch_cb.configure(state="normal")
@@ -465,7 +474,15 @@ def make_app(repo_root, games_dir):
                 self.launch.set(False)
                 self.launch_cb.configure(state="disabled", text="Start JERICHO (JERICHO.exe was not found beside this folder)")
 
+        def jericho_ini(self):
+            return os.path.join(self.repo or "", "JERICHO", "CONFIG", "jericho.ini")
+
         def finish(self):
+            if self.repo:                      # the same key as Pause > JERICHO > JERICHO Settings > Tabbed pause menu
+                try:
+                    set_value(self.jericho_ini(), "tabbed_pause", "1" if self.tabbed.get() else "0")
+                except OSError as e:
+                    messagebox.showerror("JERICHO setup", "Could not save the pause menu choice (%s). You can change it in-game under JERICHO Settings." % (e.strerror or e))
             exe = find_game_exe(self.repo)
             if self.launch.get() and exe:
                 try:

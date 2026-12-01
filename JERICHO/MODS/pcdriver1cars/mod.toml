@@ -1,0 +1,12 @@
+id = "pcdriver1cars"
+name = "Driver 1 PC Cars"
+version = "0.1.0"
+# the JERICHO interface (SDK) this mod is built against
+interface = 3
+author = "JERICHO"
+description = "The Driver 1 PC cars as three BAKE car banks: PCD1A and PCD1B (the 17 player cars) and PCD1C (nine civilian cars with five paint colours each, plus the black and white cop). Enable and pick the bank with CITY in Take a Ride (carhacks registers it on its own)."
+# Data-only vehicle pack: installed under MODS/ with banks/, never compiled or loaded as a DLL.
+runtime = "data"
+dependencies = ["carhacks"]
+# packbanks (carhacks) registers the banks only when this mod is enabled.
+default-enabled = false

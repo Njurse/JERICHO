@@ -117,3 +117,10 @@ JERICHO/CONFIG/rebake.result
 src_rebuild/bin/*/JERICHO/CONFIG/rebake.result
 # game data extracted by jericho_setup.py: the player's own discs, never committed
 /GAMES/
+
+# Driver 1 PC Cars: the banks are baked from the player's own install (retail art), never committed
+/JERICHO/MODS/pcdriver1cars/banks/
+# custom frontend: working files stay local
+/JERICHO/CORE/custom_frontend/wip/
+/JERICHO/CORE/custom_frontend/*.pdn
+/JERICHO/CORE/custom_frontend/logo.jpg
