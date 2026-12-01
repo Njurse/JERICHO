@@ -8,33 +8,35 @@ is in [changelog.txt](changelog.txt).
 
 ## v0.14.2
 
-0.14.2 brings a setup wizard that installs your games for you, Driver 1 PC cars, a tabbed pause menu and replaceable menu art.
+0.14.2 adds a setup wizard, Driver 1 PC cars and multiplayer fixes.
 
-- **Setup wizard:** extracts your discs and bakes the cars.
-- **Driver 1 PC cars:** the Miami cars in three banks.
-- **Tabbed pause menu:** Game, Audio, Tools, JERICHO.
-- **Custom menu art:** drop in a BMP for menus, splash, loading.
-- **Alleycat 0.6.2:** five skill levels, smarter driving.
-- **Host Game round rules:** respawn, car swap, leave car.
+- **Setup wizard** installs your games
+- **Driver 1 PC cars** in three banks
+- **Multiplayer fixes:** round rules,
+  car swap, no pick ping-pong
+- **Tabbed pause menu**, with settings
+- **Custom menu, splash, loading art**
+- **Fixes:** peds, minimap, gamepad
 
 ### Setup wizard
 
 - **SETUP_JERICHO** (next to the exe) reads Driver, Driver 2 and Euro Demo 43 discs (.cue/.bin/.iso) or an existing folder, extracts levels, sound and music into `GAMES/<GAME>/` with a checksum list, and offers the first car bake with live output. A finished page has a "start JERICHO" box.
 - **The game offers it itself:** with no game files found, or the old folder layout, JERICHO asks to run the wizard (Run / Later / Don't remind me).
 - A new folder, not inside a REDRIVER2 install, is recommended. Folders from earlier 0.14 builds use the old layout: delete and add them again.
+- The finished page lets you choose the updated tabbed pause menu or the original one (the `tabbed_pause` setting in `JERICHO/CONFIG/jericho.ini`).
 - Driver (PC) is optional and never auto-detected. The wizard has new art, and runs on Linux with a text fallback.
 
 ### Driver 1 PC cars
 
-- **Driver 1 PC Cars** (mod, needs carhacks) adds the PC game's Miami cars: PCD1A (hero Buick and the player cars), PCD1B, PCD1C (civilian cars in five paints, plus the cop car). Pick the city on the Take a Ride car screen.
+- **Driver 1 PC Cars** (mod, needs carhacks) adds the PC game's Miami cars: PC CARS 1 (hero Buick and the player cars), PC CARS 2, PC TRAFFIC (civilian cars in five paints, plus the cop car). Pick the city on the Take a Ride car screen.
 - The cars are built from your own Driver PC install, read-only. No retail art ships. The bake handles the 16-colour squeeze, with new portraits for every city and damage meshes.
 - The baked Driver 1 cars get stricter denting: glass and decals no longer turn black, and roofs keep their clean art in a hit.
 
 ### Menus
 
-- **Tabbed pause menu:** Game, Audio, Tools and JERICHO tabs; Left/Right or L1/R1 switch tab. JERICHO Settings can turn it off for the classic list, and holds the update-check switch. JERICHO Addons sits just above Exit.
+- **Tabbed pause menu:** Game, Audio, Tools and JERICHO tabs; L1/R1 on a controller (the L2/R2 keys on the keyboard, A and D in the shipped config) switch tab, and Left/Right stay inside the tab. JERICHO Settings can turn it off for the classic list, and holds the update-check switch. JERICHO Addons sits just above Exit.
 - **Custom backgrounds:** put femenu, cityback, carback, splash1n, feload or a city's loading screen in `JERICHO/CORE/custom_frontend/` as BMP or TGA. Two tools match the 16-colour palette. See docs/CUSTOM_FRONTEND.md.
-- Host Game > Round Settings has Respawn, Car swap and Leave car rows per mode.
+- **Multiplayer:** Host Game > Round Settings has Respawn, Car swap and Leave car rows per mode.
 
 ### Cars
 
@@ -42,11 +44,6 @@ is in [changelog.txt](changelog.txt).
 - A Driver 1 pick no longer rides as another import of the same model number.
 - Each city name has one row, so a bank is no longer offered twice, and a row that changes owner drops the previous car list.
 - Unchanged car picks no longer ping-pong between machines.
-
-### Alleycat 0.6.2
-
-- Five Skill steps, Novice to Inhuman. A world-anchored planner prefers the middle of the road, with lane preference, wheel-angle steering and corner speed by turn radius.
-- Dodging is car-aware: from a gentle veer to a sharp swerve, squeezing through traffic when chased. No more reversing into walls. New "Drive to" destination.
 
 ### Fixes and engine
 

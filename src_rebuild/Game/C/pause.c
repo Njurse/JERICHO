@@ -4,6 +4,10 @@
 #include "jer_events.h"	// JERICHO-HOOK: event argument structs
 #include "jer_pause_menu.h"	// JERICHO-HOOK: module pause menus
 #include "jer_config.h"	// JERICHO-HOOK: "tabbed_pause" setting
+#ifndef PSX
+#include <SDL.h>
+#include "PsyX/PsyX_public.h"
+#endif
 #include "system.h"
 #include "mission.h"
 #include "overlay.h"
@@ -1014,7 +1018,8 @@ static MENU_HEADER* JerPauseFilteredMenu(MENU_HEADER* menu)
  * The tabs are built from the same flat root JerPauseRootOr() produces, by sorting its
  * rows (JerPauseTabOf), so every row keeps its handler and whatever a module promoted
  * to the root still shows up -- anything unrecognised lands on "Game". The strip is
- * itself a row: Up from the first item focuses it and Left/Right (or L1/R1 anywhere)
+ * itself a row: Up from the first item focuses it and L1/R1 on a pad (the keys bound to
+ * L2/R2 on the keyboard), anywhere,
  * switch tab, so it needs no extra keys. Sub-menus, the Addons container and the
  * direct-open path behave as before, one level below the tab.
  *
@@ -1794,6 +1799,29 @@ static MENU_HEADER* JerPauseBuildTabs(MENU_HEADER* flat)
 	return &gJerTabHdr[0];
 }
 
+/* Which way a tab-switch press goes: -1, +1 or 0. On a controller it is L1 (back) and R1
+ * (forward). On the keyboard it is the keys bound to L2 / R2 (A / D in the shipped data/config.ini;
+ * Left / Right Ctrl are the built-in fallback): the keys bound to L1 / R1 (the Shift keys) do not switch tab, nor do a pad's
+ * L2 / R2 triggers. Left/Right never switch tab; they move inside the tab. */
+static int JerPauseTabKey(int paddata)
+{
+#ifndef PSX
+	const Uint8* keys = SDL_GetKeyboardState(NULL);
+	int kL1 = keys[g_cfg_keyboardMapping.kc_l1];
+	int kR1 = keys[g_cfg_keyboardMapping.kc_r1];
+	int kL2 = keys[g_cfg_keyboardMapping.kc_l2];
+	int kR2 = keys[g_cfg_keyboardMapping.kc_r2];
+
+	if ((paddata & MPAD_R1) && !kR1) return 1;
+	if ((paddata & MPAD_L1) && !kL1) return -1;
+	if ((paddata & MPAD_R2) && kR2) return 1;
+	if ((paddata & MPAD_L2) && kL2) return -1;
+	return 0;
+#else
+	return (paddata & MPAD_R1) ? 1 : (paddata & MPAD_L1) ? -1 : 0;
+#endif
+}
+
 static void JerPauseTabSwitch(int dir)
 {
 	gJerTabCur = (gJerTabCur + dir + gJerTabCount) % gJerTabCount;
@@ -2407,24 +2435,21 @@ void ControlMenu(void)
 	}
 #endif
 
-	// JERICHO: tabbed root. L1/R1 switch tab anywhere; Up from the first row focuses
-	// the tab strip, where Left/Right/Cross switch tab and Down returns to the rows.
+	// JERICHO: tabbed root. L1/R1 on a pad, the L2/R2 keys on the keyboard, switch tab
+	// anywhere (JerPauseTabKey). Up from the first row focuses the tab strip, where
+	// Down (or Up) returns to the rows. Left/Right stay inside the tab.
 	if (JerPauseTabsShown())
 	{
-		if (paddata & (MPAD_L1 | MPAD_R1))
+		int tabDir = JerPauseTabKey(paddata);
+
+		if (tabDir != 0)
 		{
-			JerPauseTabSwitch((paddata & MPAD_R1) ? 1 : -1);
+			JerPauseTabSwitch(tabDir);
 			return;
 		}
 
 		if (gJerTabFocus)
 		{
-			if (paddata & (MPAD_D_LEFT | MPAD_D_RIGHT | MPAD_CROSS))
-			{
-				JerPauseTabSwitch((paddata & MPAD_D_LEFT) ? -1 : 1);
-				return;
-			}
-
 			if (paddata & (MPAD_D_UP | MPAD_D_DOWN))
 			{
 				gJerTabFocus = 0;
@@ -2440,11 +2465,6 @@ void ControlMenu(void)
 		else if ((paddata & MPAD_D_UP) && ActiveMenuItem == 0)
 		{
 			gJerTabFocus = 1;
-			return;
-		}
-		else if ((paddata & (MPAD_D_LEFT | MPAD_D_RIGHT)) && !(pItem->Type & PAUSE_TYPE_DIRFUNC))
-		{
-			JerPauseTabSwitch((paddata & MPAD_D_LEFT) ? -1 : 1);
 			return;
 		}
 	}

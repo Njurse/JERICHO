@@ -4,16 +4,16 @@ Three car banks built from the cars inside the Driver 1 PC level files (Miami):
 
 | bank | slots (CAR 1, 2, ...) |
 |---|---|
-| PCD1A | PLAYERCAR 1-12 (1 is the hero Buick) |
-| PCD1B | PLAYERCAR 13, 14, 15, 17, 18 |
-| PCD1C | CIVCAR 1-9 (five paint colours each), then the cop car |
+| PC CARS 1 | PLAYERCAR 1-12 (1 is the hero Buick) |
+| PC CARS 2 | PLAYERCAR 13, 14, 15, 17, 18 |
+| PC TRAFFIC | CIVCAR 1-9 (five paint colours each), then the cop car |
 
 ## Play them
 
 1. Mods menu: enable **Driver 1 PC Cars** (needs carhacks).
-2. Take a Ride -> on the car screen set **CITY** to PCD1A / PCD1B / PCD1C, pick a **CAR**, Ride.
+2. Take a Ride -> on the car screen set **CITY** to PC CARS 1 / PC CARS 2 / PC TRAFFIC, pick a **CAR**, Ride.
 
-Or from the repo: run `banks\pcd1a\playtest.bat` (and `pcd1b`, `pcd1c`) - it registers the bank and
+Or from the repo: run `banks\pccars1\playtest.bat` (and `pccars2`, `pctraffic`) - it registers the bank and
 launches Take a Ride with the car you pick.
 
 ## Rebuild
