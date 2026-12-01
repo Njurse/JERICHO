@@ -24,7 +24,7 @@ converting game formats (the bake and mods still do that); network access.
 | Question | Decision | Why |
 |---|---|---|
 | Language | **Python 3 standard library only** for the core | The bake tooling is already Python; `BAKE_D1_CARS` already finds Python and installs Pillow. No new toolchain. Works on 3.8+ (the dev VM is 3.10). |
-| GUI toolkit | **tkinter/ttk**, a thin layer over the same core | Ships with python.org's Windows installer, no dependency. Pillow (already required by the bake) is used only to show the JPG/WebP box art and header. Rejected: PyQt (large dependency, licensing), Electron/.NET (second toolchain), in-game menu (cannot extract before the game has data). |
+| GUI toolkit | **CustomTkinter** (tkinter underneath), a thin layer over the same core | Modern dark, rounded widgets and automatic DPI scaling for one small pip package, installed on first run the way the bake installs Pillow; it needs Pillow, which the bake already requires. Plain tkinter looked dated; PySide6/Qt is a ~200 MB download; Electron/.NET is a second toolchain; an in-game menu cannot extract before the game has data. |
 | CLI parity | Every GUI action is a CLI subcommand; the GUI shows the equivalent command | One code path, scriptable, testable without a display. |
 | Disc reading | Own ISO 9660 reader (about 200 lines) | PS1 discs are plain ISO 9660, so no 7-Zip/xorriso dependency. Reads 2048 (`.iso`), 2352 (`.bin`) and 2336 sectors, and cue sheets with several tracks. |
 | Where games live | `GAMES/<DRIVER|DRIVER2|EURO43|DRIVERPC>/` beside `JERICHO/` | One obvious folder users can back up, move or delete. |
@@ -109,7 +109,7 @@ disc in the Driver 2 card, and a disc added under the wrong game is refused with
 3. `game.json` records `setup_version`, so a future tool can say "this install
    predates music extraction, run `add --force`" instead of silently lacking assets.
 
-## The window (tkinter)
+## The window (CustomTkinter)
 
 Graphite background, teal for identity, buttons and progress, white for headings,
 condensed uppercase headings (Bahnschrift Condensed where Windows has it) over the
@@ -131,8 +131,10 @@ file; a missing one falls back to plain text:
   on a background thread and Cancel keeps nothing half-written.
 * Pillow shows JPG/WebP pictures; the window runs the bake's `require_deps.py` once to
   install it. Without Pillow only PNG/GIF pictures show.
-* No tkinter: a one-line explanation, then the same job in the text prompt (`--text`
-  forces it).
+* No tkinter or customtkinter (install fails): a one-line explanation, then the same job in
+  the text prompt (`--text` forces it).
+* Layout fits any window: game cards sit in a scrolling list, and the window is sized to the
+  screen (scaling-aware) so nothing is cut off.
 * The game should launch the wizard itself when it finds no game data (not built yet).
 * A Driver (PC) card is not built: the PC release has no PlayStation serial and its
   file layout is not known to this tool yet. `driverpc.webp` boxart is already in place.

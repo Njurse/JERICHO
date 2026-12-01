@@ -165,6 +165,21 @@ def _is_link(p):
     return False
 
 
+def _enable_mod(repo_root, mod_id):
+    """Switch a data mod on in CONFIG/modlist.ini unless the player already
+    has a line for it (their choice wins)."""
+    for base in (os.path.join(repo_root, "JERICHO", "CONFIG"),
+                 os.path.join(repo_root, "src_rebuild", "bin", "Release_dev", "JERICHO", "CONFIG")):
+        ini = os.path.join(base, "modlist.ini")
+        if not os.path.isfile(ini):
+            continue
+        text = open(ini, encoding="utf-8", errors="replace").read()
+        if any(l.split("=")[0].strip() == mod_id for l in text.splitlines() if "=" in l):
+            continue
+        with open(ini, "a", encoding="utf-8") as fh:
+            fh.write(("" if text.endswith("\n") else "\n") + "%s = 1\n" % mod_id)
+
+
 def publish_game(games_dir, game, repo_root, mode="auto"):
     """Make DRIVER/ (or DRIVER2/, EURO43/) beside the exe show this game, so
     BAKE_D1_CARS and the game work unchanged. Never touches a folder the user
@@ -172,6 +187,8 @@ def publish_game(games_dir, game, repo_root, mode="auto"):
     prof = BY_ID.get(game["profile"])
     if not prof:
         raise SetupError("unknown game profile \"%s\"." % game["profile"], "game.json was edited.", "run setup again.")
+    if prof.id == "driverpc":
+        _enable_mod(repo_root, "pcdriver1cars")
     if not prof.legacy_dir:
         return "skipped"
     src = game_root_dir(games_dir, game)
