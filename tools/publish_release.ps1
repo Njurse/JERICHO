@@ -298,6 +298,20 @@ function New-Package {
         }
         Copy-Item (Join-Path $RepoRoot 'tools\d1city_register.py') $stage -Force
 
+        # The game-setup wizard: launcher, python package and its pictures, at the
+        # package root so a player can double-click SETUP_JERICHO.bat. The game offers
+        # to run it when no game data is found (main.c).
+        foreach ($wz in 'SETUP_JERICHO.bat', 'SETUP_JERICHO.sh', 'jericho_setup.py') {
+            Copy-Item (Join-Path $RepoRoot $wz) $stage -Force
+        }
+        $wzPkg = Join-Path $stage 'tools\jericho_setup'
+        New-Item -ItemType Directory -Force -Path $wzPkg | Out-Null
+        Copy-Item (Join-Path $RepoRoot 'tools\jericho_setup\*.py') $wzPkg -Force
+        $wzArt = Join-Path $stage 'JERICHO\CORE\wizard'
+        New-Item -ItemType Directory -Force -Path $wzArt | Out-Null
+        Copy-Item (Join-Path $RepoRoot 'JERICHO\CORE\wizard\*') $wzArt -Recurse -Force
+        Remove-Item (Join-Path $wzArt 'originals') -Recurse -Force -ErrorAction SilentlyContinue
+
         # The store helper and the config merger, both at the package root.
         Copy-Item (Join-Path $RepoRoot 'JERICHO\CORE\modstore\modstore.bat') $stage -Force
         Copy-Item (Join-Path $RepoRoot 'JERICHO\CORE\modstore\modstore.sh') $stage -Force
