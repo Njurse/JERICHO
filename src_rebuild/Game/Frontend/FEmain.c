@@ -1440,6 +1440,8 @@ void LoadBackgroundFile(char* name)
 
 	iTpage = 11;
 
+	jer_menu_bg_select(name);	// JERICHO: pick the matching custom background
+
 	mainScreenLoaded = (strcmp(name, "DATA\\GFX.RAW") == 0);
 
 	rect.w = 64;

@@ -10,6 +10,7 @@
 #include "pres.h"
 #include "main.h"
 #include "cutscene.h"
+#include "jer_menu_bg.h"	// JERICHO: custom loading screens
 
 DRAWENV load_draw = { 0 };
 DISPENV load_disp = { 0 };
@@ -150,6 +151,7 @@ void ShowLoadingScreen(char *screen_name, int effect, int loading_steps)
 	SPRT prims[4];
 	POLY_FT3 nulls[4];
 	int fade_step;
+	unsigned int customArt = 0;
 
 	if (effect == 1) 
 		SetDispMask(0);
@@ -179,6 +181,11 @@ void ShowLoadingScreen(char *screen_name, int effect, int loading_steps)
 	LoadImage(&dest, (u_long*)&_other_buffer[544]);
 
 	DrawSync(0);
+
+	// JERICHO: a custom loading screen (custom_frontend/feload.bmp, loadchic.bmp ...)
+	// replaces the stock sprites. The stock image is 320 px wide in this 320x512 draw
+	// environment, so the whole picture is stretched over it.
+	customArt = jer_menu_bg_art(screen_name);
 
 	done = 0;
 	
@@ -280,6 +287,11 @@ void ShowLoadingScreen(char *screen_name, int effect, int loading_steps)
 			prims[j].b0 = fade;
 		}
 
+		if (customArt != 0)
+		{
+			jer_texture_draw_now(customArt, 0, 0, 320, 512, fade);
+		}
+		else
 		for (j = 0; j < 4; j++)
 		{
 			DrawPrim(&nulls[j]);

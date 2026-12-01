@@ -52,6 +52,7 @@
 #include "JERICHO/include/jericho.h"
 #include "JERICHO/include/jer_texture.h"
 #include "jer_texture_internal.h"
+#include "jer_menu_bg.h"
 #include "PsyX/PsyX_render.h"
 
 #include <stdlib.h>
@@ -318,6 +319,164 @@ static JER_TEXTURE jerTexStore(const char* path, int target, const char* key,
 	return JER_TEX_HANDLE(slot, s->generation);
 }
 
+// ---------------------------------------------------------------------------
+// BMP and TGA reading
+// ---------------------------------------------------------------------------
+//
+// A .bmp is read here, so art can be authored and tested in any paint program: an
+// uncompressed Windows BMP of 1, 4, 8, 24 or 32 bits (palette BMPs - the frontend art
+// is 4-bit - are expanded to RGBA), bottom-up or top-down. Anything else (RLE, bitfield
+// or OS/2 headers, absurd sizes, a truncated file) is refused with a log line rather
+// than decoded wrongly. The result is the same as LoadTGAImage's: top row first, RGB
+// order, bpp 24 or 32.
+
+#define JER_BMP_MAX_DIM	8192
+
+static unsigned int jerBmpU32(const u_char* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((unsigned int)p[3] << 24); }
+static unsigned int jerBmpU16(const u_char* p) { return p[0] | (p[1] << 8); }
+
+static int jerTexHasExt(const char* path, const char* ext)
+{
+	size_t n = strlen(path), e = strlen(ext);
+
+	return n >= e && _stricmp(path + n - e, ext) == 0;
+}
+
+static int jerTexLoadBMP(const char* path, u_char** data, int* width, int* height, int* bpp)
+{
+	FILE* fp = fopen(path, "rb");
+	u_char* f;
+	long size;
+	unsigned int off, hdr, planes, bits, comp, ncol, rowBytes, x, y;
+	int w, h, topDown;
+	u_char pal[256][4];
+	u_char* out;
+
+	if (fp == NULL)
+		return 0;
+
+	fseek(fp, 0, SEEK_END);
+	size = ftell(fp);
+	fseek(fp, 0, SEEK_SET);
+
+	if (size < 54 || size > 64 * 1024 * 1024 || (f = (u_char*)malloc((size_t)size)) == NULL)
+	{
+		fclose(fp);
+		return 0;
+	}
+
+	if (fread(f, 1, (size_t)size, fp) != (size_t)size)
+	{
+		fclose(fp);
+		free(f);
+		return 0;
+	}
+	fclose(fp);
+
+	off = jerBmpU32(f + 10);
+	hdr = jerBmpU32(f + 14);
+	w = (int)jerBmpU32(f + 18);
+	h = (int)jerBmpU32(f + 22);
+	planes = jerBmpU16(f + 26);
+	bits = jerBmpU16(f + 28);
+	comp = jerBmpU32(f + 30);
+	ncol = jerBmpU32(f + 46);
+
+	topDown = h < 0;
+	if (topDown)
+		h = -h;
+
+	if (f[0] != 'B' || f[1] != 'M' || hdr < 40 || planes != 1 || comp != 0 ||
+		w < 1 || h < 1 || w > JER_BMP_MAX_DIM || h > JER_BMP_MAX_DIM ||
+		(bits != 1 && bits != 4 && bits != 8 && bits != 24 && bits != 32))
+	{
+		jer_log("jer_texture: %s: need an uncompressed 1/4/8/24/32-bit Windows BMP\n", path);
+		free(f);
+		return 0;
+	}
+
+	memset(pal, 0, sizeof(pal));
+
+	if (bits <= 8)
+	{
+		unsigned int i, n = 1u << bits;
+
+		if (ncol != 0 && ncol < n)
+			n = ncol;
+
+		if ((size_t)14 + hdr + (size_t)n * 4 > (size_t)size)
+		{
+			jer_log("jer_texture: %s: truncated palette\n", path);
+			free(f);
+			return 0;
+		}
+
+		for (i = 0; i < n; i++)
+			memcpy(pal[i], f + 14 + hdr + i * 4, 4);	// B, G, R, unused
+	}
+
+	rowBytes = (((unsigned int)w * bits + 31) / 32) * 4;
+
+	if ((unsigned long long)off + (unsigned long long)rowBytes * h > (unsigned long long)size)
+	{
+		jer_log("jer_texture: %s: truncated pixel data\n", path);
+		free(f);
+		return 0;
+	}
+
+	out = (u_char*)malloc((size_t)w * h * 4);
+
+	if (out == NULL)
+	{
+		free(f);
+		return 0;
+	}
+
+	for (y = 0; y < (unsigned int)h; y++)
+	{
+		const u_char* row = f + off + (size_t)rowBytes * (topDown ? y : (unsigned int)h - 1 - y);
+		u_char* dst = out + (size_t)y * w * 4;
+
+		for (x = 0; x < (unsigned int)w; x++, dst += 4)
+		{
+			const u_char* c;
+
+			if (bits == 24 || bits == 32)
+			{
+				c = row + x * (bits / 8);
+				dst[0] = c[2]; dst[1] = c[1]; dst[2] = c[0];
+				dst[3] = 255;	// a BMP's 4th byte is rarely a real alpha: stay opaque
+			}
+			else
+			{
+				unsigned int idx = (bits == 8) ? row[x]
+					: (bits == 4) ? ((x & 1) ? (row[x >> 1] & 15) : (row[x >> 1] >> 4))
+					: ((row[x >> 3] >> (7 - (x & 7))) & 1);
+
+				dst[0] = pal[idx][2]; dst[1] = pal[idx][1]; dst[2] = pal[idx][0];
+				dst[3] = 255;
+			}
+		}
+	}
+
+	free(f);
+
+	*data = out;
+	*width = w;
+	*height = h;
+	*bpp = 32;
+	return 1;
+}
+
+// One reader for every file the engine draws: .bmp here, anything else as a TGA.
+static bool jerTexReadImage(const char* path, u_char** data, int& w, int& h, int& bpp)
+{
+	if (jerTexHasExt(path, ".bmp"))
+		return jerTexLoadBMP(path, data, &w, &h, &bpp) != 0;
+
+	return LoadTGAImage(path, data, w, h, bpp);
+}
+
 // 24-bit TGA -> RGBA, with a fully opaque alpha. An opaque image (a menu background, a
 // photo dropped in as an icon) has no alpha channel to lose. Returns a malloc'd buffer.
 static u_char* jerTexExpand24(const u_char* rgb, int w, int h)
@@ -493,7 +652,7 @@ JER_TEXTURE jer_texture_load_path(const char* path, int target)
 		return jerTexStore(fixed, JER_TEX_TARGET_PAGE, key, w, h, 0, tp, cl, uv);
 	}
 
-	if (!LoadTGAImage(fixed, &data, w, h, bpp) || data == NULL)
+	if (!jerTexReadImage(fixed, &data, w, h, bpp) || data == NULL)
 	{
 		jer_log("jer_texture: cannot read %s\n", fixed);
 		if (data != NULL)
@@ -512,7 +671,7 @@ JER_TEXTURE jer_texture_load_path(const char* path, int target)
 
 	if (bpp != 32)
 	{
-		jer_log("jer_texture: %s is %d-bit, need a 24- or 32-bit TGA\n", fixed, bpp);
+		jer_log("jer_texture: %s is %d-bit, need a 24- or 32-bit TGA, or a BMP\n", fixed, bpp);
 		free(data);
 		return JER_TEX_NONE;
 	}
@@ -601,7 +760,7 @@ int jer_texture_reload(JER_TEXTURE tex)
 	if (s->target == JER_TEX_TARGET_PAGE)
 		return jer_texture_psx_reload(s->path, s->tpage, s->clut);
 
-	if (!LoadTGAImage(s->path, &data, w, h, bpp) || data == NULL)
+	if (!jerTexReadImage(s->path, &data, w, h, bpp) || data == NULL)
 	{
 		if (data != NULL)
 			free(data);
@@ -994,4 +1153,44 @@ void jer_texture_draw_screen(JER_TEXTURE tex, int x, int y, int w, int h, int ot
 
 		current->primptr = base + sizeof(POLY_FT4) + 2 * sizeof(DR_PSYX_TEX);
 	}
+}
+
+// Draw `tex` over a rectangle RIGHT NOW, with no ordering table of the caller's: the
+// splash and loading screens run outside the frontend's frame loop (no `current`), so
+// this builds its own one-entry table, draws it and returns. `shade` is the 0..128
+// brightness the stock sprites fade with (128 = the image as authored).
+void jer_texture_draw_now(unsigned int tex, int x, int y, int w, int h, int shade)
+{
+	static POLY_FT4 poly;
+	static DR_PSYX_TEX dtex, drst;
+	OTTYPE ot;
+	JER_TEX_SLOT* s = jerTexSlot(tex, NULL);
+	short x1 = (short)(x + w), y1 = (short)(y + h);
+
+	if (s == NULL || s->target != JER_TEX_TARGET_IMAGE)
+		return;
+
+	if (shade < 0) shade = 0;
+	if (shade > 128) shade = 128;
+
+	setPolyFT4(&poly);
+	setSemiTrans(&poly, 0);
+	setRGB0(&poly, shade, shade, shade);
+	setXY4(&poly, (short)x, (short)y, x1, (short)y, (short)x, y1, x1, y1);
+	poly.u0 = s->u0; poly.v0 = s->v0;
+	poly.u1 = s->u1; poly.v1 = s->v1;
+	poly.u2 = s->u2; poly.v2 = s->v2;
+	poly.u3 = s->u3; poly.v3 = s->v3;
+	poly.tpage = 0;
+	poly.clut = 0;
+
+	SetPsyXTexture(&dtex, s->glTexture, 255, 255);
+	SetPsyXTexture(&drst, 0, 0, 0);
+
+	ClearOTagR((u_long*)&ot, 1);
+	addPrim(&ot, &drst);		// reverse parse order, as in jer_texture_draw_screen
+	addPrim(&ot, &poly);
+	addPrim(&ot, &dtex);
+	DrawOTag((u_long*)&ot);
+	DrawSync(0);
 }
