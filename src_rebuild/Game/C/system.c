@@ -309,6 +309,20 @@ static void JerCitySetRow(int city, const char* name, const char* levFile, const
 	if (slot < 0 || slot >= CITY_CUSTOM_MAX)
 		return;
 
+	/* A row that changes owner must not keep the previous bank's car list: the frontend
+	 * tables are indexed by city, and carhacks only fills a row whose list is empty
+	 * (chkFillCarTableFromImport), so a stale one would be offered under the new name. */
+	if (LevelNames[city] != NULL &&
+		(name == NULL || levFile == NULL || name[0] == 0 || levFile[0] == 0 ||
+		 strcmp(LevelNames[city], name) != 0))
+	{
+		extern int CarAvailability[CITY_COUNT][10];
+		extern char carNumLookup[CITY_COUNT][10];
+
+		memset(CarAvailability[city], 0, sizeof(CarAvailability[city]));
+		memset(carNumLookup[city], 0, sizeof(carNumLookup[city]));
+	}
+
 	if (name == NULL || levFile == NULL || name[0] == 0 || levFile[0] == 0)
 	{
 		LevelNames[city] = NULL;
@@ -359,6 +373,30 @@ static int JerRegisterCitySlot(int slot, const char* name, const char* levFile, 
 	{
 		JerCitySetRow(city, NULL, NULL, NULL);
 		return -1;
+	}
+
+	/* ONE NAME, ONE ROW. A cities.ini row is authoritative for its own index, so when it
+	 * names a bank a module (carhacks' pack scan, Beta Miami) already registered under a
+	 * row of its own - a playtest.bat's "city_N = HALLGRTH" beside the Hallgarth mod - the
+	 * two rows both stayed, and the car screen offered that bank's cars twice. The ini row
+	 * wins and the module's copy is dropped; the module re-offers it by name, finds this
+	 * row, and keeps it. */
+	{
+		int k;
+
+		for (k = 0; k < CITY_CUSTOM_MAX; k++)
+		{
+			int other = JER_CITY_STOCK_COUNT + k;
+
+			if (k == slot || LevelNames[other] == NULL || !JerCityModuleOwned[k] ||
+				strcmp(LevelNames[other], name) != 0)
+				continue;
+
+			printInfo("city registry: %s was registered twice (cities %d and %d) - keeping city %d\n",
+				name, other, city, city);
+			JerCitySetRow(other, NULL, NULL, NULL);
+			JerCityModuleOwned[k] = 0;
+		}
 	}
 
 	JerCitySetRow(city, name, levFile, lcfFile);
