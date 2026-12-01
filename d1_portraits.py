@@ -116,6 +116,55 @@ def miami_source_pages(carhacks, bake, portrait):
     return pages
 
 
+MODEL_FILE = re.compile(r"^MODEL_(\d+)\.(png|tga|bmp|raw)$", re.IGNORECASE)
+
+
+def model_pages(carhacks, city, portrait):
+    """``{model: page}`` from ``assets/portraits/<CITY>/portraits/MODEL_<m>.<ext>``.
+
+    ``m`` is the baked Driver 2 model number (the number the car has in the game's
+    car list; assets/README.md lists them per city), so no source-slot arithmetic is
+    involved. A city with no folder, or no such files, gives no pages."""
+    src = os.path.join(carhacks, "assets", "portraits", city, "portraits")
+    if not os.path.isdir(src):
+        return {}
+    pages = {}
+    for name in sorted(os.listdir(src)):
+        match = MODEL_FILE.match(name)
+        if not match:
+            continue
+        model = int(match.group(1))
+        if model >= 13:
+            raise portrait.PortraitError("%s: a city has models 0..12" % name)
+        pages[model] = load_page(os.path.join(src, name), portrait)
+    return pages
+
+
+def pack_all(carhacks, out):
+    """Encode every city's authored portraits into ``<out>/<CITY>.RAW``.
+
+    MIAMI also keeps its older MCARS.RAW_<n>.RAW.png files; a MODEL_<m> file for the
+    same model wins. Returns ``{city: (path, {model: page})}`` for cities that had
+    pictures."""
+    bake, bankjson, portrait = _load_tools(carhacks)
+    root = os.path.join(carhacks, "assets", "portraits")
+    done = {}
+    if not os.path.isdir(root):
+        return done
+    for city in sorted(os.listdir(root)):
+        if city == "CARHACKS" or not os.path.isdir(os.path.join(root, city)):
+            continue
+        pages = miami_source_pages(carhacks, bake, portrait) if city == "MIAMI" else {}
+        pages.update(model_pages(carhacks, city, portrait))
+        if not pages:
+            continue
+        path = write_raw(out, city, pages, bankjson)
+        print("portrait: %s (%d bytes, models %s)"
+              % (path, os.path.getsize(path), ", ".join(str(m) for m in sorted(pages))))
+        done[city] = (path, pages)
+    return done
+
+
 def write_raw(out_dir, stem, pages, bankjson):
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, stem + ".RAW")
@@ -126,7 +175,7 @@ def write_raw(out_dir, stem, pages, bankjson):
 
 
 def pack(carhacks, out):
-    """Encode Miami's authored images into ``<out>/MIAMI.RAW``.
+    """Encode Miami's authored images (legacy; see pack_all for every city) into ``<out>/MIAMI.RAW``.
 
     Returns ``(path, {model: page})``. No PNG and no pages writes nothing
     and does not create an empty RAW.
@@ -149,9 +198,9 @@ def main(argv):
     cmd.add_argument("--carhacks", required=True)
     cmd.add_argument("--out", required=True)
     args = parser.parse_args(argv)
-    path, pages = pack(args.carhacks, args.out)
-    if path is None:
-        print("portrait: no Miami source images under %s" % args.carhacks)
+    done = pack_all(args.carhacks, args.out)
+    if not done:
+        print("portrait: no source images under %s" % os.path.join(args.carhacks, "assets", "portraits"))
         return 1
     return 0
 
