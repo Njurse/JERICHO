@@ -87,6 +87,25 @@ as a disc image **or** a folder you already have.
   changes. Files are hashed after the copy and the original is removed only after
   that; it stops with an error rather than overwrite a game already in `GAMES/`.
 
+## Shipping it, and how the game offers it
+
+* **Packaged at the build root.** `SETUP_JERICHO.bat/.sh`, `jericho_setup.py`,
+  `tools/jericho_setup/*.py` and `JERICHO/CORE/wizard/` (logo, panels, box art; not
+  `originals/`) are copied into the release package beside the exe by
+  `tools/publish_release.ps1` and both packaging steps of `.github/workflows/build.yml`.
+* **No game files** (`main.c`, the "verify installation" check): instead of only
+  "Cannot initialize REDRIVER2", a **Run setup wizard / Close** box starts
+  `SETUP_JERICHO` and exits. If the launcher is not there, the old message shows.
+* **Old layout** (`DRIVER2/LEVELS/HAVANA.LEV` or `DRIVER/LEVELS/MIAMI.LEV` with no
+  `GAMES/<GAME>/game.json`): on a normal launch (no command-line arguments) a box
+  says to run the wizard to migrate to the new structure, with **Run setup wizard /
+  Later / Don't remind me** (the last writes `JERICHO/CONFIG/setup_migrate.declined`).
+  The wizard's "Move my DRIVER2 folder here" does the migration.
+* **Recommendation, in the boxes, the wizard's splash and the README:** if JERICHO was
+  installed inside an existing REDRIVER2 folder, download it fresh into a new folder.
+* The `main.c` change is not compiled or run here (Windows build); its helper
+  functions were syntax-checked against a stub of the SDL calls.
+
 ## Identifying games
 
 By the files on the disc (`profiles.py`): Driver 1 = `LEVELS/` with MIAMI, FRISCO,

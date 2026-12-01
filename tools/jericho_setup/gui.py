@@ -333,6 +333,7 @@ def make_app(repo_root, games_dir):
                 f.pack_forget()
             self.pages[name].pack(fill="both", expand=True)
             self.page = name
+            self.log_btn.configure(state="normal" if name == "games" else "disabled")
             self.finish_btn.pack_forget()
             if name in ("games", "done"):
                 self.finish_btn.configure(text="Next" if name == "games" else "Finish", command=self.next_step if name == "games" else self.finish)

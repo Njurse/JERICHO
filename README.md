@@ -358,10 +358,14 @@ each in both the clean `Release` configuration and the full `Release_dev` one,
 packed with the runtime libraries, the `data/` tree and the `JERICHO/` tree the
 runtime reads. See [`docs/CI.md`](docs/CI.md).
 
-To install, unpack an archive into a folder and put your own `DRIVER2/` game data
-beside the executable (`JERICHO.exe` on Windows, `jericho` on Linux) — the game
-data is not redistributed. Unpacking over an existing folder upgrades it in
-place and keeps your `config.ini`.
+To install, unpack an archive into a **new folder** (not inside an existing REDRIVER2
+install) and run **`SETUP_JERICHO.bat`** (`SETUP_JERICHO.sh` on Linux). The wizard
+takes your own Driver discs (`.cue`/`.iso`) or existing game folders and sets them up
+under `GAMES/`; the game data is not redistributed. The game offers to run it by
+itself when it finds no game files, and when it finds data in the old hand-copied
+`DRIVER2/` layout. See [`docs/JERICHO/SETUP_WIZARD.md`](docs/JERICHO/SETUP_WIZARD.md).
+Unpacking over an existing JERICHO folder upgrades it in place and keeps your
+`config.ini`. (Executable: `JERICHO.exe` on Windows, `jericho` on Linux.)
 
 **Staying up to date.** At start the game asks GitHub once (in the background,
 never holding up boot) whether a newer `vX.Y.Z` release exists, and if so shows
