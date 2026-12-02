@@ -1064,12 +1064,14 @@ static int JerPauseTabStripWidth(void)
 /* JERICHO Settings page */
 static char gJerTabbedText[40];
 static char gJerUpdateText[40];
+static char gJerHudText[40];
 
 static void JerPauseSettingsRefresh(void)
 {
 	snprintf(gJerTabbedText, sizeof(gJerTabbedText), "Tabbed pause menu: %s", JerPauseTabsOn() ? "On" : "Off");
 	snprintf(gJerUpdateText, sizeof(gJerUpdateText), "Update checks: %s",
 		jer_config_get_bool("jericho", "update_check", 1) ? "On" : "Off");
+	snprintf(gJerHudText, sizeof(gJerHudText), "HUD overlay: %s", gDoOverlays ? "On" : "Off");
 }
 
 /* same switch as the update screen's "Disable update checks" (jer_update.c) */
@@ -1077,6 +1079,17 @@ static void JerPauseToggleUpdates(int direction)
 {
 	(void)direction;
 	jer_config_set_bool("jericho", "update_check", !jer_config_get_bool("jericho", "update_check", 1));
+	JerPauseSettingsRefresh();
+}
+
+/* The stock overlay switch (gDoOverlays: bars, map, timers, module HUD lines), the
+ * one Debug Options offers in dev builds, here in every build. Persisted as
+ * jericho/hud so InitOverlays restores it on the next level and launch. */
+static void JerPauseToggleHud(int direction)
+{
+	(void)direction;
+	gDoOverlays ^= 1;
+	jer_config_set_bool("jericho", "hud", gDoOverlays);
 	JerPauseSettingsRefresh();
 }
 
@@ -1091,6 +1104,7 @@ static MENU_ITEM gJerSettingsItems[] =
 {
 	{ gJerTabbedText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleTabbed, MENU_QUIT_NONE, NULL },
 	{ gJerUpdateText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleUpdates, MENU_QUIT_NONE, NULL },
+	{ gJerHudText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleHud, MENU_QUIT_NONE, NULL },
 	{ "Back", 1u, 2u, NULL, MENU_QUIT_BACKMENU, NULL },
 	{ NULL, PAUSE_TYPE_ENDITEMS, 0u, NULL, MENU_QUIT_NONE, NULL }
 };

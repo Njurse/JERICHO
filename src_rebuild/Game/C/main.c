@@ -2231,7 +2231,9 @@ void DrawGame(void)
 
 		// JERICHO-HOOK: HUD messages (jer_hud.h), drawn with the pause menu so
 		// they land in the display buffer before the module overlays below.
-		jer_hud_draw();
+		// JERICHO: off with the rest of the overlays (pause -> JERICHO Settings -> HUD)
+		if (gDoOverlays)
+			jer_hud_draw();
 
 		// JERICHO-HOOK: the status console (jer_console.h) -- the unified
 		// bottom-left stream, in-game half of the two draw sites (the other is
