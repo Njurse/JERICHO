@@ -54,7 +54,7 @@ set "CITIES=MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 set "BETA=0"
 rem BAKE_VERSION: bump when the bake gains something the game reads (history at the
 rem version check below). The game reads the first BAKE_VERSION= in this file.
-set "BAKE_VERSION=11"
+set "BAKE_VERSION=12"
 rem JERICHO\CONFIG\rebake.result tells the game how this run ended (ok, failed,
 rem skipped-no-driver1), so a failed bake is not asked about again on relaunch.
 set "RESULT=ok"
@@ -210,6 +210,7 @@ rem output into carhacks and made the EURO-43 beta read the demo's MIAMI.LEV;
 rem 9 retuned the beta engine/idle loop rates, which are stamped into the bank;
 rem 10 also builds DRIVER2\LEVELS\JMPPED.LEV (Jericho) from the player's game;
 rem 11 writes unused body-colour CLUT rows into LUMP_PALLET (civ slots 1..5).
+rem 12 drops the stray extra traffic palette: a body colour's page CLUT is now lump palette 0.
 rem A bank from 10 or earlier still has only the colours the source lump named.
 rem (BAKE_VERSION itself is set at the top of the script.)
 set "HAVE_VERSION="

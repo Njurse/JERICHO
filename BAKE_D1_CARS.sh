@@ -83,7 +83,7 @@ CITIES="MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 BETA=0
 # BAKE_VERSION: bump when the bake gains something the game reads (history at the
 # version check below). The game reads the first BAKE_VERSION= in this file.
-BAKE_VERSION=11
+BAKE_VERSION=12
 
 # JERICHO/CONFIG/rebake.result tells the game how this run ended (ok, failed,
 # skipped-no-driver1), so a failed bake is not asked about again on relaunch.
