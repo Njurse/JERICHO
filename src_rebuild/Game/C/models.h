@@ -200,6 +200,9 @@ int GetCarImportSiren(int city, int model);
 // host city's lines). Neither loads anything.
 int GetCarImportPoliceVoices(int city, char** bank, int* size);
 int JerPoliceVoiceCity(int sourceCity);
+// JERICHO: a bank's menu labels (bake display_name), NULL = use the fallback name.
+const char* JerCityDisplayName(int city);
+const char* JerCarDisplayName(int city, int model);
 
 // JERICHO: police cars. JerCityPoliceModels: bit N = `city`'s model N is a police
 // car (Driver 2: model 0; any other city: the bake's LUMP_CAR_SIRENS flags, which a

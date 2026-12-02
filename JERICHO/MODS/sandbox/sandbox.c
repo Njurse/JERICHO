@@ -681,10 +681,14 @@ static void SandboxCarListCommit(void);
  * covers the Driver 1 cities (system.h), so nothing is listed twice. */
 static const char* SandboxCityName(int city)
 {
+	const char* label;
+
 	if (city < 0 || city >= CITY_COUNT || LevelNames[city] == NULL)
 		return "this level";
 
-	return LevelNames[city];
+	label = JerCityDisplayName(city);	/* the bank's own label, else its name */
+
+	return label ? label : LevelNames[city];
 }
 
 /* The resident slot THIS machine has for (city, model), or -1. A pure lookup:
@@ -1538,8 +1542,15 @@ static const char* SandboxSpawnLabel(int cursor)
 		if (gSandboxCarCount <= 0)
 			return "Car: (none this level can build)";
 
-		sprintf(buf, "Car: %d/%d (%s model %d)", gSandboxCarIdx + 1, gSandboxCarCount,
-			SandboxCityName(SandboxActiveCity()), gSandboxCarModels[gSandboxCarIdx]);
+		{
+			const char* label = JerCarDisplayName(SandboxActiveCity(), gSandboxCarModels[gSandboxCarIdx]);
+
+			if (label)
+				sprintf(buf, "Car: %d/%d (%s)", gSandboxCarIdx + 1, gSandboxCarCount, label);
+			else
+				sprintf(buf, "Car: %d/%d (%s model %d)", gSandboxCarIdx + 1, gSandboxCarCount,
+					SandboxCityName(SandboxActiveCity()), gSandboxCarModels[gSandboxCarIdx]);
+		}
 
 		return buf;
 	default:

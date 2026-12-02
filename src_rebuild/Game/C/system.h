@@ -101,6 +101,8 @@ int JerCityFirstCustom(void);
 int JerCityRegistered(int city);
 /* Display name, "" when unregistered. Never NULL. */
 const char* JerCityName(int city);
+/* 1 for a row registered from cities.ini; its NAME beats a bank's display name. */
+int JerCityIsIniRow(int city);
 /* The table's own relative path for that file kind, "" when there is none.
  * This is what cities.ini said - NOT rooted, NOT slash-normalised. */
 const char* JerCityFile(int city, int kind);

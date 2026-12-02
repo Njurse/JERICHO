@@ -247,6 +247,7 @@ char* _MDL_GETTER_collision_block(MODEL* mdl)
 #define CAR_IMPORT_LUMP_DRIVE	205	// JERICHO: per-model drive-wheel override (bank handling.driveWheels)
 #define CAR_IMPORT_LUMP_LIGHTS	206	// JERICHO: per-model police light layout (bank handling.policeLights)
 #define CAR_IMPORT_LUMP_VOICE	207	// JERICHO: per-model police radio voice (bank handling.policeVoice)
+#define CAR_IMPORT_LUMP_DISPLAY	209	// JERICHO: menu labels, the pack name then one per model slot (bake display_name)
 #define CAR_IMPORT_LUMP_DENTING	208	// JERICHO: per-model damage zones and levels, .DEN layout (the bake)
 #define CAR_IMPORT_DENT_BYTES	976	// 6*50 zone verts + 6*70 zone polys + 256 levels, as one .DEN model block
 #define CAR_IMPORT_POLICE_VOICE_COUNT	17	// 6 directions + 11 chatter, the order D2's two phrase banks load in
@@ -319,6 +320,8 @@ typedef struct
 	int modelsSize;
 	char* modelNames;	// LUMP_MODELNAMES body in region
 	int modelNamesSize;
+	char* displayNames;	// LUMP_DISPLAY_NAMES body in region, or NULL (no labels)
+	int displayNamesSize;
 	char* textureNames;	// LUMP_TEXTURENAMES body in region
 	int textureNamesSize;
 	// JERICHO: the D2 named-model wheel table. `wheels[]` (above) and this one
@@ -832,6 +835,9 @@ int JerLoadCarImportFromFile(const char* levPath, const char* lcfPath, CAR_IMPOR
 	// LUMP_MODELS (the model table) and DATA1 holds LUMP_MODELNAMES; the names are
 	// indexed by the same slot number the engine's FindModelIdxWithName uses.
 	FindLumpSegment(imp->region + 8, (int)data1Size - 8, CAR_IMPORT_LUMP_MODELNAMES, &imp->modelNames, &imp->modelNamesSize);
+
+	// JERICHO: optional menu labels; a bank without them keeps its fallback names
+	FindLumpSegment(imp->region + 8, (int)data1Size - 8, CAR_IMPORT_LUMP_DISPLAY, &imp->displayNames, &imp->displayNamesSize);
 
 	if (imp->data2 != NULL)
 		FindLumpSegment(imp->data2 + 8, imp->data2Size - 8, CAR_IMPORT_LUMP_MODELS_D2, &imp->models, &imp->modelsSize);
@@ -2790,6 +2796,53 @@ int GetCarImportPoliceVoices(int city, char** bank, int* size)
 //     Driver 1 cop shares the Miami set - when Miami's car data is held.
 //   - -1 when neither is available: the caller keeps the host city's lines.
 // Only HELD cities are asked: nothing is loaded here just for its voices.
+// JERICHO: the label string `index` (0 = the pack, 1+ = model slot index-1) of a
+// held city's display lump, or NULL when absent / empty / unterminated.
+static const char* CarImportDisplayString(int city, int index)
+{
+	CAR_IMPORT* imp;
+	const char* p;
+	const char* end;
+
+	if (!CarImportCityHeld(city))
+		return NULL;
+
+	imp = &gCarImports[city];
+
+	if (imp->displayNames == NULL || imp->displayNamesSize <= 0)
+		return NULL;
+
+	p = imp->displayNames;
+	end = p + imp->displayNamesSize;
+
+	for (; index > 0 && p < end; index--)
+		p += strnlen(p, end - p) + 1;
+
+	if (p >= end || *p == 0 || memchr(p, 0, end - p) == NULL)
+		return NULL;
+
+	return p;
+}
+
+// The bank's own pack label, or NULL (no label, not held, or a cities.ini row,
+// whose NAME wins). Callers fall back to the registry name.
+const char* JerCityDisplayName(int city)
+{
+	if (JerCityIsIniRow(city))
+		return NULL;
+
+	return CarImportDisplayString(city, 0);
+}
+
+// The bank's label for model slot `model`, or NULL. Callers fall back to "<city> model <n>".
+const char* JerCarDisplayName(int city, int model)
+{
+	if (model < 0 || model >= CAR_IMPORT_MODEL_SLOTS)
+		return NULL;
+
+	return CarImportDisplayString(city, model + 1);
+}
+
 int JerPoliceVoiceCity(int sourceCity)
 {
 	if (sourceCity < 0 || sourceCity >= CITY_COUNT)

@@ -253,6 +253,15 @@ int JerCityRegistered(int city)
 	return (LevelNames[city] != NULL && LevelFiles[city] != NULL);
 }
 
+/* 1 when the row came from cities.ini (its NAME is the author's own and wins over
+ * a bank's display name); 0 for a stock row, a module bank, or an empty row. */
+int JerCityIsIniRow(int city)
+{
+	int slot = city - JER_CITY_STOCK_COUNT;
+
+	return slot >= 0 && slot < CITY_CUSTOM_MAX && JerCityRegistered(city) && !JerCityModuleOwned[slot];
+}
+
 const char* JerCityName(int city)
 {
 	return JerCityRegistered(city) ? LevelNames[city] : "";
