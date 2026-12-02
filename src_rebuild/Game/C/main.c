@@ -2656,21 +2656,14 @@ static int JerSetupAsk(const char* title, const char* msg, const char* yes, cons
  * it the box only explains. 1 = the wizard was started (exit now). */
 static int JerNotSetUpScreen(const char* folder)
 {
-	char str[900];
+	(void)folder;
+	char str[240];
 	int haveWizard = JerFileOk(JER_SETUP_SCRIPT);
 
 	snprintf(str, sizeof(str),
-		"JERICHO is not set up yet.\n\n"
-		"Version 0.14.2 changes how game files are stored: each game now lives in its own "
-		"folder under GAMES/ beside JERICHO (GAMES/DRIVER2, GAMES/DRIVER, GAMES/EURO43) "
-		"instead of being copied straight into DRIVER2/ or DRIVER/.\n\n"
-		"To get playing:\n"
-		"  - run the installer / setup (%s) and add your Driver discs or folders, or\n"
-		"  - move your existing game data into the GAMES folder yourself, then run the setup "
-		"once so it can register and link it.\n\n"
-		"If you put JERICHO inside an existing REDRIVER2 folder, download it fresh into a new folder instead.\n\n"
-		"(No game files were found in '%s'.)",
-		JER_SETUP_SCRIPT, folder);
+		"JERICHO 0.14.2 stores game files in a GAMES/ folder.\n\n"
+		"Run setup (%s), or move your existing game data into GAMES/ and run setup once.",
+		JER_SETUP_SCRIPT);
 	if (!haveWizard)
 	{
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "JERICHO is not set up", str, NULL);
