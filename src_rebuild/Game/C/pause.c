@@ -1751,6 +1751,17 @@ static MENU_HEADER* JerPauseBuildTabs(MENU_HEADER* flat)
 	for (it = flat->MenuItems; it->Type != PAUSE_TYPE_ENDITEMS; it++)
 	{
 		c = JerPauseTabOf(it);
+
+		/* the JERICHO tab holds the addon pages directly, not behind an Addons row */
+		if (it->SubMenu == &gJerModulesHeader)
+		{
+			int m;
+
+			for (m = 0; m < gJerModulesListed && n[c] < JER_PAUSE_TAB_ITEMS - 2; m++)
+				gJerTabItems[c][n[c]++] = gJerModulesItems[m];
+			continue;
+		}
+
 		if (n[c] < JER_PAUSE_TAB_ITEMS - 1)
 			gJerTabItems[c][n[c]++] = *it;
 	}
@@ -1909,7 +1920,7 @@ static void JerPauseEnterRequestedPage(MENU_HEADER* root, PAUSEMODE mode)
 	}
 
 	/* a PROMOTED page is a root row: root -> page */
-	if (k < gJerTopCount && gJerModulesRow[k] < 0)
+	if (k < gJerTopCount && (gJerModulesRow[k] < 0 || gJerTabsActive))
 	{
 		ri = JerPauseFindRootItem(gJerTopHeaders[k]);
 
@@ -2448,25 +2459,7 @@ void ControlMenu(void)
 			return;
 		}
 
-		if (gJerTabFocus)
-		{
-			if (paddata & (MPAD_D_UP | MPAD_D_DOWN))
-			{
-				gJerTabFocus = 0;
-
-				if (paddata & MPAD_D_UP)
-				{
-					ActiveMenuItem = ActiveMenu->NumItems - 1;
-					ActiveItem[VisibleMenu] = &ActiveMenu->MenuItems[ActiveMenuItem];
-				}
-				return;
-			}
-		}
-		else if ((paddata & MPAD_D_UP) && ActiveMenuItem == 0)
-		{
-			gJerTabFocus = 1;
-			return;
-		}
+		/* the cursor never enters the strip: tabs change only via the switch keys */
 	}
 
 	if (paddata & MPAD_D_UP)
