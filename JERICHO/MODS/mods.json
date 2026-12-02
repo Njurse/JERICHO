@@ -15,7 +15,7 @@
       "name": "mp",
       "path": "JERICHO/MODS/mp",
       "repo": "https://github.com/Njurse/JERICHO-Mod-MP.git",
-      "ref": "aa9ee55896bb2158e82e9aa45fc0f5cf489788fa",
+      "ref": "caac4943c5d16c2c453e3f891854cdf084206427",
       "branch": "jer/cnr-carselect-merged",
       "required": true,
       "release": true
@@ -24,7 +24,7 @@
       "name": "carhacks",
       "path": "JERICHO/MODS/carhacks",
       "repo": "https://github.com/Njurse/JERICHO-Mod-carhacks.git",
-      "ref": "69aaed08c2e33d95db884d1bf844f5b2983e6c12",
+      "ref": "a941f80ed6b41740d325f145e713e15c5bbd2e12",
       "branch": "jer/cnr-role-cars",
       "required": true,
       "release": true
@@ -42,8 +42,8 @@
       "name": "bake",
       "path": "JERICHO/MODS/bake",
       "repo": "https://github.com/Njurse/JERICHO-D1.git",
-      "ref": "23b82971aec8fa0112965d882e225f6b0243ec74",
-      "branch": "exportd2-driver1",
+      "ref": "03baec393fd2a62917494c2826013e98d75449b4",
+      "branch": "0.14",
       "required": true,
       "release": true,
       "_note": "Driver 1 bake toolkit. Its folder is excluded from the build mirror (JER_MIRROR_EXCLUDE); CI packages only its tools."
@@ -71,7 +71,7 @@
       "name": "civviecops",
       "path": "JERICHO/MODS/civviecops",
       "repo": "https://github.com/Njurse/JERICHO-Mod-CivvieCops.git",
-      "ref": "5cf5ac64789ffa1c0eaf9a32f1e3078e2b3712d0",
+      "ref": "3e3ccd4d29f7a29901962389ab36fe77919b3972",
       "branch": "main",
       "required": false,
       "release": false
