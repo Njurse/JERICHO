@@ -2651,18 +2651,32 @@ static int JerSetupAsk(const char* title, const char* msg, const char* yes, cons
 	return id;
 }
 
-/* No game files at all: offer the wizard. 1 = the wizard was started (exit now). */
-static int JerSetupOfferNoGames(const char* folder)
+/* Not set up (no game files where the game looks): explain the 0.14.2 GAMES/
+ * layout and offer the wizard. Shown with or without the wizard script; without
+ * it the box only explains. 1 = the wizard was started (exit now). */
+static int JerNotSetUpScreen(const char* folder)
 {
-	char str[480];
+	char str[900];
+	int haveWizard = JerFileOk(JER_SETUP_SCRIPT);
 
-	if (!JerFileOk(JER_SETUP_SCRIPT))
-		return 0;
 	snprintf(str, sizeof(str),
-		"No game files were found (looked in '%s').\n\n"
-		"Run the setup wizard to add your Driver discs or folders? It takes a minute.\n\n"
-		"If you put JERICHO inside an existing REDRIVER2 folder, download it fresh into a new folder instead.", folder);
-	if (JerSetupAsk("JERICHO", str, "Run setup wizard", "Close", NULL) != 1)
+		"JERICHO is not set up yet.\n\n"
+		"Version 0.14.2 changes how game files are stored: each game now lives in its own "
+		"folder under GAMES/ beside JERICHO (GAMES/DRIVER2, GAMES/DRIVER, GAMES/EURO43) "
+		"instead of being copied straight into DRIVER2/ or DRIVER/.\n\n"
+		"To get playing:\n"
+		"  - run the installer / setup (%s) and add your Driver discs or folders, or\n"
+		"  - move your existing game data into the GAMES folder yourself, then run the setup "
+		"once so it can register and link it.\n\n"
+		"If you put JERICHO inside an existing REDRIVER2 folder, download it fresh into a new folder instead.\n\n"
+		"(No game files were found in '%s'.)",
+		JER_SETUP_SCRIPT, folder);
+	if (!haveWizard)
+	{
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "JERICHO is not set up", str, NULL);
+		return 0;
+	}
+	if (JerSetupAsk("JERICHO is not set up", str, "Run setup", "Close", NULL) != 1)
 		return 0;
 	JerRunSetupWizard();
 	return 1;
@@ -2682,6 +2696,7 @@ static int JerMigratePrompt(void)
 		return 0;
 	ans = JerSetupAsk("JERICHO",
 		"Your game files are in the old layout.\n\n"
+		"Version 0.14.2 changes how game files are stored: each game now lives in its own folder under GAMES/.\n\n"
 		"Run the setup wizard to migrate them to the new GAMES folder structure. "
 		"The new version needs it, and the wizard keeps your files safe (it checks every copy).\n\n"
 		"If you installed JERICHO inside an existing REDRIVER2 install, it is recommended to download JERICHO "
@@ -2934,9 +2949,8 @@ int redriver2_main(int argc, char** argv)
 	{
 		char str[320];
 		sprintf(str, "Cannot initialize REDRIVER2\n\nGame files not found by folder '%s'\n", gDataFolder);
-		if (JerSetupOfferNoGames(gDataFolder))	// JERICHO: offer the setup wizard; it restarts the game
-			return -1;
-		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ERROR!", str, NULL);
+		printError("%s", str);
+		JerNotSetUpScreen(gDataFolder);	// JERICHO: explain the GAMES/ layout; may start the setup wizard
 		return -1;
 	}
 
