@@ -1023,6 +1023,10 @@ static MENU_HEADER* JerPauseFilteredMenu(MENU_HEADER* menu)
  * switch tab, so it needs no extra keys. Sub-menus, the Addons container and the
  * direct-open path behave as before, one level below the tab.
  *
+ * TODO(0.14.2 feedback, Jaret): switching tabs in game from the keyboard leaves a lot
+ * to be desired (the L2/R2 keys are easy to miss); give keyboard players a clearer
+ * tab-switch binding and on-screen hint.
+ *
  * Switchable from JERICHO > JERICHO Settings (JERICHO config "tabbed_pause", default on);
  * off gives the classic flat list, with JERICHO Settings inside JERICHO Addons.
  * Without JERICHO (-nomods) nothing here runs and the stock menus are untouched. */
