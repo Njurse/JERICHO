@@ -15,7 +15,7 @@ Switching it OFF hands the camera straight back to the engine.
 
 | | |
 |---|---|
-| Cuts | a hard cut to the next shot every `shot_ms` (default 5000 ms) |
+| Cuts | a hard cut to the next shot every `shot_ms` (code default 15000 ms), never opening a pass with the shot already on screen; the moving shots run at least 12 s and the tripod cuts early when the subject leaves |
 | Cycle | a shuffled bag of **nine** shots per pass: six static framings, two moving shots, and one random tripod |
 | Subject | whatever the engine's chase camera is chasing: the player's car, or Tanner on foot |
 | Static framings | chase, front 3/4, side, low close-up, high wide, tail |
@@ -78,20 +78,42 @@ vantages in the subject's current map region:
   tripod out of buildings and scenery.
 
 If none of the same-region candidates pass, it retries **16** more without the
-region constraint. If the tripod still cannot be placed, the shot falls back to
-`CHASE` and the reason is logged.
+region constraint. If the tripod still cannot be placed, a static shot that is
+neither the one just shown nor the one due next stands in (CHASE or FRONT 3/4,
+SIDE), and the reason is logged.
 
+The accepted vantage is fixed for the whole shot, except that once the subject is
+more than 3200 units away (after a 2 s minimum hold) the director cuts early: the
+camera has no zoom, so a car that has driven off is a dot for the rest of the shot.
 The accepted vantage is fixed for the whole shot. Its `y` is derived from the
 sampled ground as `−ground − height`, and only the aim is recomputed each frame,
 so the camera pans like a tripod while the subject moves through the frame.
 
 ### Ground clamp
 
-Every shot — static, moving or tripod — is then clamped at least **150** units
+Every shot — static, moving or tripod — is then clamped at least **300** units
 above the ground under the lens (`map_height`). A shot's height is relative to
 the subject, not to the terrain under the camera, so without this a shallow shot
 over a bank or a raised junction can sit under the local surface even when its
 subject-relative height is correct.
+
+## Files
+
+One flat folder (the SDK build compiles top-level `.c` only; premake globs `**.c`):
+
+| file | holds |
+|---|---|
+| `directorbox.c` / `.h` | entry, the `JER_EVENT_CAMERA` hook, the cut loop, log lines / shared types |
+| `db_cfg.c` | config read/save |
+| `db_bag.c` | the shuffled bag, shot timing |
+| `db_cam.c` | angles, rng, heading smoothing, aim, ground clamp, ring placement |
+| `db_menu.c` | the pause-menu row |
+| `db_shots.c` | the shot table (index = shot id) |
+| `shot_<name>.c` | one shot each: chase, front, side, low, highwide, tail, orbit, crane, tripod |
+
+A shot is a `DB_SHOTDEF` (`name`, optional `begin`, `place`, optional `done`,
+optional `minMs`). To add one: write `shot_<name>.c`, add an id before
+`DB_SHOT_TRIPOD`, declare it in `directorbox.h`, list it in `db_shots.c`.
 
 ## Config — `JERICHO/CONFIG/directorbox.ini`
 
@@ -102,7 +124,7 @@ config cache is per-run):
 | key | default | meaning |
 |---|---|---|
 | `enabled` | 0 | the camera switch; the pause-menu row writes this |
-| `shot_ms` | 5000 | milliseconds per shot, clamped 5000–60000 |
+| `shot_ms` | 15000 | milliseconds per shot, clamped 5000–60000. An ini written by an older build keeps its `5000`; the orbit and crane still run at least 12 s whatever this says |
 | `tripod` | 1 | 0 removes the tripod slot from the bag (leaves the six static and two moving shots) |
 
 ## Axis conventions
