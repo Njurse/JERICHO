@@ -33,3 +33,8 @@
 *.dll    binary
 *.lib    binary
 *.pdb    binary
+
+# Hooks and their scripts run under sh/python on every platform: never CRLF.
+.githooks/* text eol=lf
+tools/ci/*.py text eol=lf
+tools/install_hooks.py text eol=lf

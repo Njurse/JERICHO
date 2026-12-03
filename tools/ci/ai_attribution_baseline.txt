@@ -1,0 +1,4 @@
+# Commits reachable from these SHAs are exempt from the AI-attribution check: they
+# shipped before the strip rules existed and history is never rewritten.
+# New commits (a push or PR range minus these) are always checked.
+7224c9ac0153a04b9c42bc8af8bcdf3a1abc971f # core main at v0.14.3

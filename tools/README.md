@@ -13,7 +13,8 @@ Repo-wide maintenance tools. Mod-specific tooling lives next to its mod
 | `check_mod_api.py` | Keep runtime DLL addons on the host API: refuse engine headers/globals in `runtime = "dll"` modules; `--gap` prints the direct-engine use of compiled-in modules |
 | `check_host_api_abi.py` | Lock `jer_host_api.h` to append-only growth: a field or function may not be removed, renamed, reordered or retyped; new entries must be appended |
 | `fetch_mods.py` | Clone the mods listed in `JERICHO/MODS/mods.json` (each its own repo; no submodules). `--release`, `--status`, `--update`, `--advance`, `--pin`; never touches a dirty checkout |
-| `ci/no_cursor_attribution.sh` | Fail if a commit's author, committer, trailers or message credit a banned coding agent. Used by `.github/workflows/no-cursor-attribution.yml` and `.githooks/` |
+| `ci/ai_attribution.py` | Strip or detect attribution to any AI coding agent (Claude, Cursor, Copilot, Codex, Gemini, Aider, ...) in a commit's author, committer, trailers and message. Used by `.github/workflows/ai-attribution.yml`, `.githooks/` and `install_hooks.py`; `ci/test_ai_attribution.py` is its self-test; `ci/no_cursor_attribution.sh` is the old entry point, now a wrapper |
+| `install_hooks.py` | Install the strip `commit-msg` and checking `pre-push` hooks into a clone (`--all-mods` for the mod repos); Windows and Linux |
 
 ## Fetching mods and updating their pins
 
