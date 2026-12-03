@@ -6,6 +6,26 @@ below it hold the details. Engine/module internals are documented in
 [HOOKS.md](src_rebuild/Game/C/JERICHO/docs/HOOKS.md); the inherited REDRIVER2 history
 is in [changelog.txt](changelog.txt).
 
+## v0.14.3
+
+0.14.3 keeps everything 0.14.2 brought: a setup wizard for your Driver games, many more Driver 1 PC cars with their own pictures, a reorganised Vehicle Options screen, custom car names, the Beta Miami (Euro Demo 43) cars, a BAKE SDK window and a -pack launch option. Coming from 0.14.1 or earlier, run the car bake again (BAKE_D1_CARS) after updating, because the car bank layout changed. New in 0.14.3: the gamepad's analogue sticks no longer turn off when you open chat with T or type a message (a 0.14.2 regression). Multiplayer stays mp 0.24.1, protocol 24, with player collisions fixed on dedicated servers and between clients, a reason shown when a player is kicked or dropped, and steering front wheels on other players' cars.
+
+### Fixes
+
+- Opening chat with T, or typing in any text box, no longer switches a connected gamepad to digital: the sticks keep working while you type and afterwards. 0.14.2 had shipped an older pad change that only gave the sticks back once no key was held.
+
+### Multiplayer (in 0.14.2, now in the notes)
+
+- Player collisions work on dedicated servers and between clients: each hit names the bumper that was struck, and the dedicated server relays every player's car state unchanged.
+- A kicked or dropped player is told why: "Kicked by moderator" (with the moderator's reason when given), "Kicked for idling", "Server shutting down" or "Disconnected: timed out".
+- Other players' front wheels steer with their owner's wheel.
+
+### Release
+
+- 0.14.3 is the first release cut from main: core, multiplayer, PsyCross and the release mods are all pinned on their main branches.
+
+*Released 2026-12-03. Multiplayer stays mp 0.24.1, protocol 24: 0.14.2 and 0.14.3 players can join each other.*
+
 ## v0.14.2
 
 0.14.2 adds a setup wizard for your Driver games, many more Driver 1 PC cars with their own pictures, a reorganised Vehicle Options screen, custom car names, the Beta Miami (Euro Demo 43) cars, a BAKE SDK window and a -pack launch option. Because the car bank layout changed, run the car bake again (BAKE_D1_CARS) after updating.

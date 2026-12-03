@@ -15,8 +15,8 @@
       "name": "mp",
       "path": "JERICHO/MODS/mp",
       "repo": "https://github.com/Njurse/JERICHO-Mod-MP.git",
-      "ref": "934bb9aec6bf0a289125267badd02012826b28b4",
-      "branch": "jer/cnr-carselect-merged",
+      "ref": "59d1703da3e5cb3552251d4cea484320a4556a29",
+      "branch": "main",
       "required": true,
       "release": true
     },
@@ -25,7 +25,7 @@
       "path": "JERICHO/MODS/carhacks",
       "repo": "https://github.com/Njurse/JERICHO-Mod-carhacks.git",
       "ref": "736b4f14f9b4e08f1ec1d84543073d8d96f6b395",
-      "branch": "jer/cnr-role-cars",
+      "branch": "main",
       "required": true,
       "release": true
     },
@@ -43,7 +43,7 @@
       "path": "JERICHO/MODS/bake",
       "repo": "https://github.com/Njurse/JERICHO-D1.git",
       "ref": "cd373f26e541b442a89733ac29572ae82dd3647e",
-      "branch": "0.14",
+      "branch": "main",
       "required": true,
       "release": true,
       "_note": "Driver 1 bake toolkit. Its folder is excluded from the build mirror (JER_MIRROR_EXCLUDE); CI packages only its tools."
@@ -53,7 +53,7 @@
       "path": "JERICHO/MODS/antfarm",
       "repo": "https://github.com/Njurse/JERICHO-Mod-Antfarm.git",
       "ref": "88f621f6d9f41e35256f9cd972624fa95b259400",
-      "branch": "0.12",
+      "branch": "main",
       "required": false,
       "release": false,
       "_note": "Screensaver. Store-only: never in a pack."
