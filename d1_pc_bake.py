@@ -156,9 +156,18 @@ def main(argv=None):
     if not tools:
         print("PC cars: the bake tools (pc_bank.py) are missing from this copy of JERICHO.")
         return 1
-    d2 = args.d2 or first_dir(root, [("GAMES", "DRIVER2", "LEVELS"), ("DRIVER2", "LEVELS")])
+    d2 = args.d2
     if not d2:
-        print("PC cars: no Driver 2 LEVELS folder for the wheel and handling donors.")
+        try:
+            tools = os.path.join(root, "tools")
+            if tools not in sys.path:
+                sys.path.insert(0, tools)
+            from jericho_setup.paths import resolve
+            d2 = resolve(root).get("D2") or None
+        except Exception:
+            d2 = first_dir(root, [("GAMES", "DRIVER2", "LEVELS"), ("DRIVER2", "LEVELS")])
+    if not d2:
+        print("PC cars: no Driver 2 LEVELS folder (GAMES/DRIVER2/LEVELS or DRIVER2/LEVELS) for the wheel and handling donors.")
         return 1
     d2 = os.path.abspath(d2)
     assets = os.path.join(tools, "out", "pcassets")

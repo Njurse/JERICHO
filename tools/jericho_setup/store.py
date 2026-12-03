@@ -188,7 +188,7 @@ def verify_game(games_dir, game_id):
     if not g:
         raise SetupError("%s is not set up." % game_id, "it was never added, or GAMES/ was moved.",
                          "run the setup and add its disc.")
-    base = game_dir(games_dir, game_id)
+    base = game_store_base(games_dir, g)
     problems = []
     for rel, info in sorted(g["files"].items()):
         p = os.path.join(base, *rel.split("/"))
@@ -204,10 +204,22 @@ def verify_game(games_dir, game_id):
     return problems
 
 
+def game_store_base(games_dir, game):
+    """Folder the manifest's file paths are relative to.
+
+    Normally GAMES/<GAME>/. A game found in a root DRIVER2/ (etc.) folder
+    is recorded with external_path so we do not copy it into GAMES/.
+    """
+    ext = (game or {}).get("external_path")
+    if ext:
+        return os.path.abspath(ext)
+    return game_dir(games_dir, game["id"])
+
+
 def game_root_dir(games_dir, game):
     """Absolute folder that holds LEVELS/ (what DRIVER/ must point at)."""
     rel = game.get("game_root", "")
-    return os.path.join(game_dir(games_dir, game["id"]), *([p for p in rel.split("/") if p]))
+    return os.path.join(game_store_base(games_dir, game), *([p for p in rel.split("/") if p]))
 
 
 def _is_link(p):
@@ -251,6 +263,12 @@ def publish_game(games_dir, game, repo_root, mode="auto"):
         return "skipped"
     src = game_root_dir(games_dir, game)
     dst = os.path.join(repo_root, prof.legacy_dir)
+    if os.path.isdir(src) and os.path.isdir(dst):
+        try:
+            if os.path.samefile(src, dst):
+                return "already"
+        except OSError:
+            pass
     if not os.path.isdir(src):
         raise SetupError("%s has no LEVELS folder to publish." % game["title"], "its disc was not fully extracted.",
                          "run setup again for this game with --force.")
