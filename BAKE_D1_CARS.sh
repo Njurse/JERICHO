@@ -83,7 +83,7 @@ CITIES="MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 BETA=0
 # BAKE_VERSION: bump when the bake gains something the game reads (history at the
 # version check below). The game reads the first BAKE_VERSION= in this file.
-BAKE_VERSION=12
+BAKE_VERSION=13
 
 # JERICHO/CONFIG/rebake.result tells the game how this run ended (ok, failed,
 # skipped-no-driver1), so a failed bake is not asked about again on relaunch.
@@ -270,6 +270,9 @@ fi
 # 9 retuned the beta engine/idle loop rates, which are stamped into the bank;
 # 10 also builds DRIVER2/LEVELS/JMPPED.LEV (Jericho) from the player's game;
 # 11 writes unused body-colour CLUT rows into LUMP_PALLET (civ slots 1..5).
+# 12 drops the stray extra traffic palette: a body colour's page CLUT is now lump palette 0.
+# 13 PC cars: new PC CARS 1/2 split (10/7), no see-through holes, darker blacks, Newcastle wheels from
+# Miami; iView offers 4 cars; Beta Miami has 8; pack order is pinned in cities.ini.
 # A bank from 10 or earlier still has only the colours the source lump named.
 # (BAKE_VERSION itself is set at the top of the script.)
 if [ -d "$OUT" ] && [ "$(cat "$OUT/BAKE_VERSION" 2>/dev/null)" != "$BAKE_VERSION" ]; then
