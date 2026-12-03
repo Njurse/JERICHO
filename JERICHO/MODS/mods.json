@@ -15,7 +15,7 @@
       "name": "mp",
       "path": "JERICHO/MODS/mp",
       "repo": "https://github.com/Njurse/JERICHO-Mod-MP.git",
-      "ref": "caac4943c5d16c2c453e3f891854cdf084206427",
+      "ref": "f567cf01db9ad0694a4ea3e8f1158142efe7b985",
       "branch": "jer/cnr-carselect-merged",
       "required": true,
       "release": true
@@ -24,7 +24,7 @@
       "name": "carhacks",
       "path": "JERICHO/MODS/carhacks",
       "repo": "https://github.com/Njurse/JERICHO-Mod-carhacks.git",
-      "ref": "a941f80ed6b41740d325f145e713e15c5bbd2e12",
+      "ref": "736b4f14f9b4e08f1ec1d84543073d8d96f6b395",
       "branch": "jer/cnr-role-cars",
       "required": true,
       "release": true
@@ -42,7 +42,7 @@
       "name": "bake",
       "path": "JERICHO/MODS/bake",
       "repo": "https://github.com/Njurse/JERICHO-D1.git",
-      "ref": "03baec393fd2a62917494c2826013e98d75449b4",
+      "ref": "cd373f26e541b442a89733ac29572ae82dd3647e",
       "branch": "0.14",
       "required": true,
       "release": true,
