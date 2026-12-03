@@ -33,7 +33,7 @@ PROFILES = [BY_ID[i] for i in ORDER]
 BOXART = {"driver2": "driver2", "driver1": "driver1", "driver1-euro43": "euro43", "driverpc": "driverpc"}
 IMG_EXT = (".png", ".jpg", ".jpeg", ".jfif", ".webp", ".gif", ".bmp")
 
-BG, CARD, LINE, HDR = "#1b2024", "#252c32", "#3a434b", "#12161a"
+BG, CARD, LINE, HDR = "#20272b", "#2a3237", "#3c474e", "#181e22"
 TX, MU, INK = "#ffffff", "#a3adb5", "#04110f"
 AC, AC_DK = "#00b3a4", "#00877d"
 OK, BTN2, BTN2_HI = "#4cd9a0", "#2e373e", "#3a454d"
