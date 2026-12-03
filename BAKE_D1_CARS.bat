@@ -49,6 +49,12 @@ rem A shipped package has the tools beside the script and takes the first path.
 if not exist "%T%\bake.py" if exist "%~dp0..\..\..\JERICHO\MODS\bake\tools\car\bake.py" set "T=%~dp0..\..\..\JERICHO\MODS\bake\tools\car"
 set "LEV=DRIVER\LEVELS"
 set "D2=DRIVER2\LEVELS"
+rem 0.14 keeps the games in GAMES\<GAME>\. Setup should junction DRIVER\ to
+rem GAMES\DRIVER. A "Move my DRIVER here" can leave a remnant DRIVER\ folder
+rem when read-only disc files could not be deleted, and the bake would then
+rem read that stub (FLAT.LEV only) instead of the real levels. Prefer GAMES\.
+if not exist "%LEV%\MIAMI.LEV" if exist "GAMES\DRIVER\LEVELS\MIAMI.LEV" set "LEV=GAMES\DRIVER\LEVELS"
+if not exist "%D2%\HAVANA.LEV" if exist "GAMES\DRIVER2\LEVELS\HAVANA.LEV" set "D2=GAMES\DRIVER2\LEVELS"
 set "OUT=JERICHO\MODS\carhacks\D1CARS"
 set "CITIES=MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 set "BETA=0"
@@ -132,6 +138,10 @@ rem YOUR Driver 2 HAVANA.LEV -- JERICHO does not ship the Jericho model. This
 rem needs no Driver 1 data, so it runs even when the cars are skipped.
 set "PT=%~dp0JERICHO\MODS\bake\tools\ped"
 if not exist "%PT%\jmpped_player.py" if exist "%~dp0..\..\..\JERICHO\MODS\bake\tools\ped\jmpped_player.py" set "PT=%~dp0..\..\..\JERICHO\MODS\bake\tools\ped"
+if not exist "%PT%\jmpped_player.py" (
+	echo [peds] no ped tools in this package: the game uses the JMPPED.LEV that ships in the mp mod. Skipping.
+	goto :peds_done
+)
 echo [peds] building %D2%\JMPPED.LEV from your Driver 2 data ...
 set "STEP=building the Jericho ped (JMPPED.LEV)"
 set "CAUSE=DRIVER2\LEVELS\HAVANA.LEV is damaged, or DRIVER2\LEVELS is read-only so JMPPED.LEV could not be written."
@@ -140,6 +150,7 @@ set "PEDS="
 if exist "%~dp0JERICHO\MODS\mp\peds" set "PEDS=--characters "%~dp0JERICHO\MODS\mp\peds""
 if exist "%~dp0peds" set "PEDS=--characters "%~dp0peds""
 %PY% "%PT%\jmpped_player.py" --levels "%D2%" %PEDS% || goto :fail
+:peds_done
 echo.
 
 rem Vegas MP 2 and 3 (the cut Ghost Town / North Las Vegas maps): four small
@@ -174,11 +185,17 @@ if not defined VEGAS_MISSING (
 )
 echo.
 
-if not exist "%LEV%" (
-	echo   No "%LEV%" -- skipping the Driver 1 cars. Put your Driver 1 game data
-	echo   in DRIVER\ ^(so DRIVER\LEVELS\*.LEV exists^) and re-run to bake them.
-	set "RESULT=skipped-no-driver1"
-	goto :finish
+if not exist "%LEV%\MIAMI.LEV" (
+	if not exist "%LEV%" (
+		echo   No "%LEV%" -- skipping the Driver 1 cars. Put your Driver 1 game data
+		echo   in DRIVER\ or GAMES\DRIVER\ ^(so LEVELS\MIAMI.LEV exists^) and re-run to bake them.
+		set "RESULT=skipped-no-driver1"
+		goto :finish
+	)
+	set "STEP=%LEV% has no MIAMI.LEV"
+	set "CAUSE=DRIVER\LEVELS is a leftover folder from setup (often only FLAT.LEV) and GAMES\DRIVER\LEVELS was not used, or only part of Driver 1 was copied."
+	set "TODO=run SETUP_JERICHO and add your Driver 1 folder again, or check that GAMES\DRIVER\LEVELS\MIAMI.LEV exists, then run this again."
+	goto :fail
 )
 
 rem Euro Demo 43 is optional. Detect it once, and let the player see that we found

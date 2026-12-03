@@ -116,6 +116,64 @@ def merge_tree(src_files, dst_files, disc_index, conflicts_dir):
     return moved
 
 
+def _clear_readonly(path):
+    """Disc copies often arrive with the read-only bit set; Windows then refuses rmtree."""
+    for base, dirs, names in os.walk(path, topdown=False):
+        for n in dirs + names:
+            p = os.path.join(base, n)
+            try:
+                os.chmod(p, 0o700)
+            except OSError:
+                pass
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+
+
+def _rmtree(path):
+    """Remove a folder, including read-only files. Raises OSError if it cannot."""
+    if not os.path.lexists(path):
+        return
+    _clear_readonly(path)
+    shutil.rmtree(path)
+
+
+def _is_incomplete_leftover(dst, src, prof, game):
+    """True when dst is a failed move into src: dst lacks the game's required level
+    files, and EVERY file still in dst is recorded in the game's manifest with the
+    same SHA-1 and is present in src. Anything else (a complete user folder, a file
+    that is not in GAMES, or a changed file) is left alone."""
+    if not os.path.isdir(src) or not os.path.isdir(dst) or _is_link(dst):
+        return False
+    manifest = (game or {}).get("files") or {}
+    required = list(prof.required)
+    any_of = list(prof.any_of)
+    if required:
+        if not all(os.path.isfile(os.path.join(src, *r.split("/"))) for r in required):
+            return False
+        if all(os.path.isfile(os.path.join(dst, *r.split("/"))) for r in required):
+            return False
+    elif any_of:
+        if not any(os.path.isfile(os.path.join(src, *r.split("/"))) for r in any_of):
+            return False
+        if any(os.path.isfile(os.path.join(dst, *r.split("/"))) for r in any_of):
+            return False
+    else:
+        return False
+    for base, _, names in os.walk(dst):
+        for n in names:
+            path = os.path.join(base, n)
+            rel = os.path.relpath(path, dst).replace(os.sep, "/")
+            meta = manifest.get(rel)
+            other = os.path.join(src, *rel.split("/"))
+            if not meta or not os.path.isfile(other):
+                return False
+            if os.path.getsize(path) != meta.get("size") or _sha1(path) != meta.get("sha1"):
+                return False
+    return True
+
+
 def _sha1(path):
     h = hashlib.sha1()
     with open(path, "rb") as f:
@@ -208,6 +266,17 @@ def publish_game(games_dir, game, repo_root, mode="auto"):
                 os.unlink(dst)
             except OSError:
                 os.rmdir(dst)
+        elif _is_incomplete_leftover(dst, src, prof, game):
+            # "Move my DRIVER here" copies into GAMES/, then deletes the original.
+            # Read-only disc files used to survive that delete, leaving a remnant
+            # DRIVER/ (often only FLAT.LEV) that hid the real levels from the bake.
+            try:
+                _rmtree(dst)
+            except OSError as e:
+                raise SetupError("\"%s\" is a leftover folder from setup and could not be replaced with a link (%s)."
+                                 % (dst, e.strerror or e),
+                                 "some files are read-only or in use, and this folder is missing the game's level files.",
+                                 "close the game, delete or rename that folder, then run setup again. The complete files are already in the games folder.")
         else:
             raise SetupError("\"%s\" already exists and is not managed by setup." % dst,
                              "you copied your game files there yourself earlier.",

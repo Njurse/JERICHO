@@ -8,7 +8,7 @@ import shutil
 from . import SCHEMA, __version__
 from .errors import SetupError
 from .profiles import BY_ID, PROFILES, identify
-from .store import _sha1, game_dir, load_game, save_game
+from .store import _sha1, _rmtree, _is_link, game_dir, load_game, save_game
 
 
 def _walk(folder):
@@ -72,11 +72,21 @@ def import_folder(folder, games_dir, force_game=None, move=False, progress=None)
                        "moved": bool(move)}]}
     save_game(games_dir, game)
     if move:
-        # copies are hash-recorded; only now remove the original (a link is removed, never followed)
-        if os.path.islink(folder):
+        # copies are hash-recorded; only now remove the original (a link is removed,
+        # never followed). Read-only files from a disc must be made writable first:
+        # shutil.rmtree(..., ignore_errors=True) used to leave a remnant DRIVER/
+        # (often with only FLAT.LEV) that then hid GAMES/DRIVER from the bake.
+        if _is_link(folder):
             os.unlink(folder)
         else:
-            shutil.rmtree(folder, ignore_errors=True)
+            try:
+                _rmtree(folder)
+            except OSError as e:
+                raise SetupError(
+                    "the game is in the games folder, but the original \"%s\" could not be removed (%s)."
+                    % (folder, e.strerror or e),
+                    "some files are read-only or in use by another program.",
+                    "close the game and anything using that folder, delete or rename it, then run setup again so DRIVER/ can be linked to the games folder.")
     return game
 
 

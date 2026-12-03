@@ -78,6 +78,10 @@ if [ ! -f "$T/bake.py" ] && [ -f "$HERE/../../../JERICHO/MODS/bake/tools/car/bak
 fi
 LEV="DRIVER/LEVELS"
 D2="DRIVER2/LEVELS"
+# 0.14 keeps the games in GAMES/<GAME>/. Prefer that if DRIVER/LEVELS has no MIAMI.LEV
+# (a leftover stub after a move that could not delete read-only files).
+if [ ! -f "$LEV/MIAMI.LEV" ] && [ -f "GAMES/DRIVER/LEVELS/MIAMI.LEV" ]; then LEV="GAMES/DRIVER/LEVELS"; fi
+if [ ! -f "$D2/HAVANA.LEV" ] && [ -f "GAMES/DRIVER2/LEVELS/HAVANA.LEV" ]; then D2="GAMES/DRIVER2/LEVELS"; fi
 OUT="JERICHO/MODS/carhacks/D1CARS"
 CITIES="MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 BETA=0
@@ -192,11 +196,15 @@ PT="$HERE/JERICHO/MODS/bake/tools/ped"
 if [ ! -f "$PT/jmpped_player.py" ] && [ -f "$HERE/../../../JERICHO/MODS/bake/tools/ped/jmpped_player.py" ]; then
 	PT="$HERE/../../../JERICHO/MODS/bake/tools/ped"
 fi
-echo "[peds] building $D2/JMPPED.LEV from your Driver 2 data ..."
-PEDS=""
-for d in "$HERE/JERICHO/MODS/mp/peds" "$HERE/peds"; do [ -d "$d" ] && PEDS="$d"; done
-"$PY" "$PT/jmpped_player.py" --levels "$D2" ${PEDS:+--characters "$PEDS"} \
-	|| step_fail "building the Jericho ped (JMPPED.LEV)" "DRIVER2/LEVELS/HAVANA.LEV is damaged, or DRIVER2/LEVELS is read-only so JMPPED.LEV could not be written." "re-copy HAVANA.LEV from your Driver 2 install, and make sure the DRIVER2/LEVELS folder is writable."
+if [ ! -f "$PT/jmpped_player.py" ]; then
+	echo "[peds] no ped tools in this package: the game uses the JMPPED.LEV that ships in the mp mod. Skipping."
+else
+	echo "[peds] building $D2/JMPPED.LEV from your Driver 2 data ..."
+	PEDS=""
+	for d in "$HERE/JERICHO/MODS/mp/peds" "$HERE/peds"; do [ -d "$d" ] && PEDS="$d"; done
+	"$PY" "$PT/jmpped_player.py" --levels "$D2" ${PEDS:+--characters "$PEDS"} \
+		|| step_fail "building the Jericho ped (JMPPED.LEV)" "DRIVER2/LEVELS/HAVANA.LEV is damaged, or DRIVER2/LEVELS is read-only so JMPPED.LEV could not be written." "re-copy HAVANA.LEV from your Driver 2 install, and make sure the DRIVER2/LEVELS folder is writable."
+fi
 echo
 
 # Vegas MP 2 and 3 (the cut Ghost Town / North Las Vegas maps): four small mission
@@ -234,17 +242,17 @@ else
 fi
 echo
 
-if [ ! -d "$LEV" ]; then
-	echo "  No \"$LEV\" -- skipping the Driver 1 cars. Put your Driver 1 game data in"
-	echo "  DRIVER/ (so DRIVER/LEVELS/*.LEV exists) and re-run to bake them."
-	write_result skipped-no-driver1
-	reopen_game
-	exit 0
-fi
-if ! ls "$LEV"/*.LEV >/dev/null 2>&1; then
-	fail "\"$LEV\" has no .LEV files in it." \
-		"the Driver 1 data was copied into the wrong place, one folder too deep (DRIVER/DRIVER/LEVELS), or only part of the game was copied." \
-		"make sure the files sit directly in DRIVER/LEVELS/ (MIAMI.LEV, FRISCO.LEV, LA.LEV, NEWYORK.LEV ...), then run this again."
+if [ ! -f "$LEV/MIAMI.LEV" ]; then
+	if [ ! -d "$LEV" ]; then
+		echo "  No \"$LEV\" -- skipping the Driver 1 cars. Put your Driver 1 game data in"
+		echo "  DRIVER/ or GAMES/DRIVER/ (so LEVELS/MIAMI.LEV exists) and re-run to bake them."
+		write_result skipped-no-driver1
+		reopen_game
+		exit 0
+	fi
+	fail "\"$LEV\" has no MIAMI.LEV." \
+		"DRIVER/LEVELS is a leftover folder from setup (often only FLAT.LEV), or only part of Driver 1 was copied." \
+		"run SETUP_JERICHO and add your Driver 1 folder again, or check that GAMES/DRIVER/LEVELS/MIAMI.LEV exists, then run this again."
 fi
 
 # Euro Demo 43 is optional. Detect it once, and let the player see that we found

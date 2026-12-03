@@ -365,6 +365,86 @@ class T(unittest.TestCase):
         self.assertEqual(profile_for_serial("SLUS-00842")[0].id, "driver1")
         self.assertEqual(profile_for_serial("SCED-01153")[0].id, "driver1-euro43")
 
+    def test_import_move_removes_readonly_source(self):
+        # Disc files often arrive read-only; the move must still remove the original.
+        f = self._folder()
+        for base, _, names in os.walk(f):
+            for n in names:
+                os.chmod(os.path.join(base, n), 0o444)
+        g = import_folder(f, self.games, move=True)
+        self.assertEqual(g["id"], "driver2")
+        self.assertFalse(os.path.exists(f))
+        self.assertTrue(os.path.isfile(os.path.join(self.games, "DRIVER2", "LEVELS", "HAVANA.LEV")))
+
+    def _d1_folder(self, root, extra=None):
+        names = ["LEVELS/MIAMI.LEV", "LEVELS/FRISCO.LEV", "LEVELS/NEWYORK.LEV", "LEVELS/LA.LEV", "LEVELS/FLAT.LEV", "SOUND/VOICES.BLK"]
+        for n in names:
+            p = os.path.join(root, *n.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(n.encode() * 50)
+        return root
+
+    def _leftover_case(self):
+        repo = os.path.join(self.d, "repo"); os.makedirs(os.path.join(repo, "JERICHO"))
+        src = self._d1_folder(os.path.join(self.d, "src_d1"))
+        g = import_folder(src, self.games)          # copy; GAMES/DRIVER now holds everything
+        self.assertEqual(g["id"], "driver1")
+        return repo, g
+
+    def test_publish_replaces_incomplete_leftover(self):
+        # A remnant DRIVER/ left after a failed move (only FLAT.LEV, read-only) is a verified
+        # duplicate of GAMES/DRIVER: replace it with the link.
+        repo, g = self._leftover_case()
+        flat = os.path.join(repo, "DRIVER", "LEVELS", "FLAT.LEV")
+        os.makedirs(os.path.dirname(flat))
+        with open(flat, "wb") as f:
+            f.write(("LEVELS/FLAT.LEV").encode() * 50)
+        os.chmod(flat, 0o444)
+        self.assertEqual(publish_game(self.games, g, repo), "link")
+        self.assertTrue(os.path.isfile(os.path.join(repo, "DRIVER", "LEVELS", "MIAMI.LEV")))
+        self.assertTrue(os.path.isfile(os.path.join(self.games, "DRIVER", "LEVELS", "FLAT.LEV")))
+
+    def test_publish_never_deletes_a_complete_user_folder(self):
+        repo, g = self._leftover_case()
+        mine = self._d1_folder(os.path.join(repo, "DRIVER"))
+        with self.assertRaises(SetupError):
+            publish_game(self.games, g, repo)
+        self.assertTrue(os.path.isfile(os.path.join(mine, "LEVELS", "MIAMI.LEV")))
+        self.assertFalse(os.path.islink(mine))
+
+    def test_publish_keeps_a_leftover_that_has_a_file_not_in_games(self):
+        repo, g = self._leftover_case()
+        base = os.path.join(repo, "DRIVER", "LEVELS"); os.makedirs(base)
+        with open(os.path.join(base, "FLAT.LEV"), "wb") as f:
+            f.write(("LEVELS/FLAT.LEV").encode() * 50)
+        with open(os.path.join(base, "MYMOD.LEV"), "wb") as f:
+            f.write(b"user file")
+        with self.assertRaises(SetupError):
+            publish_game(self.games, g, repo)
+        self.assertTrue(os.path.isfile(os.path.join(base, "MYMOD.LEV")))
+
+    def test_publish_keeps_a_leftover_whose_file_differs(self):
+        repo, g = self._leftover_case()
+        base = os.path.join(repo, "DRIVER", "LEVELS"); os.makedirs(base)
+        with open(os.path.join(base, "FLAT.LEV"), "wb") as f:
+            f.write(("LEVELS/FLAT.LEV").encode() * 50 + b"X")      # same name, different bytes
+        with self.assertRaises(SetupError):
+            publish_game(self.games, g, repo)
+        self.assertTrue(os.path.isfile(os.path.join(base, "FLAT.LEV")))
+
+    def test_move_with_readonly_files_leaves_no_root_folder_and_links(self):
+        repo = os.path.join(self.d, "repo"); os.makedirs(os.path.join(repo, "JERICHO"))
+        src = self._d1_folder(os.path.join(repo, "DRIVER"))
+        for base, _, names in os.walk(src):
+            for n in names:
+                os.chmod(os.path.join(base, n), 0o444)
+        got = adopt_legacy(repo, self.games)
+        self.assertEqual([x["id"] for x in got], ["driver1"])
+        self.assertFalse(os.path.exists(src))
+        self.assertEqual(publish_game(self.games, got[0], repo), "link")
+        self.assertTrue(os.path.isfile(os.path.join(repo, "DRIVER", "LEVELS", "MIAMI.LEV")))
+        self.assertEqual(verify_game(self.games, "driver1"), [])
 
 if __name__ == "__main__":
     unittest.main()
