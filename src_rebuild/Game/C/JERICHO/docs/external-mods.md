@@ -90,7 +90,6 @@ tooling/data and its direct-engine surface is empty today.
 |---|---|---|
 | `example`, `debugorbit` | already `runtime = "dll"` | none; they are the fixtures. |
 | `fulltwist` | external (`runtime = "dll"`, pilot) | done: car matrix/transform, `hd.aacc` torque, wheel state, cosmetic/model metadata, main-player and camera state moved onto the host API. |
-| `yarisbounce` | external (`runtime = "dll"`) | done: clean-model vertices plus the per-car draw buffer, frame counter and raw D-pad through the host API; body and wheel squash are render-only. |
 | `collisiondevil` | next, physics-only | camera default and a physics/state setter view. |
 | `antfarm` | later | car spawn/damage, scene streaming, camera and sound. |
 | `d2pl` | later | render model, camera position/base angle, pedestrian state. |

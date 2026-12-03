@@ -513,11 +513,6 @@ chosen car or on Tanner. [README](JERICHO/MODS/testmode/README.md)
 Takes the camera over at level start and orbits the player at a fixed radius and
 elevation. [README](JERICHO/MODS/debugorbit/README.md)
 
-### Yaris Bounce (`yarisbounce`) — a render-only gimmick *(compiled-in)*
-
-Squash-and-stretch the car body's vertex copy as it drives, drawn without
-touching physics or collision. [JERICHO/MODS/yarisbounce/](JERICHO/MODS/yarisbounce/)
-
 ### GAILDRV2 (`gaildrv2`) — the machine-learning bridge *(hibernated)*
 
 No longer a submodule of this tree. The bridge lives at
