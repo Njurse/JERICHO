@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -259,6 +260,22 @@ class T(unittest.TestCase):
         g2 = dict(g, profile="driver2", id="driver2")
         with self.assertRaises(SetupError):
             publish_game(self.games, g2, repo)
+
+    def test_publish_repoints_a_dangling_link(self):
+        # a link from the old GAMES/<id>/files layout points at nothing: relink it
+        cue, _ = write_disc(self.d, d1_tree())
+        g = add_image(cue, self.games)
+        repo = os.path.join(self.d, "repo"); os.makedirs(os.path.join(repo, "JERICHO"))
+        gone = os.path.join(self.d, "gone"); os.makedirs(gone)
+        dst = os.path.join(repo, "DRIVER")
+        if sys.platform == "win32":
+            subprocess.run(["cmd", "/c", "mklink", "/J", dst, gone], capture_output=True, check=True)
+        else:
+            os.symlink(gone, dst, target_is_directory=True)
+        os.rmdir(gone)
+        self.assertFalse(os.path.exists(dst))
+        self.assertEqual(publish_game(self.games, g, repo), "link")
+        self.assertTrue(os.path.isfile(os.path.join(repo, "DRIVER", "LEVELS", "MIAMI.LEV")))
 
     def test_find_images_hides_bin_behind_cue(self):
         write_disc(self.d, d1_tree())

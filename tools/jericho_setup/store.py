@@ -155,7 +155,7 @@ def game_root_dir(games_dir, game):
 def _is_link(p):
     if os.path.islink(p):
         return True
-    if sys.platform == "win32" and os.path.isdir(p):
+    if sys.platform == "win32" and os.path.lexists(p):   # not isdir: a junction whose target is gone is not a dir
         try:
             import ctypes
             attrs = ctypes.windll.kernel32.GetFileAttributesW(p)
@@ -199,9 +199,19 @@ def publish_game(games_dir, game, repo_root, mode="auto"):
     if os.path.lexists(dst):
         if _is_link(dst) and os.path.realpath(dst) == os.path.realpath(src):
             return "already"
-        raise SetupError("\"%s\" already exists and is not managed by setup." % dst,
-                         "you copied your game files there yourself earlier.",
-                         "nothing is needed: the game and the bake already use that folder. To switch to GAMES/, rename or delete it and publish again.")
+        if _is_link(dst) and not os.path.exists(dst):
+            # A link setup made earlier whose target is gone (the old GAMES/<id>/files
+            # layout, or a moved GAMES/). It points at nothing, so it holds no player
+            # files: drop it and link the real folder. Refusing it as "not managed by
+            # setup" left the bake with no EURO43/ and no error.
+            try:
+                os.unlink(dst)
+            except OSError:
+                os.rmdir(dst)
+        else:
+            raise SetupError("\"%s\" already exists and is not managed by setup." % dst,
+                             "you copied your game files there yourself earlier.",
+                             "nothing is needed: the game and the bake already use that folder. To switch to GAMES/, rename or delete it and publish again.")
     if mode in ("auto", "link"):
         try:
             if sys.platform == "win32":
