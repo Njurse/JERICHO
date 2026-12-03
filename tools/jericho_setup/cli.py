@@ -8,6 +8,7 @@ from . import __version__
 from .errors import SetupError
 from .folderimport import adopt_legacy, import_folder
 from .install import add_image, inspect
+from .paths import register_existing
 from .profiles import PROFILES
 from .store import (default_games_dir, find_repo_root, game_root_dir, list_games, load_game, publish_game,
                     verify_game)
@@ -49,6 +50,18 @@ def find_images(paths):
                 found.append(os.path.join(base, n))
             if base.count(os.sep) - p.count(os.sep) >= 3:
                 names[:] = []
+    return found
+
+
+
+def _detect_existing(a, games):
+    """Record games already on disk from a previous run or a root DRIVER2/ folder."""
+    root = getattr(a, "repo", None) or find_repo_root()
+    if not root:
+        return []
+    found = register_existing(root, games)
+    for g in found:
+        print("  found existing %s" % g["title"])
     return found
 
 
@@ -104,6 +117,7 @@ def cmd_import(a):
 
 def cmd_list(a):
     games = a.games_dir or default_games_dir()
+    _detect_existing(a, games)
     gs = list_games(games)
     print("Games folder: %s" % games)
     if not gs:
@@ -115,6 +129,7 @@ def cmd_list(a):
 
 def cmd_verify(a):
     games = a.games_dir or default_games_dir()
+    _detect_existing(a, games)
     ids = [a.game] if a.game else [g["id"] for g in list_games(games)]
     bad = 0
     for i in ids:
@@ -163,6 +178,9 @@ def cmd_doctor(a):
 def interactive(a):
     games = a.games_dir or default_games_dir()
     print("JERICHO game setup %s\nGames will be stored in: %s\n" % (__version__, games))
+    found = _detect_existing(a, games)
+    if found:
+        print("Already set up from files on disk: %s.\n" % (", ".join(g["title"] for g in found)))
     print("Every game is optional: press Enter to skip one. For each you can give")
     print("a disc image (.cue or .iso; drag it onto this window), or a folder you")
     print("already have (such as your REDRIVER2 DRIVER2 folder, which is copied).\n")

@@ -49,12 +49,15 @@ rem A shipped package has the tools beside the script and takes the first path.
 if not exist "%T%\bake.py" if exist "%~dp0..\..\..\JERICHO\MODS\bake\tools\car\bake.py" set "T=%~dp0..\..\..\JERICHO\MODS\bake\tools\car"
 set "LEV=DRIVER\LEVELS"
 set "D2=DRIVER2\LEVELS"
-rem 0.14 keeps the games in GAMES\<GAME>\. Setup should junction DRIVER\ to
-rem GAMES\DRIVER. A "Move my DRIVER here" can leave a remnant DRIVER\ folder
-rem when read-only disc files could not be deleted, and the bake would then
-rem read that stub (FLAT.LEV only) instead of the real levels. Prefer GAMES\.
-if not exist "%LEV%\MIAMI.LEV" if exist "GAMES\DRIVER\LEVELS\MIAMI.LEV" set "LEV=GAMES\DRIVER\LEVELS"
-if not exist "%D2%\HAVANA.LEV" if exist "GAMES\DRIVER2\LEVELS\HAVANA.LEV" set "D2=GAMES\DRIVER2\LEVELS"
+set "D2ROOT=DRIVER2"
+set "D2MISSIONS=DRIVER2\MISSIONS"
+set "EURO43LEV=EURO43\LEVELS"
+set "HAVE_D2="
+set "HAVE_D1="
+rem Paths are resolved in Python after Python itself is found (see below).
+rem Do not depend on a root DRIVER2 junction or on `if exist` with a relative
+rem path: both can fail when a leftover folder is in the way, files are
+rem read-only, or the install path is non-ASCII.
 set "OUT=JERICHO\MODS\carhacks\D1CARS"
 set "CITIES=MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 set "BETA=0"
@@ -104,6 +107,43 @@ if exist "%DEPS%" (
 	call :inline_deps || goto :fail
 )
 
+rem Resolve GAMES\<GAME> first, then a root DRIVER2\ / DRIVER\ / EURO43\ folder.
+rem Python does the existence check so cmd `if exist` is not the gate.
+set "JER_PATHS=%TEMP%\jer_bake_paths_%RANDOM%.cmd"
+if exist "%~dp0tools\resolve_game_paths.py" (
+	%PY% "%~dp0tools\resolve_game_paths.py" --root "%~dp0." --format bat --out "%JER_PATHS%" --prepare-write
+	if exist "%JER_PATHS%" call "%JER_PATHS%"
+	if exist "%JER_PATHS%" del "%JER_PATHS%" >nul 2>nul
+)
+if not "%HAVE_D2%"=="1" if exist "%~dp0GAMES\DRIVER2\LEVELS\HAVANA.LEV" (
+	set "D2=%~dp0GAMES\DRIVER2\LEVELS"
+	set "D2ROOT=%~dp0GAMES\DRIVER2"
+	set "D2MISSIONS=%~dp0GAMES\DRIVER2\MISSIONS"
+	set "HAVE_D2=1"
+)
+if not "%HAVE_D2%"=="1" if exist "%~dp0DRIVER2\LEVELS\HAVANA.LEV" (
+	set "D2=%~dp0DRIVER2\LEVELS"
+	set "D2ROOT=%~dp0DRIVER2"
+	set "D2MISSIONS=%~dp0DRIVER2\MISSIONS"
+	set "HAVE_D2=1"
+)
+if not "%HAVE_D1%"=="1" if exist "%~dp0GAMES\DRIVER\LEVELS\MIAMI.LEV" (
+	set "LEV=%~dp0GAMES\DRIVER\LEVELS"
+	set "HAVE_D1=1"
+)
+if not "%HAVE_D1%"=="1" if exist "%~dp0DRIVER\LEVELS\MIAMI.LEV" (
+	set "LEV=%~dp0DRIVER\LEVELS"
+	set "HAVE_D1=1"
+)
+if not "%BETA%"=="1" if exist "%~dp0GAMES\EURO43\LEVELS\MIAMI.LEV" (
+	set "EURO43LEV=%~dp0GAMES\EURO43\LEVELS"
+	set "BETA=1"
+)
+if not "%BETA%"=="1" if exist "%~dp0GAMES\EURO43\LEVELS\BETAMIAMI.LEV" (
+	set "EURO43LEV=%~dp0GAMES\EURO43\LEVELS"
+	set "BETA=1"
+)
+
 rem Pictures only. An existing bake is missing MIAMI.RAW. Do not rebuild the cars.
 if "%PORTRAITS_ONLY%"=="1" (
 	if not exist "%~dp0d1_portraits.py" (
@@ -120,16 +160,16 @@ if "%PORTRAITS_ONLY%"=="1" (
 	goto :finish
 )
 
-if not exist "%D2%" (
-	set "STEP=the Driver 2 game files were not found - there is no %D2% folder"
-	set "CAUSE=your Driver 2 data is not in a folder named DRIVER2 beside this script, or it is one folder too deep. The bake needs it for Driver 2 car measurements and the Jericho ped."
-	set "TODO=copy your Driver 2 game folder here so that DRIVER2\LEVELS exists with HAVANA.LEV inside, then run this again."
+if not "%HAVE_D2%"=="1" (
+	set "STEP=the Driver 2 game files were not found - there is no GAMES\DRIVER2\LEVELS or DRIVER2\LEVELS folder"
+	set "CAUSE=your Driver 2 data is not in GAMES\DRIVER2 (where setup puts it) and there is no DRIVER2 folder beside this script, or it is one folder too deep. The bake needs it for Driver 2 car measurements and the Jericho ped."
+	set "TODO=run SETUP_JERICHO and add Driver 2, or copy your Driver 2 game folder so that GAMES\DRIVER2\LEVELS exists with HAVANA.LEV inside, then run this again."
 	goto :fail
 )
 if not exist "%D2%\HAVANA.LEV" (
 	set "STEP=%D2%\HAVANA.LEV is missing"
-	set "CAUSE=DRIVER2\LEVELS exists but is incomplete or is not the retail Driver 2 data. The Jericho ped is built from HAVANA.LEV."
-	set "TODO=re-copy the full LEVELS folder from your Driver 2 install into DRIVER2, then run this again."
+	set "CAUSE=the Driver 2 LEVELS folder was found but is incomplete or is not the retail data. The Jericho ped is built from HAVANA.LEV. If you only added disc 2, add disc 1 as well."
+	set "TODO=run SETUP_JERICHO and add the other Driver 2 disc, or re-copy the full LEVELS folder from your Driver 2 install, then run this again."
 	goto :fail
 )
 
@@ -160,7 +200,7 @@ set "MT=%~dp0JERICHO\MODS\mp\tools"
 if not exist "%MT%\make_vegas_arenas.py" if exist "%~dp0..\..\..\JERICHO\MODS\mp\tools\make_vegas_arenas.py" set "MT=%~dp0..\..\..\JERICHO\MODS\mp\tools"
 echo [vegas] building Vegas MP 2 and 3 from your Driver 2 missions ...
 if exist "%MT%\make_vegas_arenas.py" (
-	%PY% "%MT%\make_vegas_arenas.py" --missions "DRIVER2\MISSIONS" || echo   ^(Vegas MP 2/3 not built -- those two maps stay hidden^)
+	%PY% "%MT%\make_vegas_arenas.py" --missions "%D2MISSIONS%" || echo   ^(Vegas MP 2/3 not built -- those two maps stay hidden^)
 ) else (
 	echo   ^(no make_vegas_arenas.py in this package -- Vegas MP 2/3 stay hidden^)
 )
@@ -169,18 +209,18 @@ echo.
 rem Say plainly whether the four Vegas map files exist now. When they are missing
 rem the game lists those maps as "content not installed".
 set "VEGAS_MISSING="
-for %%M in (M942 M943 M1382 M1383) do if not exist "DRIVER2\MISSIONS\%%M.D2MS" call set "VEGAS_MISSING=%%VEGAS_MISSING%% %%M.D2MS"
+for %%M in (M942 M943 M1382 M1383) do if not exist "%D2MISSIONS%\%%M.D2MS" call set "VEGAS_MISSING=%%VEGAS_MISSING%% %%M.D2MS"
 if not defined VEGAS_MISSING (
 	echo   Vegas map files: all four present ^(M942, M943, M1382, M1383^).
 ) else (
-	echo   WARNING: these Vegas map files are missing from DRIVER2\MISSIONS:%VEGAS_MISSING%
+	echo   WARNING: these Vegas map files are missing from %D2MISSIONS%:%VEGAS_MISSING%
 	echo   The game lists those maps as "content not installed" until they exist.
-	if not exist "DRIVER2\MISSIONS\MISSIONS.BLK" (
-		echo   Likely cause: DRIVER2\MISSIONS\MISSIONS.BLK is missing, so there is nothing to build them from.
-		echo   What to do  : copy the MISSIONS folder from your Driver 2 install into DRIVER2, then run this again.
+	if not exist "%D2MISSIONS%\MISSIONS.BLK" (
+		echo   Likely cause: %D2MISSIONS%\MISSIONS.BLK is missing, so there is nothing to build them from.
+		echo   What to do  : copy the MISSIONS folder from your Driver 2 install into GAMES\DRIVER2 (or DRIVER2), then run this again.
 	) else (
-		echo   Likely cause: the Vegas step above did not run or failed ^(read its message^), or DRIVER2\MISSIONS is read-only or incomplete.
-		echo   What to do  : make DRIVER2\MISSIONS writable, then run this again. The cars are not affected.
+		echo   Likely cause: the Vegas step above did not run or failed ^(read its message^), or %D2MISSIONS% is read-only or incomplete.
+		echo   What to do  : make %D2MISSIONS% writable, then run this again. The cars are not affected.
 	)
 )
 echo.
@@ -213,16 +253,21 @@ if not exist "%LEV%\MIAMI.LEV" (
 
 rem Euro Demo 43 is optional. Detect it once, and let the player see that we found
 rem it: Beta Miami only exists in that leaked beta build.
-if exist "EURO43\LEVELS\MIAMI.LEV" (
+if "%BETA%"=="1" (
+	echo   * Euro Demo 43 detected in %EURO43LEV% -- Beta Miami is joining the garage.
+	echo.
+) else if exist "EURO43\LEVELS\MIAMI.LEV" (
 	set "BETA=1"
+	set "EURO43LEV=EURO43\LEVELS"
 	echo   * Euro Demo 43 detected in EURO43\ -- Beta Miami is joining the garage.
 	echo.
 ) else if exist "EURO43\LEVELS\BETAMIAMI.LEV" (
 	set "BETA=1"
+	set "EURO43LEV=EURO43\LEVELS"
 	echo   * Euro Demo 43 detected in EURO43\ ^(renamed BETAMIAMI.LEV^) -- Beta Miami is joining the garage.
 	echo.
 ) else (
-	echo   ^(no EURO43\LEVELS\MIAMI.LEV -- Beta Miami stays parked; baking the seven retail cities^)
+	echo   ^(no EURO43\LEVELS\MIAMI.LEV or GAMES\EURO43\LEVELS -- Beta Miami stays parked; baking the seven retail cities^)
 	echo.
 )
 if "%BETA%"=="1" set "CITIES=%CITIES%,BETAMIAMI"

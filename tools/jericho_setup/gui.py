@@ -25,7 +25,8 @@ from .folderimport import import_folder
 from .iniedit import get_value, set_value
 from .install import add_image
 from .profiles import BY_ID
-from .store import default_games_dir, find_repo_root, load_game, publish_game, verify_game
+from .paths import register_existing
+from .store import _is_link, default_games_dir, find_repo_root, list_games, load_game, publish_game, verify_game
 
 SHOW_DRIVER_PC = True        # set False to hide the Driver (PC) card
 ORDER = ("driver2", "driver1", "driver1-euro43") + (("driverpc",) if SHOW_DRIVER_PC else ())
@@ -254,6 +255,17 @@ def make_app(repo_root, games_dir):
                                          corner_radius=6, border_width=1, border_color=LINE)
             self.logbox.configure(state="disabled")
             self.log_shown = False
+            # Games left by a previous setup run (GAMES/<GAME> or a root
+            # DRIVER2/ folder) are recorded and shown as Ready; the user is
+            # not asked to add them again.
+            try:
+                found = register_existing(self.repo, self.games) if self.repo else []
+            except Exception as e:
+                found = []
+                self.log("note: could not scan for existing games (%s)" % e)
+            for g in found:
+                where = g.get("external_path") or os.path.join(self.games, BY_ID[g["id"]].folder)
+                self.log("found existing %s at %s" % (g["title"], where))
             self.refresh_games()
 
         def build_card(self, parent, prof):
@@ -289,7 +301,8 @@ def make_app(repo_root, games_dir):
             if not prof.legacy_dir or not self.repo:
                 return None
             d = os.path.join(self.repo, prof.legacy_dir)
-            return d if os.path.isdir(d) and not os.path.islink(d) else None
+            # A Windows junction is a directory but is not os.path.islink.
+            return d if os.path.isdir(d) and not _is_link(d) else None
 
         def refresh_games(self):
             self.finish_btn.configure(state="normal" if any(load_game(self.games, p.id) for p in PROFILES) else "disabled")
@@ -397,11 +410,23 @@ def make_app(repo_root, games_dir):
             self.progress.start()
             self.log("> %s" % os.path.basename(script))
             cmd = ["cmd", "/c", script] if sys.platform == "win32" else ["bash", script]
+            # Same user and the install folder as cwd. The bat also cds to
+            # its own directory; the bake then resolves GAMES/<GAME> in
+            # Python so it does not depend on a root junction or on `if exist`.
+            env = os.environ.copy()
+            if self.games:
+                env["JERICHO_GAMES_DIR"] = self.games
+            if self.repo:
+                for g in list_games(self.games):
+                    try:
+                        publish_game(self.games, g, self.repo, mode="link")  # never copy the game on Bake now
+                    except SetupError:
+                        pass
 
             def work():
                 try:
                     kw = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
-                    self.proc = subprocess.Popen(cmd, cwd=self.repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    self.proc = subprocess.Popen(cmd, cwd=self.repo, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                                  stderr=subprocess.STDOUT, text=True, errors="replace", **kw)
                     for line in self.proc.stdout:
                         self.q.put(("bakeline", line.rstrip("\r\n"), None))

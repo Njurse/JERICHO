@@ -21,7 +21,8 @@ from jericho_setup.folderimport import adopt_legacy, import_folder  # noqa: E402
 from jericho_setup.iniedit import get_value, set_value  # noqa: E402
 from jericho_setup.install import add_image, inspect  # noqa: E402
 from jericho_setup.profiles import identify, profile_for_serial, serial_from_system_cnf  # noqa: E402
-from jericho_setup.store import find_repo_root,  list_games, publish_game, verify_game  # noqa: E402
+from jericho_setup.paths import find_game, register_existing, resolve  # noqa: E402
+from jericho_setup.store import find_repo_root,  list_games, load_game, publish_game, verify_game  # noqa: E402
 
 
 def _rec(name, extent, size, is_dir=False):
@@ -445,6 +446,98 @@ class T(unittest.TestCase):
         self.assertEqual(publish_game(self.games, got[0], repo), "link")
         self.assertTrue(os.path.isfile(os.path.join(repo, "DRIVER", "LEVELS", "MIAMI.LEV")))
         self.assertEqual(verify_game(self.games, "driver1"), [])
+
+    def _repo(self):
+        repo = os.path.join(self.d, "install")
+        os.makedirs(os.path.join(repo, "JERICHO"))
+        open(os.path.join(repo, "jericho_setup.py"), "w").write("#\n")
+        return repo
+
+    def _put_d2(self, base, nested=""):
+        root = os.path.join(base, *([p for p in nested.split("/") if p]))
+        os.makedirs(os.path.join(root, "LEVELS"))
+        os.makedirs(os.path.join(root, "MISSIONS"))
+        open(os.path.join(root, "LEVELS", "HAVANA.LEV"), "wb").write(b"h" * 200)
+        open(os.path.join(root, "MISSIONS", "MISSIONS.BLK"), "wb").write(b"m" * 50)
+        return root
+
+    def test_resolve_uses_games_when_the_root_folder_is_missing(self):
+        # Fresh 0.14.2 layout: setup stored the game in GAMES/ and the root
+        # DRIVER2 junction was never created (or could not be).
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        self._put_d2(os.path.join(games, "DRIVER2"))
+        self.assertFalse(os.path.isdir(os.path.join(repo, "DRIVER2")))
+        r = resolve(repo, games)
+        self.assertEqual(r["HAVE_D2"], "1")
+        self.assertTrue(os.path.samefile(r["D2"], os.path.join(games, "DRIVER2", "LEVELS")))
+        self.assertTrue(os.path.samefile(r["D2ROOT"], os.path.join(games, "DRIVER2")))
+        self.assertTrue(os.path.isfile(os.path.join(r["D2MISSIONS"], "MISSIONS.BLK")))
+        self.assertTrue(os.path.samefile(find_game(repo, games, "driver2"), os.path.join(games, "DRIVER2")))
+
+    def test_resolve_prefers_games_over_a_stub_root_folder(self):
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        self._put_d2(os.path.join(games, "DRIVER2"))
+        stub = os.path.join(repo, "DRIVER2", "LEVELS")
+        os.makedirs(stub)
+        open(os.path.join(stub, "FLAT.LEV"), "wb").write(b"leftover")
+        r = resolve(repo, games)
+        self.assertEqual(r["HAVE_D2"], "1")
+        self.assertTrue(os.path.samefile(r["D2"], os.path.join(games, "DRIVER2", "LEVELS")))
+
+    def test_resolve_follows_game_root_nesting(self):
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        # Imported one folder too high: GAMES/DRIVER2/DRIVER2/LEVELS/HAVANA.LEV
+        self._put_d2(os.path.join(games, "DRIVER2"), "DRIVER2")
+        r = resolve(repo, games)
+        self.assertEqual(r["HAVE_D2"], "1")
+        self.assertTrue(os.path.samefile(r["D2"], os.path.join(games, "DRIVER2", "DRIVER2", "LEVELS")))
+
+    def test_register_existing_games_folder_without_manifest(self):
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        self._put_d2(os.path.join(games, "DRIVER2"))
+        self.assertIsNone(load_game(games, "driver2"))
+        got = register_existing(repo, games)
+        self.assertEqual([g["id"] for g in got], ["driver2"])
+        self.assertIsNone(got[0].get("external_path"))
+        self.assertEqual(verify_game(games, "driver2"), [])
+        # Files were not copied or moved.
+        self.assertTrue(os.path.isfile(os.path.join(games, "DRIVER2", "LEVELS", "HAVANA.LEV")))
+        # A second scan does not write again.
+        self.assertEqual(register_existing(repo, games), [])
+
+    def test_register_existing_legacy_root_without_reimport(self):
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        src = self._put_d2(os.path.join(repo, "DRIVER2"))
+        got = register_existing(repo, games)
+        self.assertEqual([g["id"] for g in got], ["driver2"])
+        self.assertTrue(os.path.samefile(got[0]["external_path"], src))
+        self.assertEqual(verify_game(games, "driver2"), [])
+        # Original files stay put; GAMES/DRIVER2 holds only the manifest.
+        self.assertTrue(os.path.isfile(os.path.join(src, "LEVELS", "HAVANA.LEV")))
+        self.assertFalse(os.path.isfile(os.path.join(games, "DRIVER2", "LEVELS", "HAVANA.LEV")))
+        self.assertTrue(os.path.isfile(os.path.join(games, "DRIVER2", "game.json")))
+        r = resolve(repo, games)
+        self.assertEqual(r["HAVE_D2"], "1")
+        self.assertTrue(os.path.samefile(r["D2"], os.path.join(src, "LEVELS")))
+
+    def test_resolve_driver1_and_euro43_from_games(self):
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        self._d1_folder(os.path.join(games, "DRIVER"))
+        os.makedirs(os.path.join(games, "EURO43", "LEVELS"))
+        open(os.path.join(games, "EURO43", "LEVELS", "BETAMIAMI.LEV"), "wb").write(b"b" * 50)
+        r = resolve(repo, games)
+        self.assertEqual(r["HAVE_D1"], "1")
+        self.assertEqual(r["BETA"], "1")
+        self.assertTrue(os.path.isfile(os.path.join(r["LEV"], "MIAMI.LEV")))
+        self.assertTrue(os.path.isfile(os.path.join(r["EURO43LEV"], "BETAMIAMI.LEV")))
+
+
 
 if __name__ == "__main__":
     unittest.main()

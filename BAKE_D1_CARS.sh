@@ -78,10 +78,13 @@ if [ ! -f "$T/bake.py" ] && [ -f "$HERE/../../../JERICHO/MODS/bake/tools/car/bak
 fi
 LEV="DRIVER/LEVELS"
 D2="DRIVER2/LEVELS"
-# 0.14 keeps the games in GAMES/<GAME>/. Prefer that if DRIVER/LEVELS has no MIAMI.LEV
-# (a leftover stub after a move that could not delete read-only files).
-if [ ! -f "$LEV/MIAMI.LEV" ] && [ -f "GAMES/DRIVER/LEVELS/MIAMI.LEV" ]; then LEV="GAMES/DRIVER/LEVELS"; fi
-if [ ! -f "$D2/HAVANA.LEV" ] && [ -f "GAMES/DRIVER2/LEVELS/HAVANA.LEV" ]; then D2="GAMES/DRIVER2/LEVELS"; fi
+D2ROOT="DRIVER2"
+D2MISSIONS="DRIVER2/MISSIONS"
+EURO43LEV="EURO43/LEVELS"
+HAVE_D2=0
+HAVE_D1=0
+# Paths are resolved in Python after Python itself is found (see below).
+# Do not depend on a root DRIVER2 junction.
 OUT="JERICHO/MODS/carhacks/D1CARS"
 CITIES="MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 BETA=0
@@ -164,6 +167,44 @@ elif ! "$PY" -c "import PIL" >/dev/null 2>&1; then
 			"install it by hand (\"$PY\" -m pip install --user Pillow, or: sudo apt install python3-pil), then run this again."
 fi
 
+# Resolve GAMES/<GAME> first, then a root DRIVER2/ / DRIVER/ / EURO43/ folder.
+# Python does the existence check so the bake does not depend on a junction.
+JER_PATHS="$(mktemp "${TMPDIR:-/tmp}/jer_bake_paths.XXXXXX.sh")"
+if [ -f "$HERE/tools/resolve_game_paths.py" ]; then
+	"$PY" "$HERE/tools/resolve_game_paths.py" --root "$HERE" --format sh --out "$JER_PATHS" --prepare-write || true
+	# shellcheck disable=SC1090
+	[ -s "$JER_PATHS" ] && . "$JER_PATHS"
+	rm -f "$JER_PATHS"
+fi
+if [ "$HAVE_D2" != 1 ] && [ -f "$HERE/GAMES/DRIVER2/LEVELS/HAVANA.LEV" ]; then
+	D2="$HERE/GAMES/DRIVER2/LEVELS"
+	D2ROOT="$HERE/GAMES/DRIVER2"
+	D2MISSIONS="$HERE/GAMES/DRIVER2/MISSIONS"
+	HAVE_D2=1
+fi
+if [ "$HAVE_D2" != 1 ] && [ -f "$HERE/DRIVER2/LEVELS/HAVANA.LEV" ]; then
+	D2="$HERE/DRIVER2/LEVELS"
+	D2ROOT="$HERE/DRIVER2"
+	D2MISSIONS="$HERE/DRIVER2/MISSIONS"
+	HAVE_D2=1
+fi
+if [ "$HAVE_D1" != 1 ] && [ -f "$HERE/GAMES/DRIVER/LEVELS/MIAMI.LEV" ]; then
+	LEV="$HERE/GAMES/DRIVER/LEVELS"
+	HAVE_D1=1
+fi
+if [ "$HAVE_D1" != 1 ] && [ -f "$HERE/DRIVER/LEVELS/MIAMI.LEV" ]; then
+	LEV="$HERE/DRIVER/LEVELS"
+	HAVE_D1=1
+fi
+if [ "$BETA" != 1 ] && [ -f "$HERE/GAMES/EURO43/LEVELS/MIAMI.LEV" ]; then
+	EURO43LEV="$HERE/GAMES/EURO43/LEVELS"
+	BETA=1
+fi
+if [ "$BETA" != 1 ] && [ -f "$HERE/GAMES/EURO43/LEVELS/BETAMIAMI.LEV" ]; then
+	EURO43LEV="$HERE/GAMES/EURO43/LEVELS"
+	BETA=1
+fi
+
 # Pictures only. A bank already at the current BAKE_VERSION is missing
 # MIAMI.RAW; encoding it does not rebuild the cars and does not need DRIVER/.
 if [ "$PORTRAITS_ONLY" = 1 ]; then
@@ -178,15 +219,15 @@ if [ "$PORTRAITS_ONLY" = 1 ]; then
 	exit 0
 fi
 
-if [ ! -d "$D2" ]; then
-	fail "the Driver 2 game files were not found (no \"$D2\" folder)." \
-		"your Driver 2 data is not in a folder named DRIVER2 beside this script, or it is in a sub-folder. The bake needs it for Driver 2's car measurements and the Jericho ped." \
-		"copy your Driver 2 game folder here so that DRIVER2/LEVELS/ exists (DRIVER2/LEVELS/HAVANA.LEV should be inside), then run this again."
+if [ "$HAVE_D2" != 1 ]; then
+	fail "the Driver 2 game files were not found (no GAMES/DRIVER2/LEVELS or DRIVER2/LEVELS folder)." \
+		"your Driver 2 data is not in GAMES/DRIVER2 (where setup puts it) and there is no DRIVER2 folder beside this script, or it is in a sub-folder. The bake needs it for Driver 2's car measurements and the Jericho ped." \
+		"run SETUP_JERICHO and add Driver 2, or copy your Driver 2 game folder so that GAMES/DRIVER2/LEVELS exists with HAVANA.LEV inside, then run this again."
 fi
 if [ ! -f "$D2/HAVANA.LEV" ]; then
 	fail "\"$D2/HAVANA.LEV\" is missing." \
-		"DRIVER2/LEVELS exists but is incomplete or is not the retail Driver 2 data. The Jericho ped is built from HAVANA.LEV." \
-		"re-copy the full LEVELS folder from your Driver 2 install into DRIVER2/, then run this again."
+		"the Driver 2 LEVELS folder was found but is incomplete or is not the retail data. The Jericho ped is built from HAVANA.LEV. If you only added disc 2, add disc 1 as well." \
+		"run SETUP_JERICHO and add the other Driver 2 disc, or re-copy the full LEVELS folder from your Driver 2 install, then run this again."
 fi
 
 # Peds first: DRIVER2/LEVELS/JMPPED.LEV (stock Tanner + Jericho) is built from
@@ -216,7 +257,7 @@ if [ ! -f "$MT/make_vegas_arenas.py" ] && [ -f "$HERE/../../../JERICHO/MODS/mp/t
 fi
 echo "[vegas] building Vegas MP 2 and 3 from your Driver 2 missions ..."
 if [ -f "$MT/make_vegas_arenas.py" ]; then
-	"$PY" "$MT/make_vegas_arenas.py" --missions "DRIVER2/MISSIONS" || echo "  (Vegas MP 2/3 not built -- those two maps stay hidden)"
+	"$PY" "$MT/make_vegas_arenas.py" --missions "$D2MISSIONS" || echo "  (Vegas MP 2/3 not built -- those two maps stay hidden)"
 else
 	echo "  (no make_vegas_arenas.py in this package -- Vegas MP 2/3 stay hidden)"
 fi
@@ -224,20 +265,20 @@ fi
 # reason the game's map list shows those maps as "content not installed".
 VEGAS_MISSING=""
 for m in M942 M943 M1382 M1383; do
-	if [ ! -f "DRIVER2/MISSIONS/$m.D2MS" ]; then VEGAS_MISSING="$VEGAS_MISSING $m.D2MS"; fi
+	if [ ! -f "$D2MISSIONS/$m.D2MS" ]; then VEGAS_MISSING="$VEGAS_MISSING $m.D2MS"; fi
 done
 if [ -z "$VEGAS_MISSING" ]; then
 	echo "  Vegas map files: all four present (M942, M943, M1382, M1383)."
 else
 	echo
-	echo "  WARNING: these Vegas map files are missing from DRIVER2/MISSIONS:$VEGAS_MISSING"
+	echo "  WARNING: these Vegas map files are missing from $D2MISSIONS:$VEGAS_MISSING"
 	echo "  The game lists those maps as \"content not installed\" until they exist."
-	if [ ! -f "DRIVER2/MISSIONS/MISSIONS.BLK" ]; then
-		echo "  Likely cause: DRIVER2/MISSIONS/MISSIONS.BLK is missing, so there is nothing to build them from."
-		echo "  What to do  : copy the MISSIONS folder from your Driver 2 install into DRIVER2/, then run this again."
+	if [ ! -f "$D2MISSIONS/MISSIONS.BLK" ]; then
+		echo "  Likely cause: $D2MISSIONS/MISSIONS.BLK is missing, so there is nothing to build them from."
+		echo "  What to do  : copy the MISSIONS folder from your Driver 2 install into GAMES/DRIVER2 (or DRIVER2/), then run this again."
 	else
-		echo "  Likely cause: the Vegas step above did not run or failed (read its message), or DRIVER2/MISSIONS is read-only or incomplete."
-		echo "  What to do  : make DRIVER2/MISSIONS writable, then run this again. The cars are not affected."
+		echo "  Likely cause: the Vegas step above did not run or failed (read its message), or $D2MISSIONS is read-only or incomplete."
+		echo "  What to do  : make $D2MISSIONS writable, then run this again. The cars are not affected."
 	fi
 fi
 echo
@@ -278,16 +319,21 @@ fi
 
 # Euro Demo 43 is optional. Detect it once, and let the player see that we found
 # it: Beta Miami only exists in that leaked beta build.
-if [ -f "EURO43/LEVELS/MIAMI.LEV" ]; then
+if [ "$BETA" = 1 ]; then
+	echo "  * Euro Demo 43 detected in $EURO43LEV -- Beta Miami is joining the garage."
+	echo
+elif [ -f "EURO43/LEVELS/MIAMI.LEV" ]; then
 	BETA=1
+	EURO43LEV="EURO43/LEVELS"
 	echo "  * Euro Demo 43 detected in EURO43/ -- Beta Miami is joining the garage."
 	echo
 elif [ -f "EURO43/LEVELS/BETAMIAMI.LEV" ]; then
 	BETA=1
+	EURO43LEV="EURO43/LEVELS"
 	echo "  * Euro Demo 43 detected in EURO43/ (renamed BETAMIAMI.LEV) -- Beta Miami is joining the garage."
 	echo
 else
-	echo "  (no EURO43/LEVELS/MIAMI.LEV -- Beta Miami stays parked; baking the seven retail cities)"
+	echo "  (no EURO43/LEVELS/MIAMI.LEV or GAMES/EURO43/LEVELS -- Beta Miami stays parked; baking the seven retail cities)"
 	echo
 fi
 if [ "$BETA" = 1 ]; then
