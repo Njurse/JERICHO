@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -133,6 +134,32 @@ def data_mods(src_dir):
     """Installed-only packs: mod.toml WITH runtime = "data"."""
     return [i for i, t in scan_mods(src_dir)
             if _mod_runtime(t) == "data"]
+
+
+def release_mods(src_dir):
+    """Ids in JERICHO_RELEASE_MODS (src_rebuild/premake5.lua).
+
+    That table is the single source of truth for what a Release build
+    carries. There is no mod.toml dev-only/experimental flag. Returns
+    None when the file or table cannot be read.
+    """
+    path = os.path.join(src_dir, "premake5.lua")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    match = re.search(r"JERICHO_RELEASE_MODS\s*=\s*\{(.*?)\}", text, re.S)
+    if match is None:
+        return None
+    ids = re.findall(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*true\b", match.group(1), re.M)
+    return ids or None
+
+
+def _is_build_release_mods_dir(path, src_dir):
+    """True only for src_rebuild/bin/Release/JERICHO/MODS, not Release_dev."""
+    expected = os.path.abspath(os.path.join(src_dir, "bin", "Release", "JERICHO", "MODS"))
+    return os.path.normcase(os.path.abspath(path)) == os.path.normcase(expected)
 
 
 def find_src_dir(explicit):
@@ -553,11 +580,27 @@ def copy_addons(ctx):
     if not targets:
         return 0
 
+    # A Release package must not receive dev-only runtime addons
+    # (debugorbit, example, directorbox, ...). copy_addons used to land
+    # every addon in bin/Release as well as bin/<config>, which is how
+    # those DLLs shipped without their mod.toml. Only addons named in
+    # JERICHO_RELEASE_MODS (currently bake) go there. Release_dev, Debug,
+    # and a player's runtime MODS folder still get every built addon.
+    release_ids = release_mods(ctx.src)
+    if release_ids is None:
+        eprint("build.py: cannot read JERICHO_RELEASE_MODS from premake5.lua; "
+               "refusing to copy runtime addons into bin/Release")
+
     for mid in addon_mods(ctx.src):
         built = os.path.join(root, mid, mid + ext)
         if not os.path.isfile(built):
             continue
         for t in targets:
+            if _is_build_release_mods_dir(t, ctx.src) and (
+                    release_ids is None or mid not in release_ids):
+                if not ctx.dry_run:
+                    print("[build] skip dev-only addon %s -> bin/Release" % mid, flush=True)
+                continue
             dst = os.path.join(t, mid)
             if ctx.dry_run:
                 print("[build] (dry-run) copy %s -> %s" % (built, dst), flush=True)

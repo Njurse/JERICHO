@@ -376,23 +376,26 @@ jobs:
         shell: cmd
         run: JERICHO\sdk\test\build_test.bat
 
-      # Runtime addons (runtime = "dll": bake, fulltwist, yarisbounce, ...). The
+      # Runtime addons (runtime = "dll": bake, fulltwist, ...). The
       # solution build above makes the exe only; without bake.dll the core suite
       # is incomplete and the loader refuses every store addon (FULL TWIST
-      # included). build.py installs them into bin/<config>; both packages ship
-      # them, so copy the built DLLs into the other configuration as well.
+      # included). build.py installs every addon into bin/Release_dev, and only
+      # JERICHO_RELEASE_MODS addons (bake) into bin/Release. The recopy below
+      # is the belt so a stale bin/ cannot leak a dev-only DLL.
       - name: Build runtime addon DLLs
         shell: pwsh
         run: |
           python JERICHO/build.py mods
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # Dev-only addons ship in Release_dev (and the mod repo) only.
-          $devOnly = @('directorbox')
+          # JERICHO_RELEASE_MODS in premake5.lua is the Release set; there is
+          # no mod.toml dev-only flag. Release_dev keeps every addon.
+          $releaseMods = @(python tools/check_release_mods.py --ids)
+          if ($LASTEXITCODE -ne 0) { throw "failed to read JERICHO_RELEASE_MODS" }
           Get-ChildItem "JERICHO/MODS/*/*.dll" | ForEach-Object {
             $id = $_.Directory.Name
             if ($_.BaseName -ne $id) { return }
             foreach ($cfg in @('Release', 'Release_dev')) {
-              if ($devOnly -contains $id -and $cfg -eq 'Release') { continue }
+              if ($cfg -eq 'Release' -and $releaseMods -notcontains $id) { continue }
               $dst = "src_rebuild/bin/$cfg/JERICHO/MODS/$id"
               New-Item -ItemType Directory -Force -Path $dst | Out-Null
               Copy-Item $_.FullName $dst -Force
@@ -595,6 +598,13 @@ jobs:
                 Where-Object { $_.Name -eq '.git' } |
                 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
+            # Refuse a Release tree that still has a folder with no mod.toml
+            # (the old DLL-only leak) or a module that is not in the Release set.
+            if ($cfg -eq 'Release') {
+              python tools/check_release_mods.py --package $bin
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+
             Compress-Archive -Path "$bin/*" -DestinationPath "JERICHO_${cfg}_win64.zip" -Force
           }
 
@@ -744,14 +754,19 @@ jobs:
           test ! -f JERICHO/MODS/example/libexample.so
           JERICHO/sdk/build_mods.sh example
           test -f JERICHO/sdk/example/example.so
-          # ship the addons in BOTH packages (build.py lands them in bin/Release only);
-          # bake.so missing means the core suite refuses every store addon
-          # Dev-only addons ship in Release_dev (and the mod repo) only.
+          # build.py installs every addon into bin/Release_dev, and only
+          # JERICHO_RELEASE_MODS addons (bake) into bin/Release. The recopy
+          # below is the belt so a stale bin/ cannot leak a dev-only .so.
+          # bake.so missing means the core suite refuses every store addon.
+          release_mods=$(python3 tools/check_release_mods.py --ids) || exit 1
+          release_mods=$(printf '%s' "$release_mods" | tr '\n' ' ')
           for so in JERICHO/MODS/*/*.so; do
             id=$(basename "$(dirname "$so")")
             [ "$(basename "$so" .so)" = "$id" ] || continue
             for cfg in Release Release_dev; do
-              case "$cfg:$id" in Release:directorbox) continue ;; esac
+              if [ "$cfg" = "Release" ]; then
+                case " $release_mods " in *" $id "*) ;; *) continue ;; esac
+              fi
               mkdir -p "src_rebuild/bin/$cfg/JERICHO/MODS/$id"
               cp "$so" "src_rebuild/bin/$cfg/JERICHO/MODS/$id/"
             done
@@ -876,6 +891,12 @@ jobs:
             # A mod checkout's .git is not game data; the mirror strips it and
             # this catches a stale bin/ left over from an earlier build.
             find "$d/JERICHO/MODS" -name .git -exec rm -rf {} + 2>/dev/null || true
+
+            # Refuse a Release tree that still has a folder with no mod.toml
+            # (the old DLL-only leak) or a module that is not in the Release set.
+            if [ "$cfg" = "Release" ]; then
+              python3 tools/check_release_mods.py --package "$d" || exit 1
+            fi
 
             ( cd "$d" && tar -czf "$GITHUB_WORKSPACE/JERICHO_${cfg}_linux-x64.tar.gz" \
                 --exclude=FontTool --exclude=gen_exports --exclude='lib*.a' \
