@@ -217,7 +217,7 @@ if not defined VEGAS_MISSING (
 	echo   The game lists those maps as "content not installed" until they exist.
 	if not exist "%D2MISSIONS%\MISSIONS.BLK" (
 		echo   Likely cause: %D2MISSIONS%\MISSIONS.BLK is missing, so there is nothing to build them from.
-		echo   What to do  : copy the MISSIONS folder from your Driver 2 install into GAMES\DRIVER2 (or DRIVER2), then run this again.
+		echo   What to do  : copy the MISSIONS folder from your Driver 2 install into GAMES\DRIVER2 ^(or DRIVER2^), then run this again.
 	) else (
 		echo   Likely cause: the Vegas step above did not run or failed ^(read its message^), or %D2MISSIONS% is read-only or incomplete.
 		echo   What to do  : make %D2MISSIONS% writable, then run this again. The cars are not affected.
