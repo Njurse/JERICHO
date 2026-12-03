@@ -9,7 +9,7 @@ from .errors import SetupError
 from .folderimport import adopt_legacy, import_folder
 from .install import add_image, inspect
 from .paths import register_existing
-from .profiles import PROFILES
+from .profiles import PROFILES, describe_release, release_of
 from .store import (default_games_dir, find_repo_root, game_root_dir, list_games, load_game, publish_game,
                     verify_game)
 
@@ -89,7 +89,8 @@ def cmd_add(a):
     for p in targets:
         print("Adding %s" % p)
         g = add_image(p, games, force_game=a.game, want_audio=not a.no_audio, force=a.force, progress=_bar)
-        print("  done: %s (disc %d of this game, %d files so far)" % (g["title"], len(g["discs"]), len(g["files"])))
+        rel = describe_release(release_of(g))
+        print("  done: %s%s (disc %d of this game, %d files so far)" % (g["title"], " " + rel if rel else "", len(g["discs"]), len(g["files"])))
         for s in g.pop("_skipped", []):
             print("  note: skipped a file with an unsafe name: %s" % s)
         if g["id"] == "driver2" and len(g["discs"]) < 2:
@@ -123,7 +124,8 @@ def cmd_list(a):
     if not gs:
         print("  nothing set up yet. Run: python jericho_setup.py add <your .cue or .iso>")
     for g in gs:
-        print("  %-16s %s, %d disc(s), %d files, %d music tracks" % (g["id"], g["title"], len(g["discs"]), len(g["files"]), len(g.get("audio", []))))
+        rel = describe_release(release_of(g))
+        print("  %-16s %s%s, %d disc(s), %d files, %d music tracks" % (g["id"], g["title"], " [" + rel + "]" if rel else "", len(g["discs"]), len(g["files"]), len(g.get("audio", []))))
     return 0
 
 

@@ -24,7 +24,7 @@ from .errors import SetupError
 from .folderimport import import_folder
 from .iniedit import get_value, set_value
 from .install import add_image
-from .profiles import BY_ID
+from .profiles import BY_ID, describe_release, release_of
 from .paths import register_existing
 from .store import _is_link, default_games_dir, find_repo_root, list_games, load_game, publish_game, verify_game
 
@@ -314,6 +314,8 @@ def make_app(repo_root, games_dir):
                         have = {d.get("disc_no", 0) for d in g["discs"]}
                         detail = (" · disc 1 %s · disc 2 %s" % ("✓" if 1 in have else "(not added)", "✓" if 2 in have else "(not added)")
                                   if have & {1, 2} else " · %d disc(s)" % len(g["discs"]))
+                        rel = describe_release(release_of(g))
+                        detail += " · " + rel if rel else ""
                     else:
                         detail = " · %d file(s)" % len(g["files"])
                     music = " · %d music track(s)" % len(g["audio"]) if g.get("audio") else ""

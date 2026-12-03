@@ -43,6 +43,23 @@ class Profile:
         return roots[0] if roots else None
 
 
+# Driver 2 PlayStation releases: product code on the disc (SYSTEM.CNF) -> (disc number, region, language).
+# The language is the game's own code: LanguageNames in src_rebuild/Game/dr2locale.c:20, which the game
+# loads as LANG/<code>_GAME.LTXT; its index is `[game] languageId` in config.ini (redriver2_psxpc.cpp:663).
+# Codes from Redump / PSXDataCenter: SLES-0299x and SLES-1299x are discs 1 and 2 of the PAL releases.
+# A disc not listed here is still accepted (it is recognised by its level files); it is just recorded
+# without a region or language.
+LANGUAGE_IDS = {"EN": 0, "IT": 1, "GE": 2, "FR": 3, "SP": 4}
+
+D2_RELEASES = {
+    "SLUS-01161": (1, "NTSC-U", "EN"), "SLUS-01318": (2, "NTSC-U", "EN"),
+    "SLES-02993": (1, "PAL", "EN"), "SLES-12993": (2, "PAL", "EN"),
+    "SLES-02994": (1, "PAL", "FR"), "SLES-12994": (2, "PAL", "FR"),
+    "SLES-02995": (1, "PAL", "GE"), "SLES-12995": (2, "PAL", "GE"),
+    "SLES-02996": (1, "PAL", "IT"), "SLES-12996": (2, "PAL", "IT"),
+    "SLES-02997": (1, "PAL", "SP"), "SLES-12997": (2, "PAL", "SP"),
+}
+
 # Order matters: the most specific profile first.
 PROFILES = [
     Profile("driver1-euro43", "Driver 1 Euro Demo 43", "EURO43",
@@ -55,7 +72,7 @@ PROFILES = [
     Profile("driver2", "Driver 2", "DRIVER2",
             any_of=["LEVELS/HAVANA.LEV", "LEVELS/CHICAGO.LEV", "LEVELS/VEGAS.LEV", "LEVELS/RIO.LEV"],
             note="two discs; install both, they merge into one folder",
-            serials={"SLUS-01161": 1, "SLUS-01318": 2}),
+            serials={s: r[0] for s, r in D2_RELEASES.items()}),
 ]
 
 # The 1999 PC release has no PlayStation serial and its layout is not known here,
@@ -72,6 +89,34 @@ def profile_for_serial(serial):
         if serial in p.serials:
             return p, p.serials[serial]
     return None, 0
+
+
+def release_for_serial(serial):
+    """{"serial", "region", "language", "language_id"} for a known Driver 2 disc, else None."""
+    r = D2_RELEASES.get(serial)
+    if not r:
+        return None
+    return {"serial": serial, "region": r[1], "language": r[2], "language_id": LANGUAGE_IDS[r[2]]}
+
+
+def release_of(game):
+    """What was installed: the recorded release, or one worked out from the discs' serials
+    (so a game.json written before this field existed still answers). None if unknown."""
+    if game.get("release"):
+        return game["release"]
+    for d in game.get("discs", []):
+        r = release_for_serial(d.get("serial", ""))
+        if r:
+            return r
+    return None
+
+
+def describe_release(rel):
+    """"PAL French (languageId 3)" style text for messages, '' when unknown."""
+    if not rel:
+        return ""
+    names = {"EN": "English", "FR": "French", "GE": "German", "IT": "Italian", "SP": "Spanish"}
+    return "%s %s (languageId %d)" % (rel["region"], names[rel["language"]], rel["language_id"])
 
 
 def identify(paths, force=None):

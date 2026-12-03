@@ -9,7 +9,7 @@ from .discimage import open_image
 from .errors import SetupError
 from .extract import extract_audio, extract_files, plan_bytes, safe_join
 from .iso9660 import read_tree
-from .profiles import BY_ID, identify, profile_for_serial, serial_from_system_cnf
+from .profiles import BY_ID, describe_release, identify, profile_for_serial, release_for_serial, release_of, serial_from_system_cnf
 from .store import game_dir, load_game, merge_tree, save_game
 
 
@@ -51,6 +51,7 @@ def add_image(path, games_dir, force_game=None, want_audio=True, force=False, pr
             if e.path.upper() == "SYSTEM.CNF":
                 serial = serial_from_system_cnf(img.user_data(track, e.extent)[0][:e.size])
         sprof, disc_no = profile_for_serial(serial)
+        release = release_for_serial(serial)
         if force_game and sprof and sprof.id != force_game:
             raise SetupError("this is a %s disc (%s), not %s." % (sprof.title, serial, BY_ID[force_game].title),
                              "the disc was added under the wrong game.",
@@ -66,7 +67,12 @@ def add_image(path, games_dir, force_game=None, want_audio=True, force=False, pr
         game = load_game(games_dir, prof.id) or {
             "schema": SCHEMA, "id": prof.id, "title": prof.title, "profile": prof.id,
             "discs": [], "files": {}, "audio": []}
-        disc_key = {"volume": volume, "serial": serial}
+        have = release_of(game)
+        if release and have and have["language"] != release["language"] and not force:
+            raise SetupError("this is the %s disc (%s), but this game is already set up from the %s release."
+                             % (describe_release(release), serial, describe_release(have)),
+                             "the two discs are different languages; merging them would mix files from both.",
+                             "add the matching disc, or delete GAMES/%s to start over with this language. Use --force to merge anyway." % prof.folder)
         for d in game["discs"]:
             if d["volume"] == volume and d["serial"] == serial and not force:
                 raise SetupError("%s (%s) is already set up." % (prof.title, serial or volume),
@@ -107,8 +113,11 @@ def add_image(path, games_dir, force_game=None, want_audio=True, force=False, pr
         game["audio"] += [dict(a, disc=index) for a in audio]
         game["discs"].append({"index": index, "image": os.path.basename(img.source), "volume": volume,
                               "serial": serial, "disc_no": disc_no, "audio_tracks": len(img.audio_tracks),
+                              "region": release["region"] if release else "", "language": release["language"] if release else "",
                               "added": datetime.datetime.now().isoformat(timespec="seconds"),
                               "setup_version": __version__})
+        if release and not game.get("release"):
+            game["release"] = release       # which release is installed; what the installer and the game's languageId refer to
         # the folder that holds LEVELS/, across every disc merged so far
         paths = [k for k in game["files"] if not k.startswith("_")]
         _, game["game_root"] = identify(paths, prof.id)

@@ -20,7 +20,7 @@ from jericho_setup.errors import SetupError  # noqa: E402
 from jericho_setup.folderimport import adopt_legacy, import_folder  # noqa: E402
 from jericho_setup.iniedit import get_value, set_value  # noqa: E402
 from jericho_setup.install import add_image, inspect  # noqa: E402
-from jericho_setup.profiles import identify, profile_for_serial, serial_from_system_cnf  # noqa: E402
+from jericho_setup.profiles import D2_RELEASES, describe_release, identify, profile_for_serial, release_of, serial_from_system_cnf  # noqa: E402
 from jericho_setup.paths import find_game, register_existing, resolve  # noqa: E402
 from jericho_setup.store import find_repo_root,  list_games, load_game, publish_game, verify_game  # noqa: E402
 
@@ -365,6 +365,60 @@ class T(unittest.TestCase):
         self.assertEqual((g["discs"][0]["serial"], g["discs"][0]["disc_no"]), ("SLUS-01318", 2))
         self.assertEqual(profile_for_serial("SLUS-00842")[0].id, "driver1")
         self.assertEqual(profile_for_serial("SCED-01153")[0].id, "driver1-euro43")
+
+    def _d2_disc(self, serial, level, name):
+        cnf = ("BOOT = cdrom:\\%s_%s.%s;1\r\n" % (serial[:4], serial[5:8], serial[8:])).encode()
+        return write_disc(self.d, {"LEVELS/%s.LEV" % level: level.encode() * 800, "SYSTEM.CNF": cnf}, name=name, audio_secs=0)[0]
+
+    def test_every_driver2_language_is_accepted_and_recorded(self):
+        langs = {"SLUS": "EN", "SLES-0299": None}
+        for disc1, (no1, region, lang) in sorted((s, r) for s, r in D2_RELEASES.items() if r[0] == 1):
+            disc2 = "SLES-1" + disc1[6:] if disc1.startswith("SLES") else "SLUS-01318"
+            self.assertEqual(D2_RELEASES[disc2][1:], (region, lang))
+            games = os.path.join(self.d, "G_" + disc1)
+            g = add_image(self._d2_disc(disc1, "HAVANA", "a_" + disc1), games)
+            self.assertEqual(g["release"], {"serial": disc1, "region": region, "language": lang,
+                                            "language_id": {"EN": 0, "IT": 1, "GE": 2, "FR": 3, "SP": 4}[lang]})
+            g = add_image(self._d2_disc(disc2, "VEGAS", "b_" + disc2), games)
+            self.assertEqual([d["disc_no"] for d in g["discs"]], [1, 2])
+            self.assertEqual({d["language"] for d in g["discs"]}, {lang})
+            with self.assertRaises(SetupError):                  # a second run of the same disc is a clean no-op error
+                add_image(self._d2_disc(disc1, "HAVANA", "c_" + disc1), games)
+            saved = load_game(games, "driver2")                  # what is on disk, read back
+            self.assertEqual((saved["release"]["language"], saved["release"]["region"]), (lang, region))
+            self.assertEqual(verify_game(games, "driver2"), [])
+
+    def test_mixing_two_driver2_languages_is_refused_unless_forced(self):
+        add_image(self._d2_disc("SLES-02994", "HAVANA", "fr1"), self.games)             # French disc 1
+        with self.assertRaises(SetupError) as c:
+            add_image(self._d2_disc("SLES-12995", "VEGAS", "ge2"), self.games)          # German disc 2
+        self.assertIn("German", c.exception.what)
+        self.assertEqual(len(load_game(self.games, "driver2")["discs"]), 1)
+        g = add_image(self._d2_disc("SLES-12995", "VEGAS", "ge2"), self.games, force=True)
+        self.assertEqual(len(g["discs"]), 2)
+        self.assertEqual(g["release"]["language"], "FR")                                # the first disc's release stays recorded
+
+    def test_unknown_driver2_serial_is_still_accepted_without_a_release(self):
+        g = add_image(self._d2_disc("SLPS-01234", "HAVANA", "jp"), self.games)
+        self.assertEqual((g["id"], g["discs"][0]["serial"], g["discs"][0]["disc_no"], g["discs"][0]["language"]),
+                         ("driver2", "SLPS-01234", 0, ""))
+        self.assertNotIn("release", g)
+        self.assertIsNone(release_of(g))
+        g = add_image(self._d2_disc("SLES-12996", "VEGAS", "it2"), self.games)          # a known disc can follow an unknown one
+        self.assertEqual(release_of(g)["language"], "IT")
+        self.assertEqual(describe_release(release_of(g)), "PAL Italian (languageId 1)")
+
+    def test_folder_import_reads_the_release_from_system_cnf_and_old_manifests_still_answer(self):
+        f = os.path.join(self.d, "d2folder")
+        os.makedirs(os.path.join(f, "LEVELS"))
+        open(os.path.join(f, "LEVELS", "HAVANA.LEV"), "wb").write(b"h" * 100)
+        open(os.path.join(f, "SYSTEM.CNF"), "wb").write(b"BOOT = cdrom:\\SLES_029.97;1\r\n")
+        g = import_folder(f, self.games)
+        self.assertEqual((g["release"]["language"], g["discs"][0]["serial"], g["discs"][0]["disc_no"]), ("SP", "SLES-02997", 1))
+        self.assertEqual(load_game(self.games, "driver2")["release"]["language_id"], 4)
+        old = {"discs": [{"serial": "SLES-02995"}]}                                     # a game.json from before the field existed
+        self.assertEqual(release_of(old)["language"], "GE")
+        self.assertIsNone(release_of({"discs": [{"serial": ""}]}))
 
     def test_import_move_removes_readonly_source(self):
         # Disc files often arrive read-only; the move must still remove the original.

@@ -115,6 +115,21 @@ SLUS-01161 (disc 1) and SLUS-01318 (disc 2), Euro Demo 43 SCED-01153. It names t
 disc in the Driver 2 card, and a disc added under the wrong game is refused with
 "this is a Driver 2 disc, not Driver 1". `--game` overrides detection.
 
+### Driver 2 languages
+
+Every Driver 2 release is accepted, because detection is by level files, which are
+the same in all of them. `profiles.py` `D2_RELEASES` also knows the product code of
+each release (US SLUS-01161/01318; PAL SLES-02993/12993 English, 02994/12994 French,
+02995/12995 German, 02996/12996 Italian, 02997/12997 Spanish) and `add` records which
+one was installed, in the engine's own language codes (`LanguageNames` in
+`src_rebuild/Game/dr2locale.c`): `game.json` gets `"release": {"serial", "region",
+"language", "language_id"}` and each disc entry gets `region` and `language`.
+`language_id` is the value of `[game] languageId` in `config.ini` for that language;
+setup does not change `config.ini`. `list` and the GUI card show it. Adding a disc of
+a different language than the installed one is refused (`--force` merges anyway). A
+disc with an unknown product code is still installed; it is recorded without a release.
+A folder import reads `SYSTEM.CNF` from the folder if it has one.
+
 ## How it hooks into the bake
 
 1. `jericho_setup.py publish` makes `DRIVER/` (and `DRIVER2/`, `EURO43/`) appear

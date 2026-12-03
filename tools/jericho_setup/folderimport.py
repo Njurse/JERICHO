@@ -7,7 +7,7 @@ import shutil
 
 from . import SCHEMA, __version__
 from .errors import SetupError
-from .profiles import BY_ID, PROFILES, identify
+from .profiles import BY_ID, PROFILES, identify, profile_for_serial, release_for_serial, serial_from_system_cnf
 from .store import _sha1, _rmtree, _is_link, game_dir, load_game, save_game
 
 
@@ -65,11 +65,27 @@ def import_folder(folder, games_dir, force_game=None, move=False, progress=None)
         p = os.path.join(tmp, *r.split("/"))
         files[r] = {"size": os.path.getsize(p), "sha1": _sha1(p), "disc": 1}
     os.replace(tmp, dest)
+    # a folder copied straight off a disc still has SYSTEM.CNF beside LEVELS/; it names the release
+    serial = ""
+    for r in rels:
+        if r.upper() == "SYSTEM.CNF" or r.upper().endswith("/SYSTEM.CNF"):
+            try:
+                with open(os.path.join(dest, *r.split("/")), "rb") as f:
+                    serial = serial_from_system_cnf(f.read(4096))
+            except OSError:
+                pass
+            if serial:
+                break
+    rel = release_for_serial(serial)
     game = {"schema": SCHEMA, "id": prof.id, "title": prof.title, "profile": prof.id, "audio": [], "files": files,
             "game_root": root,
-            "discs": [{"index": 1, "image": "folder: " + folder, "volume": "", "serial": "", "audio_tracks": 0,
+            "discs": [{"index": 1, "image": "folder: " + folder, "volume": "", "serial": serial,
+                       "disc_no": profile_for_serial(serial)[1],
+                       "region": rel["region"] if rel else "", "language": rel["language"] if rel else "", "audio_tracks": 0,
                        "added": datetime.datetime.now().isoformat(timespec="seconds"), "setup_version": __version__,
                        "moved": bool(move)}]}
+    if rel:
+        game["release"] = rel
     save_game(games_dir, game)
     if move:
         # copies are hash-recorded; only now remove the original (a link is removed,
