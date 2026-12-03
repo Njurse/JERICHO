@@ -15,7 +15,7 @@
       "name": "mp",
       "path": "JERICHO/MODS/mp",
       "repo": "https://github.com/Njurse/JERICHO-Mod-MP.git",
-      "ref": "e0612b779439efd172d33e4a4476b3ec391f59d7",
+      "ref": "934bb9aec6bf0a289125267badd02012826b28b4",
       "branch": "jer/cnr-carselect-merged",
       "required": true,
       "release": true
