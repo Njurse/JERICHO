@@ -537,7 +537,7 @@ jobs:
             Copy-Item "JERICHO/CORE/custom_frontend/*" "$bin/JERICHO/CORE/custom_frontend/" -Recurse -Force
             if (Test-Path "JERICHO/CORE/jericho_background.tga") { Copy-Item "JERICHO/CORE/jericho_background.tga" "$bin/JERICHO/CORE/" -Force }
             New-Item -ItemType Directory -Force -Path "$bin/tools" | Out-Null
-            Copy-Item "tools/make_frontend_bmp.py", "tools/fix_frontend_palette.py" "$bin/tools/" -Force
+            Copy-Item "tools/make_frontend_bmp.py", "tools/fix_frontend_palette.py","tools/resolve_game_paths.py" "$bin/tools/" -Force
             Copy-Item "docs/CUSTOM_FRONTEND.md" "$bin/docs/" -Force
             # The game-setup wizard at the package root (the game offers to run it
             # when no game data is found): launcher, python package, pictures.
@@ -816,7 +816,7 @@ jobs:
             # Custom menu backgrounds, their palette tools and the guide, as on Windows.
             cp -R JERICHO/CORE/custom_frontend/. "$d/JERICHO/CORE/custom_frontend/"
             [ -f JERICHO/CORE/jericho_background.tga ] && cp JERICHO/CORE/jericho_background.tga "$d/JERICHO/CORE/" || true
-            cp tools/make_frontend_bmp.py tools/fix_frontend_palette.py "$d/tools/"
+            cp tools/make_frontend_bmp.py tools/fix_frontend_palette.py tools/resolve_game_paths.py "$d/tools/"
             cp docs/CUSTOM_FRONTEND.md "$d/docs/"
             chmod +x "$d/BAKE_D1_CARS.sh"
             # The game-setup wizard at the package root (the game offers to run it
