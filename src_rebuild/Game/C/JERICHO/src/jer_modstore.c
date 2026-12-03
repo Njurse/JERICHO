@@ -3804,8 +3804,10 @@ void jer_modstore_frontend_tick(int onMainMenu)
 		}
 	}
 
+	/* jer_update_pending: the game's own update question is asked first; the
+	 * startup mod check (and its question) starts after it is answered. */
 	if (gStartupUpdate != 2 && !StoreJobRunning() && onMainMenu && !jer_screen_active() &&
-		!jer_prompt_active() && gStore.testLever == STORE_TEST_NONE)
+		!jer_prompt_active() && !jer_update_pending() && gStore.testLever == STORE_TEST_NONE)
 	{
 		if (gStartupUpdate == 0)
 		{

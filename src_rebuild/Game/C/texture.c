@@ -2233,6 +2233,13 @@ int CarImportPinDstSet(int set, int city)
 	return CarImportDstSetCore(set, city);
 }
 
+// JERICHO: public face of HostUsesTPage, for GetCarPalIndex (cars.c): a page the host draws
+// with must never be answered from an imported city's table.
+int JerHostUsesTPage(int tpage)
+{
+	return HostUsesTPage(tpage);
+}
+
 // JERICHO: the invariant every pin checks before it writes texture_pages[dst]: an
 // import may never land on a set the host draws with. Only true when the remap ran
 // out of room and handed the host's own number back.

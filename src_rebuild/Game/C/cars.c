@@ -5163,6 +5163,15 @@ char GetCarPalIndex(int tpage)
 	// the car is painted with the HOST's palette, which is what 'foreign palettes
 	// do not load' looks like. Map through a HELD city's table instead, which is
 	// where its palettes were stored. More than one city can be held.
+	//
+	// ...but only for a page the HOST does not draw with. A host car (NPC traffic, a
+	// PS1 cop) whose page the host table has no row for answers 0, as it always did.
+	// Without this test the loop below matched the same page NUMBER in an imported
+	// city's table, so host cars picked up an imported car's row whenever any import
+	// existed: flickering colour on their undersides and phantom palette counts.
+	if (JerHostUsesTPage(tpage))
+		return 0;
+
 	for (imported = 0; imported < CITY_COUNT; imported++)
 	{
 		if (!CarImportCityHeld(imported) || imported == GameLevel)

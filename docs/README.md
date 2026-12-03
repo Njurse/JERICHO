@@ -23,6 +23,7 @@ its SDK mirrors); `docs/JERICHO/` holds pointers only.
 | [`sdk/README.md`](../JERICHO/sdk/README.md) | the addon SDK: headers, building, installing, platform notes |
 | [`build.md`](../src_rebuild/Game/C/JERICHO/docs/build.md) | **the cross-platform build driver** — `build.py`, the .bat/.sh shims, the two backends, and the FULL TWIST repo-install acceptance test |
 | [`porting.md`](../src_rebuild/Game/C/JERICHO/docs/porting.md) | **porting JERICHO** — the `jer_host` runtime layer, a `build.py` backend, and the in-game compile gate |
+| [`SETUP_WIZARD.md`](JERICHO/SETUP_WIZARD.md) | **game setup wizard and installer** — extracting Driver discs into `GAMES/`, the CLI, folder layout, content packs, error messages, and what is still unverified |
 
 ## Mods
 

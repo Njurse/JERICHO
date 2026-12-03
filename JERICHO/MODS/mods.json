@@ -15,8 +15,8 @@
       "name": "mp",
       "path": "JERICHO/MODS/mp",
       "repo": "https://github.com/Njurse/JERICHO-Mod-MP.git",
-      "ref": "7603af899730a541daffa263fbfd8ed7bb081382",
-      "branch": "jer/cnr-carselect",
+      "ref": "934bb9aec6bf0a289125267badd02012826b28b4",
+      "branch": "jer/cnr-carselect-merged",
       "required": true,
       "release": true
     },
@@ -24,7 +24,7 @@
       "name": "carhacks",
       "path": "JERICHO/MODS/carhacks",
       "repo": "https://github.com/Njurse/JERICHO-Mod-carhacks.git",
-      "ref": "4a06002b0f6f03e1b498fe36d18598964f16419b",
+      "ref": "736b4f14f9b4e08f1ec1d84543073d8d96f6b395",
       "branch": "jer/cnr-role-cars",
       "required": true,
       "release": true
@@ -42,7 +42,7 @@
       "name": "bake",
       "path": "JERICHO/MODS/bake",
       "repo": "https://github.com/Njurse/JERICHO-D1.git",
-      "ref": "d07e05e53a540d87dd0c44fb018d6023b02f582c",
+      "ref": "cd373f26e541b442a89733ac29572ae82dd3647e",
       "branch": "0.14",
       "required": true,
       "release": true,
@@ -71,7 +71,7 @@
       "name": "civviecops",
       "path": "JERICHO/MODS/civviecops",
       "repo": "https://github.com/Njurse/JERICHO-Mod-CivvieCops.git",
-      "ref": "5cf5ac64789ffa1c0eaf9a32f1e3078e2b3712d0",
+      "ref": "3e3ccd4d29f7a29901962389ab36fe77919b3972",
       "branch": "main",
       "required": false,
       "release": false

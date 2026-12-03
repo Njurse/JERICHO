@@ -14,6 +14,19 @@
  *
  * A missing or unreadable file is not an error: the stock background is drawn instead. */
 
+/* Tell it which stock background file the screen about to show is built from (the
+ * name LoadBackgroundFile was given, e.g. "DATA\\CITYBACK.RAW"), so the matching override is
+ * used. */
+void jer_menu_bg_select(const char* rawName);
+
+/* The custom image for any stock frontend art file ("GFX\\SPLASH1N.TIM", "GFX\\LOADRIO.TIM"
+ * ...): custom_frontend/<lowercase name>.bmp or .tga, e.g. splash1n.bmp, loadrio.bmp. Returns
+ * a texture handle, or 0 when there is no such file or the option is off. */
+unsigned int jer_menu_bg_art(const char* stockName);
+
+/* Draw a texture over (x,y,w,h) immediately, outside any ordering table (jer_texture.c). */
+void jer_texture_draw_now(unsigned int tex, int x, int y, int w, int h, int shade);
+
 /* Load the background if it should be shown and has not been loaded yet. Cheap once it
  * has run; call it from the screen draw. */
 void jer_menu_bg_tick(void);

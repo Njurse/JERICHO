@@ -6,6 +6,9 @@
 #include "pres.h"
 #include "pause.h"
 #include "sound.h"
+#include "jer_menu_bg.h"	// JERICHO: custom splash screens
+
+static unsigned int gSplashArt = 0;	// the custom image for the splash now showing
 
 struct POLYCOORD
 {
@@ -128,6 +131,9 @@ void FadeInHiresScreen(char *filename)
 	LoadfileSeg(filename, (char*)_overlay_buffer, 20, 0x4ff80);
 	LoadClut((u_long*)_overlay_buffer, 640, 511);
 
+	// JERICHO: custom_frontend/splash1n.bmp etc. replaces the stock sprites below
+	gSplashArt = jer_menu_bg_art(filename);
+
 	DrawSync(0);
 	setRECT(&rect, 640, 0, 320, 511);
 
@@ -148,6 +154,12 @@ void FadeInHiresScreen(char *filename)
 		poly = nulls;
 		prim = prims;
 
+		if (gSplashArt != 0)
+		{
+			jer_texture_draw_now(gSplashArt, 0, 0, 640, 512, col);
+		}
+		else
+		{
 		for (int i = 0; i < 6; i++)
 		{
 			if (col < 129) 
@@ -165,6 +177,7 @@ void FadeInHiresScreen(char *filename)
 		}
 
 		DrawOTag((u_long*)&ot);
+		}
 
 #ifndef PSX
 		PsyX_EndScene();
@@ -401,6 +414,12 @@ void FadeOutHiresScreen(void)
 		poly = nulls;
 		prim = prims;
 
+		if (gSplashArt != 0)
+		{
+			jer_texture_draw_now(gSplashArt, 0, 0, 640, 512, col);
+		}
+		else
+		{
 		for (int i = 0; i < 6; i++)
 		{
 			setRGB0(prim, col, col, col);
@@ -413,6 +432,7 @@ void FadeOutHiresScreen(void)
 		}
 
 		DrawOTag((u_long*)&ot);
+		}
 
 #ifndef PSX
 		PsyX_EndScene();

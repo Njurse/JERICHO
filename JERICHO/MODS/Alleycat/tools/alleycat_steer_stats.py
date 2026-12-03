@@ -25,6 +25,11 @@ The numbers that matter:
   pdir         the path's own direction at the aim, so diff can be split into
                "the car is not aligned with the path" and "the aim sits off to
                one side of the car".
+  slip, lift   (0.5.0) the slide angle, and why the throttle was lifted: 1 = the
+               car was sliding, 2 = front wheels near lock at speed, 3 = brake
+               released in a deep slide. `learned grip` is the corner-grip scale
+               the grip learner settled on for this car; `aim clipped` is how
+               often the look-ahead was shortened so the car could see its aim.
 """
 import re
 import statistics as st
@@ -35,6 +40,8 @@ STEER = re.compile(
     r"spd=(-?\d+) tgt=(-?\d+) wa=(-?\d+) la=(\d+) aimd=(\d+)"
     r"(?: pdir=(-?\d+))? off=(\d+)")
 GOAL = re.compile(r" gx=(-?\d+) gz=(-?\d+) wp=(\d+)")
+# the handling fields (0.5.0): the slide, what was done about it, the learned grip, the aim clip
+SLIDE = re.compile(r" slip=(-?\d+) sstr=(-?\d+) lift=(\d+) gl=(\d+) clip=(\d+)")
 
 ACCEL, BRAKE, LEFT, RIGHT, HB = 0x40, 0x80, 0x8000, 0x2000, 0x10
 
@@ -59,6 +66,9 @@ def main():
         gm = GOAL.search(line)
         if gm:
             r["gx"], r["gz"], r["wp"] = int(gm.group(1)), int(gm.group(2)), int(gm.group(3))
+        sm = SLIDE.search(line)
+        if sm:
+            r["slip"], r["sstr"], r["lift"], r["gl"], r["clip"] = (int(sm.group(k)) for k in range(1, 6))
         rows.append(r)
 
     if not rows:
@@ -100,6 +110,20 @@ def main():
         print(f"  waypoints {dict(sorted(wps.items()))}"
               f"   goal changes {goal_changes}"
               f" (one every {n / max(1, goal_changes):.0f} samples)")
+    if any("slip" in r for r in rows):
+        sl = [r for r in rows if "slip" in r]
+        fast = [r for r in sl if r["spd"] > 25]
+        if fast:
+            def fp(pred):
+                return 100.0 * sum(1 for r in fast if pred(r)) / len(fast)
+            print(f"  handling (moving samples): mean|slip| {st.mean(abs(r['slip']) for r in fast):5.0f}"
+                  f"   sliding(>140) {fp(lambda r: abs(r['slip']) > 140):3.0f}%"
+                  f"   counter-steering {fp(lambda r: r['sstr'] != 0):3.0f}%")
+            print(f"    throttle lifted: slide {fp(lambda r: r['lift'] == 1):3.0f}%"
+                  f"   lock {fp(lambda r: r['lift'] == 2):3.0f}%"
+                  f"   brake released {fp(lambda r: r['lift'] == 3):3.0f}%"
+                  f"   learned grip {min(r['gl'] for r in fast)}..{max(r['gl'] for r in fast)}%"
+                  f"   aim clipped {fp(lambda r: r['clip'] < 100):3.0f}%")
     print()
     print("  |diff| bucket      n   mean|wa|  full_lock%  steer on%")
     for lo, hi in [(0, 30), (30, 70), (70, 150), (150, 400), (400, 99999)]:

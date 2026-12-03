@@ -47,6 +47,11 @@ extern int FullscreenMapScale(void);
  * included. Valid while the map is unrotated (gUseRotatedMap == 0). */
 extern void FullscreenMapScreenToWorld(int sx, int sz, int* wx, int* wz);
 
+/* JERICHO-HOOK: forget what the minimap's 16 VRAM tile slots hold, so the next drawn
+ * minimap reloads them all. The minimap checks itself every frame (overmap.c,
+ * jer_slot_tx); call this after writing over the OVERHEAD texture page yourself. */
+extern void JerOverheadMapForget(void);
+
 extern u_int Long2DDistance(VECTOR *pPoint1, VECTOR *pPoint2); // 0x00016C0C
 
 #endif

@@ -18,9 +18,12 @@
  * First launch: when there is no readable synthetic LEV yet -- no
  * DRIVER2/LEVELS/JMPPED.LEV (peds: stock Tanner + Jericho, built from the
  * player's own HAVANA.LEV) and/or no baked Driver 1 cars -- the same prompt
- * explains why baking is needed and offers Continue / No. No only skips this
- * launch; first_bake_prompt=0 in JERICHO/CONFIG/rebake.ini (written on the
- * first No) stops it asking. The version re-bake question is unaffected.
+ * explains why baking is needed and offers Continue / No. No is remembered for
+ * the current tooling (first_declined=<BAKE_VERSION> in JERICHO/CONFIG/rebake.ini);
+ * first_bake_prompt=0 stops it for good. The Driver 1 cars only count as missing
+ * when DRIVER/LEVELS (or EURO43/LEVELS) is there to bake them from, and a bake the
+ * script recorded as failed (CONFIG/rebake.result) is not asked about again for
+ * the same tooling -- together these ended the prompt -> bake -> relaunch loop.
  *
  * Every startup bake question also offers "Don't ask again", which writes
  * bake_prompt=0 to the same file (in place: the player's other lines stay) and
@@ -385,14 +388,109 @@ static int RbIniEnsure(void)
 	return 1;
 }
 
-/* No: skip this launch, and leave the switch where the prompt said it is */
+/* No: remember it for THIS tooling version (first_declined=<BAKE_VERSION> in
+ * CONFIG/rebake.ini), so the question does not come back every launch. A newer
+ * bake tooling asks once more; Mods -> Bake bakes any time. */
 static void RbFirstNo(void)
 {
 	char path[RB_PATH_MAX];
+	char v[16];
+	int wanted = RbToolingVersion();
 
 	RbIniPath(path, sizeof(path));
-	if (RbIniEnsure())
+	RbIniEnsure();
+	snprintf(v, sizeof(v), "%d", wanted);
+
+	if (wanted >= 0 && jer_config_set_line("rebake", "first_declined", v))
+		jer_log("[rebake] first-launch bake declined; not asking again until the bake tooling is newer than %d (Mods -> Bake bakes any time)\n", wanted);
+	else
 		jer_log("[rebake] first-launch bake skipped; set first_bake_prompt=0 in %s to stop asking\n", path);
+}
+
+/* The player said No to the first-launch bake for this tooling version (or newer). */
+static int RbFirstDeclined(int wanted)
+{
+	int d = jer_config_get_int("rebake", "first_declined", -1);
+
+	return wanted >= 0 && d >= wanted;
+}
+
+/* Is there anything for the CAR bake to read? The script skips the Driver 1 cars
+ * without DRIVER/LEVELS (or the Euro Demo 43), so asking for them without it was
+ * the endless prompt -> bake -> relaunch -> prompt loop. */
+static int RbDriver1Present(void)
+{
+	static const char* const kProbe[] = { "DRIVER/LEVELS/MIAMI.LEV", "EURO43/LEVELS/MIAMI.LEV" };
+	char path[RB_PATH_MAX];
+	int i;
+
+	for (i = 0; i < 2; i++)
+	{
+		FILE* f;
+
+		snprintf(path, sizeof(path), "%s/../%s", jer_root_dir(), kProbe[i]);
+		if ((f = fopen(path, "rb")) != NULL)
+		{
+			fclose(f);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* CONFIG/rebake.result, written by BAKE_D1_CARS: "result=ok|failed|skipped-no-driver1"
+ * and "version=<BAKE_VERSION>". A failed bake for the CURRENT tooling must not be
+ * asked about again at startup: the script relaunches the game after a failure,
+ * so asking again was a loop the player could only leave with "Don't ask again". */
+static int RbLastBakeFailed(int wanted)
+{
+	char path[RB_PATH_MAX];
+	char buf[256];
+	size_t n;
+	FILE* f;
+
+	snprintf(path, sizeof(path), "%s/CONFIG/rebake.result", jer_root_dir());
+	f = fopen(path, "rb");
+	if (f == NULL)
+		return 0;
+	n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[n] = 0;
+
+	if (strstr(buf, "result=failed") == NULL)
+		return 0;
+	return RbFileInt(path, "version=") == wanted;
+}
+
+/* Has BAKE_D1_CARS already run for this tooling (any result)? Its Vegas step is not
+ * fatal, so a run that could not build the maps (a non-retail MISSIONS.BLK) must not
+ * make the startup check ask again for them. */
+static int RbBakeRanFor(int wanted)
+{
+	char path[RB_PATH_MAX];
+
+	snprintf(path, sizeof(path), "%s/CONFIG/rebake.result", jer_root_dir());
+	return wanted >= 0 && RbFileInt(path, "version=") == wanted;
+}
+
+/* Vegas MP 2/3 (mp 0.25): the bake writes DRIVER2/MISSIONS/M942.D2MS and three
+ * more from the player's MISSIONS.BLK. Missing, with a BLK to build them from? */
+static int RbVegasArenasMissing(void)
+{
+	char path[RB_PATH_MAX];
+	FILE* f;
+
+	snprintf(path, sizeof(path), "%s/../DRIVER2/MISSIONS/M1383.D2MS", jer_root_dir());
+	if ((f = fopen(path, "rb")) != NULL)
+	{
+		fclose(f);
+		return 0;
+	}
+	snprintf(path, sizeof(path), "%s/../DRIVER2/MISSIONS/MISSIONS.BLK", jer_root_dir());
+	if ((f = fopen(path, "rb")) == NULL)
+		return 0;	/* nothing to build them from */
+	fclose(f);
+	return 1;
 }
 
 /* "Don't ask again" on any startup bake question */
@@ -468,6 +566,14 @@ void jer_rebake_frontend_tick(int onMainMenu)
 	if (sRebakeAsked)
 		return;
 
+	/* The game's own update question comes before every other startup prompt:
+	 * wait until it is answered (or there is none), then ask as usual. */
+	if (jer_update_pending())
+	{
+		sRebakeSettled = 0;
+		return;
+	}
+
 	/* The store's startup update question comes first, and may still be fetching
 	 * the repo index or applying an update. Do not raise "re-bake your D1 cars?"
 	 * on top of it: an update can bring the newer bake tooling this is about to
@@ -502,11 +608,22 @@ void jer_rebake_frontend_tick(int onMainMenu)
 	baked = RbBakedVersion();
 	wanted = RbToolingVersion();
 
+	/* The last bake with this tooling failed: say so once, do not ask again (the
+	 * script relaunched us; asking again is the loop). A manual run or Mods -> Bake
+	 * overwrites rebake.result. */
+	if (wanted >= 0 && RbLastBakeFailed(wanted))
+	{
+		jer_log("[rebake] the last bake (tooling %d) failed - not asking at startup. "
+			"Run BAKE_D1_CARS by hand to see the error, or Mods -> Bake to retry (JERICHO/CONFIG/rebake.result)\n", wanted);
+		jer_notify("The last bake failed. Run BAKE_D1_CARS by hand to see why, or Mods > Bake to retry.", 1, 8);
+		return;
+	}
+
 	/* first launch: no readable synthetic LEV yet (peds and/or cars) */
-	if (wanted >= 0 && !RbFirstPromptOptedOut())
+	if (wanted >= 0 && !RbFirstPromptOptedOut() && !RbFirstDeclined(wanted))
 	{
 		char ped[RB_PATH_MAX];
-		int pedsOk, carsOk;
+		int pedsOk, carsOk, vegasOk;
 
 		snprintf(ped, sizeof(ped), "%s/MODS/mp/JMPPED.LEV", jer_root_dir());
 		pedsOk = RbLevReadable(ped);
@@ -516,11 +633,14 @@ void jer_rebake_frontend_tick(int onMainMenu)
 				jer_root_dir());
 			pedsOk = RbLevReadable(ped);
 		}
-		carsOk = baked >= 0;
-		if (!pedsOk || !carsOk)
+		/* no Driver 1 data: there are no cars to bake, so they are not "missing" */
+		carsOk = baked >= 0 || !RbDriver1Present();
+		/* asked once per tooling version: a run that could not build them is final */
+		vegasOk = !RbVegasArenasMissing() || RbBakeRanFor(wanted);
+		if (!pedsOk || !carsOk || !vegasOk)
 		{
-			jer_log("[rebake] first launch: peds %s, Driver 1 cars %s\n",
-				pedsOk ? "ok" : "missing", carsOk ? "ok" : "missing");
+			jer_log("[rebake] first launch: peds %s, Driver 1 cars %s, Vegas MP 2/3 %s\n",
+				pedsOk ? "ok" : "missing", carsOk ? "ok" : "missing", vegasOk ? "ok" : "missing");
 			jer_prompt_begin3("First start: bake cars and peds from your files.\n"
 				"The game restarts after.\n"
 				"Drop Driver 1 files in DRIVER/.\n"
@@ -549,6 +669,14 @@ void jer_rebake_frontend_tick(int onMainMenu)
 		return;
 	}
 	sRebakePortraitsOnly = 0;
+
+	/* the re-bake needs the Driver 1 data again; without it the script skips the
+	 * cars and the bake would stay old -- the same loop as above */
+	if (!RbDriver1Present())
+	{
+		jer_log("[rebake] Driver 1 bake is older than the tooling (baked %d, expected %d), but DRIVER/LEVELS is gone - not asking\n", baked, wanted);
+		return;
+	}
 
 	jer_log("[rebake] Driver 1 bake is older than the tooling (baked %d, expected %d)\n", baked, wanted);
 	jer_prompt_begin3("Re-bake Driver 1 cars to pick up body colours?\n"

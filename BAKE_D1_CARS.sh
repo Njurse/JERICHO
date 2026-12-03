@@ -78,23 +78,57 @@ if [ ! -f "$T/bake.py" ] && [ -f "$HERE/../../../JERICHO/MODS/bake/tools/car/bak
 fi
 LEV="DRIVER/LEVELS"
 D2="DRIVER2/LEVELS"
+D2ROOT="DRIVER2"
+D2MISSIONS="DRIVER2/MISSIONS"
+EURO43LEV="EURO43/LEVELS"
+HAVE_D2=0
+HAVE_D1=0
+# Paths are resolved in Python after Python itself is found (see below).
+# Do not depend on a root DRIVER2 junction.
 OUT="JERICHO/MODS/carhacks/D1CARS"
 CITIES="MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 BETA=0
+# BAKE_VERSION: bump when the bake gains something the game reads (history at the
+# version check below). The game reads the first BAKE_VERSION= in this file.
+BAKE_VERSION=14
 
+# JERICHO/CONFIG/rebake.result tells the game how this run ended (ok, failed,
+# skipped-no-driver1), so a failed bake is not asked about again on relaunch.
+write_result() {
+	mkdir -p "$HERE/JERICHO/CONFIG" 2>/dev/null || true
+	printf 'result=%s\nversion=%s\n' "$1" "$BAKE_VERSION" > "$HERE/JERICHO/CONFIG/rebake.result" 2>/dev/null || true
+}
+
+# fail "what failed" ["likely cause" ["what to do"]]
 fail() {
 	echo
-	echo "BAKE_D1_CARS: FAILED -- $1"
-	echo "Nothing was changed in a way you cannot re-run."
+	echo "BAKE_D1_CARS: FAILED"
+	echo "  What failed : $1"
+	if [ -n "${2:-}" ]; then echo "  Likely cause: $2"; fi
+	if [ -n "${3:-}" ]; then echo "  What to do  : $3"; fi
+	echo
+	echo "  Nothing was changed in a way you cannot re-run. Fix the problem above and"
+	echo "  run this again. If you ask for help, include everything printed above."
+	write_result failed
 	reopen_game
 	exit 1
+}
+
+# A tool script exited with an error. The tool already printed the real reason
+# just above; this adds where in the bake it happened and the usual fixes.
+step_fail() {
+	fail "the step \"$1\" stopped with an error. The lines just above this say exactly why." \
+		"${2:-a game file the bake needs is missing, damaged or not the retail version, or a file in JERICHO/MODS/carhacks/D1CARS is locked or read-only.}" \
+		"${3:-check that DRIVER/ and DRIVER2/ hold your full, unmodified game folders (including LEVELS/ and SOUND/), make sure the game is closed, and run this again.}"
 }
 
 echo "BAKE_D1_CARS: baking Driver 1 car data into $OUT"
 echo
 
 if [ ! -f "$T/bake.py" ]; then
-	fail "\"$T/bake.py\" is missing. This package was built without the bake tools, so there is nothing to bake with. Re-download the package, or run the tools from the repo."
+	fail "the bake tools are missing (\"$T/bake.py\" was not found)." \
+		"this copy of JERICHO is incomplete, or this script was moved out of the JERICHO folder." \
+		"keep BAKE_D1_CARS.sh in the main JERICHO folder (beside the JERICHO/ folder), or re-download JERICHO and try again."
 fi
 
 PY=""
@@ -102,32 +136,98 @@ for cand in python3 python; do
 	if command -v "$cand" >/dev/null 2>&1; then PY="$cand"; break; fi
 done
 if [ -z "$PY" ]; then
-	fail "no python on PATH. Install Python 3, then run this again."
+	fail "Python was not found." \
+		"Python 3 is not installed, or it is not on your PATH." \
+		"install Python 3 (python.org, or: sudo apt install python3 python3-pip), open a new terminal so PATH refreshes, then run this again."
+fi
+if ! "$PY" -c "import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)" >/dev/null 2>&1; then
+	fail "\"$PY\" is Python 2, but the bake needs Python 3." \
+		"an old Python 2 is first on your PATH." \
+		"install Python 3 and make sure \"python3\" runs it, then run this again."
 fi
 
 # Python packages: Pillow is imported lazily while a texture crop with more
 # than sixteen colours is quantised, so check it up front and install it for
 # the player instead of failing halfway through a bake. The helper ships with
-# the tools; an older package without it runs exactly as before.
+# the tools; a package without it still gets Pillow from the inline check.
 DEPS="$T/../require_deps.py"
+echo "[deps] checking the Python packages the bake needs ..."
 if [ -f "$DEPS" ]; then
-	echo "[deps] checking the Python packages the bake needs ..."
-	"$PY" "$DEPS" || fail "could not set up the Python packages the bake needs (see above)."
+	"$PY" "$DEPS" || fail "could not set up the Python packages the bake needs (Pillow)." \
+		"no internet connection, pip is missing, or you are not allowed to install packages." \
+		"connect to the internet and run this again, or install it by hand: \"$PY\" -m pip install --user Pillow (Linux: sudo apt install python3-pil)."
+elif ! "$PY" -c "import PIL" >/dev/null 2>&1; then
+	echo "[deps] Pillow is missing - installing it ..."
+	"$PY" -m pip --version >/dev/null 2>&1 || "$PY" -m ensurepip --upgrade || true
+	"$PY" -m pip install --user --disable-pip-version-check Pillow \
+		|| "$PY" -m pip install --disable-pip-version-check Pillow || true
+	"$PY" -c "import PIL" >/dev/null 2>&1 \
+		|| fail "could not install the Python package Pillow." \
+			"no internet connection, pip is missing, or you are not allowed to install packages." \
+			"install it by hand (\"$PY\" -m pip install --user Pillow, or: sudo apt install python3-pil), then run this again."
+fi
+
+# Resolve GAMES/<GAME> first, then a root DRIVER2/ / DRIVER/ / EURO43/ folder.
+# Python does the existence check so the bake does not depend on a junction.
+JER_PATHS="$(mktemp "${TMPDIR:-/tmp}/jer_bake_paths.XXXXXX.sh")"
+if [ -f "$HERE/tools/resolve_game_paths.py" ]; then
+	"$PY" "$HERE/tools/resolve_game_paths.py" --root "$HERE" --format sh --out "$JER_PATHS" --prepare-write || true
+	# shellcheck disable=SC1090
+	[ -s "$JER_PATHS" ] && . "$JER_PATHS"
+	rm -f "$JER_PATHS"
+fi
+if [ "$HAVE_D2" != 1 ] && [ -f "$HERE/GAMES/DRIVER2/LEVELS/HAVANA.LEV" ]; then
+	D2="$HERE/GAMES/DRIVER2/LEVELS"
+	D2ROOT="$HERE/GAMES/DRIVER2"
+	D2MISSIONS="$HERE/GAMES/DRIVER2/MISSIONS"
+	HAVE_D2=1
+fi
+if [ "$HAVE_D2" != 1 ] && [ -f "$HERE/DRIVER2/LEVELS/HAVANA.LEV" ]; then
+	D2="$HERE/DRIVER2/LEVELS"
+	D2ROOT="$HERE/DRIVER2"
+	D2MISSIONS="$HERE/DRIVER2/MISSIONS"
+	HAVE_D2=1
+fi
+if [ "$HAVE_D1" != 1 ] && [ -f "$HERE/GAMES/DRIVER/LEVELS/MIAMI.LEV" ]; then
+	LEV="$HERE/GAMES/DRIVER/LEVELS"
+	HAVE_D1=1
+fi
+if [ "$HAVE_D1" != 1 ] && [ -f "$HERE/DRIVER/LEVELS/MIAMI.LEV" ]; then
+	LEV="$HERE/DRIVER/LEVELS"
+	HAVE_D1=1
+fi
+if [ "$BETA" != 1 ] && [ -f "$HERE/GAMES/EURO43/LEVELS/MIAMI.LEV" ]; then
+	EURO43LEV="$HERE/GAMES/EURO43/LEVELS"
+	BETA=1
+fi
+if [ "$BETA" != 1 ] && [ -f "$HERE/GAMES/EURO43/LEVELS/BETAMIAMI.LEV" ]; then
+	EURO43LEV="$HERE/GAMES/EURO43/LEVELS"
+	BETA=1
 fi
 
 # Pictures only. A bank already at the current BAKE_VERSION is missing
 # MIAMI.RAW; encoding it does not rebuild the cars and does not need DRIVER/.
 if [ "$PORTRAITS_ONLY" = 1 ]; then
 	if [ ! -f "$HERE/d1_portraits.py" ]; then
-		fail "d1_portraits.py is not beside this script."
+		fail "d1_portraits.py was not found beside this script." \
+			"this copy of JERICHO is incomplete, or the script was moved." \
+			"re-download JERICHO and keep BAKE_D1_CARS.sh in the main JERICHO folder."
 	fi
-	"$PY" "$HERE/d1_portraits.py" pack --carhacks "$HERE/JERICHO/MODS/carhacks" --out "$OUT" || fail "could not encode car-select portraits"
+	"$PY" "$HERE/d1_portraits.py" pack --carhacks "$HERE/JERICHO/MODS/carhacks" --out "$OUT" || step_fail "encoding the car-select pictures" "the car-select PNGs are missing, or D1CARS cannot be written to." "make sure JERICHO/MODS/carhacks/ exists and is not read-only, then run this again."
+	write_result ok
 	reopen_game
 	exit 0
 fi
 
-if [ ! -d "$D2" ]; then
-	fail "no \"$D2\". The bake measures its wheels and ride height against Driver 2's own car files, so DRIVER2/ has to be the real game data too."
+if [ "$HAVE_D2" != 1 ]; then
+	fail "the Driver 2 game files were not found (no GAMES/DRIVER2/LEVELS or DRIVER2/LEVELS folder)." \
+		"your Driver 2 data is not in GAMES/DRIVER2 (where setup puts it) and there is no DRIVER2 folder beside this script, or it is in a sub-folder. The bake needs it for Driver 2's car measurements and the Jericho ped." \
+		"run SETUP_JERICHO and add Driver 2, or copy your Driver 2 game folder so that GAMES/DRIVER2/LEVELS exists with HAVANA.LEV inside, then run this again."
+fi
+if [ ! -f "$D2/HAVANA.LEV" ]; then
+	fail "\"$D2/HAVANA.LEV\" is missing." \
+		"the Driver 2 LEVELS folder was found but is incomplete or is not the retail data. The Jericho ped is built from HAVANA.LEV. If you only added disc 2, add disc 1 as well." \
+		"run SETUP_JERICHO and add the other Driver 2 disc, or re-copy the full LEVELS folder from your Driver 2 install, then run this again."
 fi
 
 # Peds first: DRIVER2/LEVELS/JMPPED.LEV (stock Tanner + Jericho) is built from
@@ -137,31 +237,103 @@ PT="$HERE/JERICHO/MODS/bake/tools/ped"
 if [ ! -f "$PT/jmpped_player.py" ] && [ -f "$HERE/../../../JERICHO/MODS/bake/tools/ped/jmpped_player.py" ]; then
 	PT="$HERE/../../../JERICHO/MODS/bake/tools/ped"
 fi
-echo "[peds] building $D2/JMPPED.LEV from your Driver 2 data ..."
-PEDS=""
-for d in "$HERE/JERICHO/MODS/mp/peds" "$HERE/peds"; do [ -d "$d" ] && PEDS="$d"; done
-"$PY" "$PT/jmpped_player.py" --levels "$D2" ${PEDS:+--characters "$PEDS"} || fail "the JMPPED ped bake failed (see above)."
+if [ ! -f "$PT/jmpped_player.py" ]; then
+	echo "[peds] no ped tools in this package: the game uses the JMPPED.LEV that ships in the mp mod. Skipping."
+else
+	echo "[peds] building $D2/JMPPED.LEV from your Driver 2 data ..."
+	PEDS=""
+	for d in "$HERE/JERICHO/MODS/mp/peds" "$HERE/peds"; do [ -d "$d" ] && PEDS="$d"; done
+	"$PY" "$PT/jmpped_player.py" --levels "$D2" ${PEDS:+--characters "$PEDS"} \
+		|| step_fail "building the Jericho ped (JMPPED.LEV)" "DRIVER2/LEVELS/HAVANA.LEV is damaged, or DRIVER2/LEVELS is read-only so JMPPED.LEV could not be written." "re-copy HAVANA.LEV from your Driver 2 install, and make sure the DRIVER2/LEVELS folder is writable."
+fi
 echo
 
-if [ ! -d "$LEV" ]; then
-	echo "  No \"$LEV\" -- skipping the Driver 1 cars. Put your Driver 1 game data in"
-	echo "  DRIVER/ (so DRIVER/LEVELS/*.LEV exists) and re-run to bake them."
-	reopen_game
-	exit 0
+# Vegas MP 2 and 3 (the cut Ghost Town / North Las Vegas maps): four small mission
+# files built from YOUR DRIVER2/MISSIONS/MISSIONS.BLK. Driver 2 data only, and not
+# fatal: without them the game simply does not offer those maps.
+MT="$HERE/JERICHO/MODS/mp/tools"
+if [ ! -f "$MT/make_vegas_arenas.py" ] && [ -f "$HERE/../../../JERICHO/MODS/mp/tools/make_vegas_arenas.py" ]; then
+	MT="$HERE/../../../JERICHO/MODS/mp/tools"
+fi
+echo "[vegas] building Vegas MP 2 and 3 from your Driver 2 missions ..."
+if [ -f "$MT/make_vegas_arenas.py" ]; then
+	"$PY" "$MT/make_vegas_arenas.py" --missions "$D2MISSIONS" || echo "  (Vegas MP 2/3 not built -- those two maps stay hidden)"
+else
+	echo "  (no make_vegas_arenas.py in this package -- Vegas MP 2/3 stay hidden)"
+fi
+# Report plainly whether the four Vegas map files exist now. Missing files are the
+# reason the game's map list shows those maps as "content not installed".
+VEGAS_MISSING=""
+for m in M942 M943 M1382 M1383; do
+	if [ ! -f "$D2MISSIONS/$m.D2MS" ]; then VEGAS_MISSING="$VEGAS_MISSING $m.D2MS"; fi
+done
+if [ -z "$VEGAS_MISSING" ]; then
+	echo "  Vegas map files: all four present (M942, M943, M1382, M1383)."
+else
+	echo
+	echo "  WARNING: these Vegas map files are missing from $D2MISSIONS:$VEGAS_MISSING"
+	echo "  The game lists those maps as \"content not installed\" until they exist."
+	if [ ! -f "$D2MISSIONS/MISSIONS.BLK" ]; then
+		echo "  Likely cause: $D2MISSIONS/MISSIONS.BLK is missing, so there is nothing to build them from."
+		echo "  What to do  : copy the MISSIONS folder from your Driver 2 install into GAMES/DRIVER2 (or DRIVER2/), then run this again."
+	else
+		echo "  Likely cause: the Vegas step above did not run or failed (read its message), or $D2MISSIONS is read-only or incomplete."
+		echo "  What to do  : make $D2MISSIONS writable, then run this again. The cars are not affected."
+	fi
+fi
+echo
+
+# Driver 1 PC cars (PC CARS 1, PC CARS 2, PC TRAFFIC, PC NEWCASTLE): built from YOUR
+# Driver (PC) install, which SETUP_JERICHO keeps in GAMES/DRIVERPC. Independent of the
+# PS1 Driver 1 cars below, so it runs (or is skipped with a message) either way. A
+# failure is reported at the end, after the PS1 cars are done.
+PC_FAILED=""
+if [ -f "$HERE/d1_pc_bake.py" ]; then
+	echo "[pc] building the Driver 1 PC cars from your Driver (PC) install ..."
+	"$PY" "$HERE/d1_pc_bake.py" --version "$BAKE_VERSION" --d2 "$D2" || PC_FAILED=1
+else
+	echo "  (no d1_pc_bake.py in this package -- the Driver 1 PC cars are not built)"
+fi
+echo
+pc_check() {
+	if [ -n "$PC_FAILED" ]; then
+		fail "building the Driver 1 PC cars (PC CARS 1/2, PC TRAFFIC, PC NEWCASTLE)." \
+			"the Driver (PC) files in GAMES/DRIVERPC are incomplete, or JERICHO/MODS/pcdriver1cars is read-only. The Driver 1 PS1 cars above did build." \
+			"read the [pc] lines above, re-add Driver (PC) in SETUP_JERICHO if needed, then run this again."
+	fi
+}
+
+if [ ! -f "$LEV/MIAMI.LEV" ]; then
+	if [ ! -d "$LEV" ]; then
+		echo "  No \"$LEV\" -- skipping the Driver 1 cars. Put your Driver 1 game data in"
+		echo "  DRIVER/ or GAMES/DRIVER/ (so LEVELS/MIAMI.LEV exists) and re-run to bake them."
+		pc_check
+		write_result skipped-no-driver1
+		reopen_game
+		exit 0
+	fi
+	fail "\"$LEV\" has no MIAMI.LEV." \
+		"DRIVER/LEVELS is a leftover folder from setup (often only FLAT.LEV), or only part of Driver 1 was copied." \
+		"run SETUP_JERICHO and add your Driver 1 folder again, or check that GAMES/DRIVER/LEVELS/MIAMI.LEV exists, then run this again."
 fi
 
 # Euro Demo 43 is optional. Detect it once, and let the player see that we found
 # it: Beta Miami only exists in that leaked beta build.
-if [ -f "EURO43/LEVELS/MIAMI.LEV" ]; then
+if [ "$BETA" = 1 ]; then
+	echo "  * Euro Demo 43 detected in $EURO43LEV -- Beta Miami is joining the garage."
+	echo
+elif [ -f "EURO43/LEVELS/MIAMI.LEV" ]; then
 	BETA=1
+	EURO43LEV="EURO43/LEVELS"
 	echo "  * Euro Demo 43 detected in EURO43/ -- Beta Miami is joining the garage."
 	echo
 elif [ -f "EURO43/LEVELS/BETAMIAMI.LEV" ]; then
 	BETA=1
+	EURO43LEV="EURO43/LEVELS"
 	echo "  * Euro Demo 43 detected in EURO43/ (renamed BETAMIAMI.LEV) -- Beta Miami is joining the garage."
 	echo
 else
-	echo "  (no EURO43/LEVELS/MIAMI.LEV -- Beta Miami stays parked; baking the seven retail cities)"
+	echo "  (no EURO43/LEVELS/MIAMI.LEV or GAMES/EURO43/LEVELS -- Beta Miami stays parked; baking the seven retail cities)"
 	echo
 fi
 if [ "$BETA" = 1 ]; then
@@ -173,8 +345,13 @@ fi
 # 9 retuned the beta engine/idle loop rates, which are stamped into the bank;
 # 10 also builds DRIVER2/LEVELS/JMPPED.LEV (Jericho) from the player's game;
 # 11 writes unused body-colour CLUT rows into LUMP_PALLET (civ slots 1..5).
+# 12 drops the stray extra traffic palette: a body colour's page CLUT is now lump palette 0.
+# 13 PC cars: new PC CARS 1/2 split (10/7), no see-through holes, darker blacks, Newcastle wheels from
+# Miami; iView offers 4 cars; Beta Miami has 8; pack order is pinned in cities.ini.
+# 14 also builds and checks the Driver (PC) banks (PC CARS 1/2, PC TRAFFIC, PC NEWCASTLE) with
+# their car-select pictures, from GAMES/DRIVERPC (d1_pc_bake.py).
 # A bank from 10 or earlier still has only the colours the source lump named.
-BAKE_VERSION=11
+# (BAKE_VERSION itself is set at the top of the script.)
 if [ -d "$OUT" ] && [ "$(cat "$OUT/BAKE_VERSION" 2>/dev/null)" != "$BAKE_VERSION" ]; then
 	echo "Your existing $OUT is from an older bake (extra body colours were left out of the palette, or an earlier wheels/sound/layout bake) -- rebuilding it."
 	echo
@@ -183,26 +360,31 @@ elif [ ! -d "$OUT" ] && [ -d "DRIVER/D1CARS" ]; then
 	echo
 fi
 
-mkdir -p "$OUT"
+if ! mkdir -p "$OUT" 2>/dev/null || ! ( : > "$OUT/.write_test" ) 2>/dev/null; then
+	fail "cannot write to \"$OUT\"." \
+		"the folder is read-only, or JERICHO is installed somewhere your account may not write to." \
+		"move JERICHO to a normal folder (for example your home folder), or fix the folder's permissions, then run this again."
+fi
+rm -f "$OUT/.write_test"
 
 # The pool first: every distinct traffic shape in your Driver 1 levels.
 echo "[1/5] reading Driver 1's car shapes ..."
-"$PY" "$T/d1pool.py" --levels "$LEV" || fail "d1pool.py failed"
+"$PY" "$T/d1pool.py" --levels "$LEV" || step_fail "[1/5] reading Driver 1's car shapes" "the .LEV files in DRIVER/LEVELS are damaged or are not the retail Driver 1 files." "re-copy DRIVER/LEVELS from your Driver 1 disc or install."
 
 # One blob per city -- each is a complete small "level" holding that city's
 # cars, their palette and their texture pages.
 echo "[2/5] baking one blob per city ..."
 for C in MIAMI FRISCO LA NEWYORK NEWCASTLE IVIEW TRAIN; do
-	"$PY" "$T/bake.py" --pool "$T/out/pool.json" --levels "$LEV" --city "$C" --out "$OUT" || fail "bake.py $C failed"
+	"$PY" "$T/bake.py" --pool "$T/out/pool.json" --levels "$LEV" --city "$C" --out "$OUT" || step_fail "[2/5] baking the $C car blob" "DRIVER/LEVELS/$C.LEV is missing, damaged, or not the retail file; or Pillow is broken." "check that DRIVER/LEVELS/$C.LEV exists and re-copy it from your Driver 1 disc if unsure."
 done
 if [ "$BETA" = 1 ]; then
-	"$PY" "$T/bake.py" --pool "$T/out/pool.json" --levels "$LEV" --city BETAMIAMI --out "$OUT" || fail "bake.py BETAMIAMI failed"
+	"$PY" "$T/bake.py" --pool "$T/out/pool.json" --levels "$LEV" --city BETAMIAMI --out "$OUT" || step_fail "[2/5] baking Beta Miami" "EURO43/LEVELS/MIAMI.LEV is damaged or is not the Euro Demo 43 file." "re-copy EURO43/LEVELS, or delete the EURO43 folder to skip Beta Miami."
 fi
 
 # The cosmetics: a .LCF per city, carrying the per-car wheel placement. Driver
 # 2's own files are the donor, so these describe YOUR copy's proportions.
 echo "[3/5] writing the car cosmetics ..."
-"$PY" "$T/cosmetics1.py" --levels "$LEV" --donor "$D2" --cities "$CITIES" --write "$OUT" || fail "cosmetics1.py failed"
+"$PY" "$T/cosmetics1.py" --levels "$LEV" --donor "$D2" --cities "$CITIES" --write "$OUT" || step_fail "[3/5] writing the car cosmetics" "Driver 2's car files in DRIVER2/LEVELS could not be read (the wheel placement is measured from them)." "re-copy DRIVER2/LEVELS from your Driver 2 install."
 
 # The sounds: Driver 1's engine/idle/horn, from YOUR DRIVER/SOUND/VOICES.BLK,
 # patched into each freshly baked city. BETAMIAMI uses the Euro-43 beta's own
@@ -210,16 +392,16 @@ echo "[3/5] writing the car cosmetics ..."
 echo "[4/5] adding the car sounds ..."
 if [ -f "DRIVER/SOUND/VOICES.BLK" ]; then
 	for C in MIAMI FRISCO LA NEWYORK NEWCASTLE IVIEW TRAIN; do
-		"$PY" "$T/add_car_sounds.py" --lev "$OUT/$C.LEV" --voices "DRIVER/SOUND/VOICES.BLK" --city "$C" || fail "add_car_sounds.py $C failed"
+		"$PY" "$T/add_car_sounds.py" --lev "$OUT/$C.LEV" --voices "DRIVER/SOUND/VOICES.BLK" --city "$C" || step_fail "[4/5] adding the $C car sounds" "DRIVER/SOUND/VOICES.BLK is missing, damaged or not the retail file." "re-copy DRIVER/SOUND from your Driver 1 disc, or remove VOICES.BLK to bake without Driver 1 sounds."
 	done
 else
 	echo "  (no DRIVER/SOUND/VOICES.BLK -- Driver 1 cars will use the host city's sounds)"
 fi
 if [ "$BETA" = 1 ]; then
 	if [ -f "EURO43/SOUND/SOUND.SBK" ]; then
-		"$PY" "$T/add_car_sounds.py" --lev "$OUT/BETAMIAMI.LEV" --voices "EURO43/SOUND/SOUND.SBK" --city BETAMIAMI || fail "add_car_sounds.py BETAMIAMI failed"
+		"$PY" "$T/add_car_sounds.py" --lev "$OUT/BETAMIAMI.LEV" --voices "EURO43/SOUND/SOUND.SBK" --city BETAMIAMI || step_fail "[4/5] adding the Beta Miami sounds" "EURO43/SOUND/SOUND.SBK (or DRIVER/SOUND/VOICES.BLK) is damaged." "re-copy EURO43/SOUND, or delete the EURO43 folder to skip Beta Miami."
 	elif [ -f "DRIVER/SOUND/VOICES.BLK" ]; then
-		"$PY" "$T/add_car_sounds.py" --lev "$OUT/BETAMIAMI.LEV" --voices "DRIVER/SOUND/VOICES.BLK" --city BETAMIAMI || fail "add_car_sounds.py BETAMIAMI failed"
+		"$PY" "$T/add_car_sounds.py" --lev "$OUT/BETAMIAMI.LEV" --voices "DRIVER/SOUND/VOICES.BLK" --city BETAMIAMI || step_fail "[4/5] adding the Beta Miami sounds" "EURO43/SOUND/SOUND.SBK (or DRIVER/SOUND/VOICES.BLK) is damaged." "re-copy EURO43/SOUND, or delete the EURO43 folder to skip Beta Miami."
 	else
 		echo "  (no EURO43/SOUND/SOUND.SBK or DRIVER/SOUND/VOICES.BLK -- BETAMIAMI will use the host city's sounds)"
 	fi
@@ -235,7 +417,7 @@ if [ "$BETA" = 1 ]; then
 		if [ -f "$cand" ]; then REG="$cand"; break; fi
 	done
 	if [ -n "$REG" ]; then
-		"$PY" "$REG" --install "$HERE" || fail "d1city_register.py failed"
+		"$PY" "$REG" --install "$HERE" || step_fail "[5/5] registering Beta Miami" "JERICHO/CONFIG/cities.ini cannot be written." "make sure JERICHO/CONFIG is writable and the game is closed."
 	else
 		echo "  (no d1city_register.py -- Beta Miami is baked, but add its row to"
 		echo "   JERICHO/CONFIG/cities.ini by hand to have the game offer it)"
@@ -249,7 +431,7 @@ echo "$BAKE_VERSION" > "$OUT/BAKE_VERSION"
 # Sibling MIAMI.RAW. The menu reads page model*0x8000 of that file first.
 # Encoding does not rewrite the LEV just written above.
 if [ -f "$HERE/d1_portraits.py" ]; then
-	"$PY" "$HERE/d1_portraits.py" pack --carhacks "$HERE/JERICHO/MODS/carhacks" --out "$OUT" || fail "could not encode car-select portraits"
+	"$PY" "$HERE/d1_portraits.py" pack --carhacks "$HERE/JERICHO/MODS/carhacks" --out "$OUT" || step_fail "encoding the car-select pictures" "the car-select PNGs are missing, or D1CARS cannot be written to." "make sure JERICHO/MODS/carhacks/ exists and is not read-only, then run this again."
 fi
 
 echo
@@ -262,4 +444,6 @@ else
 	echo "  Start the game and the seven retail Driver 1 cities will be offered."
 	echo "  (Put the Euro Demo 43's LEVELS and SOUND in EURO43/ and re-run for Beta Miami.)"
 fi
+pc_check
+write_result ok
 reopen_game

@@ -323,7 +323,7 @@ local function jer_version_defines()
    -- never become the window title (it once read "checkpoint/getrdun-...").
    -- Stamped when premake generates the project, not at compile time. Re-run
    -- premake after a commit or tag or the exe keeps the previous string.
-   local JERICHO_BASE_VERSION = "0.14.1"
+   local JERICHO_BASE_VERSION = "0.14.2"
    local desc = git("git describe --tags --exact-match --match \"v*\" HEAD"):gsub("^v", "")
    if desc == "" then
       desc = JERICHO_BASE_VERSION
@@ -886,7 +886,9 @@ project "JERICHO"
     filter { "system:Windows" }
         postbuildcommands {
             -- /EXCLUDE: a mod checkout's .git is a whole repository; never copy it
-            -- (the per-mod cleanup below would only delete it again).
+            -- (the per-mod cleanup below would only delete it again). Also
+            -- carhacks/D1CARS (see JER_MIRROR_STRIP): play-time bake data, listed
+            -- in mirror_exclude.txt so dest is neither overwritten nor deleted.
             "xcopy /E /I /Y /EXCLUDE:..\\mirror_exclude.txt \"..\\..\\JERICHO\\MODS\" \"%{cfg.buildtarget.directory}JERICHO\\MODS\"",
             "if not exist \"%{cfg.buildtarget.directory}JERICHO\\CONFIG\" xcopy /E /I \"..\\..\\JERICHO\\CONFIG\" \"%{cfg.buildtarget.directory}JERICHO\\CONFIG\"",
             -- modlist.ini is the single source of truth for which modules run, but the
@@ -910,6 +912,7 @@ project "JERICHO"
             "copy /Y \"..\\..\\BAKE_D1_CARS.bat\" \"%{cfg.buildtarget.directory}BAKE_D1_CARS.bat\"",
             "copy /Y \"..\\..\\BAKE_D1_CARS.sh\" \"%{cfg.buildtarget.directory}BAKE_D1_CARS.sh\"",
             "copy /Y \"..\\..\\d1_portraits.py\" \"%{cfg.buildtarget.directory}d1_portraits.py\"",
+            "copy /Y \"..\\..\\d1_pc_bake.py\" \"%{cfg.buildtarget.directory}d1_pc_bake.py\"",
             -- The updater, at the build's ROOT next to the exe, so a locally built
             -- install carries exactly what a downloaded one does. The packaging step
             -- used to be the only thing that placed these, which meant bin/<cfg> - the
@@ -959,12 +962,33 @@ project "JERICHO"
     local JER_MIRROR_EXCLUDE = { bake = true, gaildrv2 = true }
 
     -- Subfolders of a mod that are generated at PLAY time and must never be
-    -- mirrored. carhacks owns the baked Driver 1 car data (BAKE_D1_CARS writes
-    -- JERICHO/MODS/carhacks/D1CARS): the LEV/LCF, and the MIAMI.RAW the portrait
-    -- step writes beside them, come from the player's own bake. A package
-    -- ships the PNG inputs under assets/portraits and the encoder, not this
-    -- folder.
+    -- mirrored into dest, and must never be deleted from dest either. carhacks
+    -- owns the baked Driver 1 car data (BAKE_D1_CARS writes
+    -- JERICHO/MODS/carhacks/D1CARS): the LEV/LCF/RAW and loose portraits come
+    -- from the player's own bake. A package ships the PNG inputs under
+    -- assets/portraits and the encoder, not this folder. CI also strips
+    -- D1CARS from the zip (build.yml) as a belt, so shipping still omits it.
+    -- A local Release_dev tree that already has a bake must keep those files
+    -- and their timestamps across a rebuild: Windows xcopy excludes them via
+    -- mirror_exclude.txt (keep that file in sync with this table); Linux
+    -- moves the dest folder aside around the recursive copy, or drops a
+    -- folder the copy just created when dest had none.
     local JER_MIRROR_STRIP = { carhacks = { "D1CARS" } }
+
+    -- Hold/restore helpers for the Linux recursive copy (Windows uses the
+    -- xcopy exclude file). Defined here so the table above is the list.
+    local function jer_linux_hold_stripped(dest_mods)
+        local hold, put = {}, {}
+        for JER_MOD, subs in pairs(JER_MIRROR_STRIP) do
+            for _, JER_SUB in ipairs(subs) do
+                local d = dest_mods .. "/" .. JER_MOD .. "/" .. JER_SUB
+                local keep = d .. ".__keep"
+                table.insert(hold, "if [ -d \"" .. d .. "\" ]; then mv \"" .. d .. "\" \"" .. keep .. "\"; fi")
+                table.insert(put, "if [ -d \"" .. keep .. "\" ]; then rm -rf \"" .. d .. "\" && mv \"" .. keep .. "\" \"" .. d .. "\"; else rm -rf \"" .. d .. "\"; fi")
+            end
+        end
+        return table.concat(hold, " && "), table.concat(put, " && ")
+    end
 
     filter { "system:Windows" }
         for _, JER_MOD in ipairs(jer_mirrored_mods) do
@@ -994,11 +1018,6 @@ project "JERICHO"
                 "if exist \"" .. JER_DEST .. "\\*.exp\" del /Q \"" .. JER_DEST .. "\\*.exp\"",
                 "if exist \"" .. JER_DEST .. "\\*.idb\" del /Q \"" .. JER_DEST .. "\\*.idb\"",
             }
-
-            -- generated car data (see JER_MIRROR_STRIP): never part of a mod
-            for _, JER_SUB in ipairs(JER_MIRROR_STRIP[JER_MOD] or {}) do
-                table.insert(JER_CMDS, "if exist \"" .. JER_DEST .. "\\" .. JER_SUB .. "\" rd /S /Q \"" .. JER_DEST .. "\\" .. JER_SUB .. "\"")
-            end
 
             -- and, for the private/not-built modules, the whole folder - see the note on
             -- JER_MIRROR_EXCLUDE. Last, so it also removes anything the rules above left.
@@ -1034,8 +1053,17 @@ project "JERICHO"
     -- looks (and the package step then tarred a JERICHO/ with no mods in it), while
     -- the build still reported success.
     filter { "system:linux" }
+        -- Play-time bake dirs (JER_MIRROR_STRIP): hold dest aside across the
+        -- recursive copy, then restore the original (timestamps intact) or drop
+        -- a folder the copy just created when dest had none.
+        local dest_mods = "%{cfg.buildtarget.directory}/JERICHO/MODS"
+        local hold, put = jer_linux_hold_stripped(dest_mods)
+        local jer_linux_mods_copy = "mkdir -p \"" .. dest_mods .. "\""
+        if hold ~= "" then jer_linux_mods_copy = jer_linux_mods_copy .. " && " .. hold end
+        jer_linux_mods_copy = jer_linux_mods_copy .. " && cp -R ../../JERICHO/MODS/. \"" .. dest_mods .. "/\""
+        if put ~= "" then jer_linux_mods_copy = jer_linux_mods_copy .. " && " .. put end
         postbuildcommands {
-            "mkdir -p \"%{cfg.buildtarget.directory}/JERICHO/MODS\" && cp -R ../../JERICHO/MODS/. \"%{cfg.buildtarget.directory}/JERICHO/MODS/\"",
+            jer_linux_mods_copy,
             "mkdir -p \"%{cfg.buildtarget.directory}/JERICHO/CONFIG\" && cp -Rn ../../JERICHO/CONFIG/. \"%{cfg.buildtarget.directory}/JERICHO/CONFIG/\"",
             -- as on Windows: let a repo-side modlist.ini edit reach bin/, but only when
             -- it is the newer file (cp -u), so a runtime toggle there still survives.
@@ -1046,7 +1074,7 @@ project "JERICHO"
             "cp -f ../../JERICHO/MODS/mp/tools/pack_lan/update_jericho.sh \"%{cfg.buildtarget.directory}/update_jericho.sh\"",
             "cp -f ../../JERICHO/MODS/mp/tools/pack_lan/update_jericho.bat \"%{cfg.buildtarget.directory}/update_jericho.bat\"",
             "chmod +x \"%{cfg.buildtarget.directory}/update_jericho.sh\"",
-            "cp -f ../../BAKE_D1_CARS.sh ../../BAKE_D1_CARS.bat ../../d1_portraits.py \"%{cfg.buildtarget.directory}/\" && chmod +x \"%{cfg.buildtarget.directory}/BAKE_D1_CARS.sh\"",
+            "cp -f ../../BAKE_D1_CARS.sh ../../BAKE_D1_CARS.bat ../../d1_portraits.py ../../d1_pc_bake.py \"%{cfg.buildtarget.directory}/\" && chmod +x \"%{cfg.buildtarget.directory}/BAKE_D1_CARS.sh\"",
             -- the mod store's helper, next to the exe too - see the Windows block
             "cp -f ../../JERICHO/CORE/modstore/modstore.sh \"%{cfg.buildtarget.directory}/modstore.sh\"",
             "cp -f ../../JERICHO/CORE/modstore/modstore.bat \"%{cfg.buildtarget.directory}/modstore.bat\"",
@@ -1073,11 +1101,6 @@ project "JERICHO"
                 -- are linker/debug output. A runtime addon's <id>.so is game data.
                 "rm -f \"" .. JER_DEST .. "\"/*.a \"" .. JER_DEST .. "\"/*.lib \"" .. JER_DEST .. "\"/*.o \"" .. JER_DEST .. "\"/*.pdb \"" .. JER_DEST .. "\"/*.exp \"" .. JER_DEST .. "\"/*.idb",
             }
-
-            -- generated car data (see JER_MIRROR_STRIP): never part of a mod
-            for _, JER_SUB in ipairs(JER_MIRROR_STRIP[JER_MOD] or {}) do
-                table.insert(JER_CMDS, "rm -rf \"" .. JER_DEST .. "/" .. JER_SUB .. "\"")
-            end
 
             -- the private/not-built modules come out of the mirror entirely - same reason
             -- as on Windows, see JER_MIRROR_EXCLUDE above - but their MANIFEST stays, so a

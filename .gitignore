@@ -111,3 +111,16 @@ JERICHO/sdk/test/*.exe
 # lists whatever optional mods the local checkout has, so tracking it dirtied
 # every build on any other checkout. CI generates it before check_release_mods.py.
 /src_rebuild/Game/C/JERICHO/gen/jer_registry.c
+
+# the bake script's last result, read by the startup bake question (jer_rebake.c)
+JERICHO/CONFIG/rebake.result
+src_rebuild/bin/*/JERICHO/CONFIG/rebake.result
+# game data extracted by jericho_setup.py: the player's own discs, never committed
+/GAMES/
+
+# Driver 1 PC Cars: the banks are baked from the player's own install (retail art), never committed
+/JERICHO/MODS/pcdriver1cars/banks/
+# custom frontend: working files stay local
+/JERICHO/CORE/custom_frontend/wip/
+/JERICHO/CORE/custom_frontend/*.pdn
+/JERICHO/CORE/custom_frontend/logo.jpg

@@ -6,6 +6,71 @@ below it hold the details. Engine/module internals are documented in
 [HOOKS.md](src_rebuild/Game/C/JERICHO/docs/HOOKS.md); the inherited REDRIVER2 history
 is in [changelog.txt](changelog.txt).
 
+## v0.14.2
+
+0.14.2 adds a setup wizard for your Driver games, many more Driver 1 PC cars with their own pictures, a reorganised Vehicle Options screen, custom car names, the Beta Miami (Euro Demo 43) cars, a BAKE SDK window and a -pack launch option. Because the car bank layout changed, run the car bake again (BAKE_D1_CARS) after updating.
+
+### Setup and storage (important)
+
+- Your game files now live in GAMES/<GAME>/. The first launch after updating may say JERICHO is not set up: the new screen explains the change and offers the setup wizard (SETUP_JERICHO). Folders made by earlier 0.14 builds use the old layout: add them again in the wizard.
+- The not-set-up popup is shorter and narrower. Setup now repairs a broken Euro Demo 43 link instead of ignoring it.
+
+### Driver 1 PC cars
+
+- PC CARS 1 (10 cars), PC CARS 2 (7), PC NEWCASTLE and PC TRAFFIC, each car with a car-select picture.
+- The see-through holes in PC player cars are fixed, and PC blacks are darker, closer to the original game.
+- PC NEWCASTLE uses Miami's wheels. Police-liveried and white PC cars now live in PC CARS 2.
+- Beta Miami (Euro Demo 43) builds and loads again. The Driver 1, PC, Beta and Driver 2 banks are listed before any other car pack, so a pack can no longer take another's place.
+- Driver 1 iView offers exactly four cars: the police car, two traffic cars and the player's Buick.
+- Civilian Driver 1 cars use the new pc_paint colours. COPSNRBRS cars have correct wheels.
+- The cars are built from your own Driver PC install, read-only. No retail art ships. The bake handles the 16-colour squeeze, with new portraits for every city and damage meshes.
+- The baked Driver 1 cars get stricter denting: glass and decals no longer turn black, and roofs keep their clean art in a hit.
+
+### Cars and menus
+
+- Vehicle Options is reorganised: Repair, Respawn and Clear felony first, then the car picker. The Car info row is gone.
+- Banks can give cars and packs display names; the car pickers use them. Driver 1 imports read names from tools/car/display_names.json, so a re-bake gives you the new labels.
+- New launch option: -pack "PC CARS 2" -car slot1 -level chicago -gamemode getaway starts any pack's car in any mode.
+- The BAKE SDK window (BAKE_SDK.bat) opens every bake tool in one place.
+
+### Also
+
+- Hallgarth's Firebird (HALLGRTH) is a store mod: scale and wheels fixed.
+- Pause menu: a HUD overlay toggle under JERICHO Settings, and the JERICHO tab lists add-on pages directly.
+- Host cars keep their palette; a stray traffic palette no longer leaks into other cars.
+- Multiplayer: remote cars' front wheels steer with their owner's wheel, and a player kicked or dropped for idling is told why.
+
+### Setup wizard
+
+- **SETUP_JERICHO** (next to the exe) reads Driver, Driver 2 and Euro Demo 43 discs (.cue/.bin/.iso) or an existing folder, extracts levels, sound and music into `GAMES/<GAME>/` with a checksum list, and offers the first car bake with live output. A finished page has a "start JERICHO" box.
+- **The game offers it itself:** with no game files found, or the old folder layout, JERICHO asks to run the wizard (Run / Later / Don't remind me).
+- A new folder, not inside a REDRIVER2 install, is recommended. Folders from earlier 0.14 builds use the old layout: delete and add them again.
+- The finished page lets you choose the updated tabbed pause menu or the original one (the `tabbed_pause` setting in `JERICHO/CONFIG/jericho.ini`).
+- Driver (PC) is optional and never auto-detected. The wizard has new art, and runs on Linux with a text fallback.
+
+### Menus
+
+- **Tabbed pause menu:** Game, Audio, Tools and JERICHO tabs; L1/R1 on a controller (the L2/R2 keys on the keyboard, A and D in the shipped config) switch tab, and Left/Right stay inside the tab. JERICHO Settings can turn it off for the classic list, and holds the update-check switch. JERICHO Addons sits just above Exit.
+- **Custom backgrounds:** put femenu, cityback, carback, splash1n, feload or a city's loading screen in `JERICHO/CORE/custom_frontend/` as BMP or TGA. Two tools match the 16-colour palette. See docs/CUSTOM_FRONTEND.md.
+- **Multiplayer:** Host Game > Round Settings has Respawn, Car swap and Leave car rows per mode.
+
+### Cars
+
+- **A swapped car carries over** a level change. The stale car-select pick no longer starts the old car.
+- A Driver 1 pick no longer rides as another import of the same model number.
+- Each city name has one row, so a bank is no longer offered twice, and a row that changes owner drops the previous car list.
+- Unchanged car picks no longer ping-pong between machines.
+
+### Fixes and engine
+
+- Detached pedestrian limbs no longer drift.
+- The minimap corrects a wrong tile after a teleport or the fullscreen map.
+- A wrecked car held by a module no longer repeats "You wrecked your vehicle" every 3 s.
+- The gamepad's analogue stick comes back after keyboard use.
+- Sandbox runs in Take a Ride only; cheats follow the session's rules.
+- Modules get `cell_scan` for collision boxes. First-bake prompts stop repeating, and the bake checks for Pillow.
+- Blender city guide added to the docs.
+
 ## v0.14.1
 
 0.14.1 tightens multiplayer and imported cars. Other players' cars have engine sound; Cops n Robbers sirens and police radio reach every cop; the bomb and fox roles transfer only on a real collision; between rounds the centre of the screen counts down "Next round in N"; opening chat with T no longer kills the gamepad; and Cops n Robbers shows the suspect's damage on the top-right Damage bar only, without a second percentage next to the clock. You can type your player name, Multiplayer is on the main pause menu, and Vegas Ghost Town and North Vegas (MP 2 and 3) can be used when they have been baked. Imported cars are turned away if they cannot get texture room, find their banks on their own, and keep their colours, wheels, damage and radio; world textures stay the level's after a car is let go; a bank can describe its police lights; Caine's Crossfire weapons sound like weapons and Fixer's lock tells you when to fire. Host commands, per-mode round times, kept car picks, arena-local spawns, and several crash and map fixes come with it.

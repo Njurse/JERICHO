@@ -154,6 +154,7 @@ extern void buildNewCarFromModel(int index, int detail, char* polySrc, MODEL* mo
 extern void MangleWheelModels(); // 0x000230C8
 
 extern char GetCarPalIndex(int tpage); // 0x00023390
+extern int JerHostUsesTPage(int tpage);	// JERICHO: texture.c - does the host level draw with this page?
 
 // JERICHO: what a row (or one texture_id within it) can offer a spawned car's colour
 // variant - the highest colour column the foreign lump actually filled. 0 means "only the

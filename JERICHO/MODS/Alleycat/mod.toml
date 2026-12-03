@@ -7,10 +7,10 @@
 # A* / occupancy-grid code from.
 id = "Alleycat"
 name = "Alleycat"
-version = "0.4.0"
+version = "0.6.2"
 # the JERICHO interface (SDK) this mod is built against
 interface = 3
 author = "Jaret Ludvik"
-description = "General-purpose AI driver for the player's car: A* pathfinding over an engine occupancy grid, road-graph extraction, joyride, pursuit (follow or ram another player) and cop-evade behaviors, in-game debug visualization, a top-left HUD readout and a pause-menu settings page (L2)."
+description = "General-purpose AI driver for the player's car: A* pathfinding over a world-anchored occupancy grid, slip- and grip-aware driving for heavy cars, road-graph extraction, joyride, pursuit (follow or ram another player) and cop-evade behaviors, in-game debug visualization, a top-left HUD readout and a pause-menu settings page (L2)."
 dependencies = []
 default-enabled = false

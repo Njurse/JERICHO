@@ -582,6 +582,35 @@ SVECTOR vJerichoHandList[JER_PED_MAX_ENTRIES][256];
 
 int vStored = 0;
 
+/* JERICHO: the ped draw shares one MODEL blob per limb between every ped that
+ * wears it. newRotateBones OVERWRITES the blob with the bone-space pose taken
+ * from the rest snapshot, then newShowTanner ADDS the world offset in place.
+ * The add is only safe right after an overwrite: a limb whose overwrite was
+ * skipped (no snapshot slot, a snapshot that does not match the bound model)
+ * kept last draw's world-space vertices, got the offset added again, and drifted
+ * further away every frame - the detached JMPPED limbs that never came back.
+ * So each bone records what this draw did to its blob, and the add and the
+ * render are gated on it: a limb is placed at most once per pose and is only
+ * drawn when it was posed AND placed this draw. A skipped limb is hidden for
+ * that frame and is rebuilt from the rest snapshot on the next good draw. */
+#define JER_POSE_SLOTS		32	/* bone ids (& 127), as mStore in newRotateBones */
+#define JER_POSE_STALE		0	/* blob not rebuilt this draw: do not touch or draw */
+#define JER_POSE_POSED		1	/* blob holds the bone-space pose (newRotateBones) */
+#define JER_POSE_PLACED		2	/* world offset added once (newShowTanner) */
+static MODEL* gJerPoseModel[JER_POSE_SLOTS];
+static unsigned char gJerPoseState[JER_POSE_SLOTS];
+
+static int JerPoseIs(int boneId, MODEL* model, int state)
+{
+	boneId &= 127;
+
+	return boneId < JER_POSE_SLOTS && model != NULL
+		&& gJerPoseModel[boneId] == model && gJerPoseState[boneId] == state;
+}
+
+/* JERICHO: byte size of each motion lump, so a pose is never read past its clip */
+static int gMotionLumpSize[MAX_MOTION_CAPTURE];
+
 // [D] [T]
 void ProcessMotionLump(char* lump_ptr, int lump_size)
 {
@@ -594,6 +623,7 @@ void ProcessMotionLump(char* lump_ptr, int lump_size)
 		D_MALLOC_END();
 
 		memcpy((u_char*)MotionCaptureData[ThisMotion], (u_char*)lump_ptr, size);
+		gMotionLumpSize[ThisMotion] = lump_size;
 
 		ThisMotion++;
 	}
@@ -1216,6 +1246,39 @@ void SetupTannerSkeleton(LPPEDESTRIAN pDrawingPed)
 	store = scratchVectors;
 #endif
 
+	/* JERICHO: a frame past the end of its clip reads the root position and the
+	 * bone rotations out of whatever follows the lump (a ped switched from a
+	 * 31-frame clip - CIVWALK/CIVRUN/JUMP - to a 16-frame one mid-clip, or a
+	 * module-set frame). A parked ped never advances, so it stayed broken. Snap
+	 * it back to the clip's first frame instead; that is persistent, so the ped
+	 * self-corrects rather than flickering. */
+	{
+		int m;
+
+		for (m = 0; m < ThisMotion; m++)
+		{
+			if (MotionCaptureData[m] == pDrawingPed->motion)
+			{
+				int lastFrame = (gMotionLumpSize[m] - 158 - (NUM_BONES - 1) * (int)sizeof(SVECTOR_NOPAD)) / 144;
+
+				if (pDrawingPed->frame1 < 0 || pDrawingPed->frame1 > lastFrame)
+				{
+					static int logged;
+
+					if (logged < 8)
+					{
+						logged++;
+						jer_log("ped pose: frame %d outside clip %d (last %d), type %d pedType %d - reset to 0\n",
+							pDrawingPed->frame1, m, lastFrame, pDrawingPed->type, pDrawingPed->pedType);
+					}
+
+					pDrawingPed->frame1 = 0;
+				}
+				break;
+			}
+		}
+	}
+
 	Skel[ROOT].pvOrigPos = (SVECTOR_NOPAD*)(pDrawingPed->motion + pDrawingPed->frame1 * 144 + 146);
 	Skel[ROOT].pvRotation = (SVECTOR*)(pDrawingPed->motion + pDrawingPed->frame1 * 144 + 152);
 
@@ -1469,13 +1532,31 @@ void newShowTanner(LPPEDESTRIAN pDrawingPed)
 				{
 					MODEL* model = *pBone->pModel;
 
-					for (int c = 0; c < model->num_vertices; c++)
+					/* JERICHO: only a blob newRotateBones rebuilt this draw, and only
+					 * once - a second add is the runaway limb (see gJerPoseState) */
+					if (JerPoseIs(pBone->id, model, JER_POSE_POSED))
 					{
-						SVECTOR* mVerts = GET_MODEL_DATA(SVECTOR, model, vertices) + c;
+						for (int c = 0; c < model->num_vertices; c++)
+						{
+							SVECTOR* mVerts = GET_MODEL_DATA(SVECTOR, model, vertices) + c;
 
-						mVerts->vx += (vJPos[lval].vx + playerPos->vx - cameraPos->vx);
-						mVerts->vy += (vJPos[lval].vy + playerPos->vy - cameraPos->vy);
-						mVerts->vz += (vJPos[lval].vz + playerPos->vz - cameraPos->vz);
+							mVerts->vx += (vJPos[lval].vx + playerPos->vx - cameraPos->vx);
+							mVerts->vy += (vJPos[lval].vy + playerPos->vy - cameraPos->vy);
+							mVerts->vz += (vJPos[lval].vz + playerPos->vz - cameraPos->vz);
+						}
+
+						gJerPoseState[pBone->id & 127] = JER_POSE_PLACED;
+					}
+					else
+					{
+						static int logged;
+
+						if (logged < 8 && model != NULL)
+						{
+							logged++;
+							jer_log("ped pose: bone %d of ped %p (pedType %d entry %d) has no rest pose this draw - hidden\n",
+								pBone->id & 127, (void*)pDrawingPed, pDrawingPed->pedType, pDrawingPed->pedEntry);
+						}
 					}
 				}
 
@@ -1584,7 +1665,7 @@ void newShowTanner(LPPEDESTRIAN pDrawingPed)
 						DrawSprite(pDrawingPed, pBone, vJPos);
 					}
 				}
-				else if (pBone->pModel != NULL)
+				else if (pBone->pModel != NULL && JerPoseIs(id, *pBone->pModel, JER_POSE_PLACED))
 				{
 					MODEL* model = *pBone->pModel;
 
@@ -1741,6 +1822,10 @@ SVECTOR* GetModelVertPtr(LPPEDESTRIAN pDrawingPed, int boneId, int modelType)
 		case LHIP:
 			if (cJerichoHipsVNumber[entry] != -1)
 				return vJerichoHipsList[entry];
+			/* the entry's own hips is bound (SetSkelModelPointersForEntry) but was not
+			 * snapshotted (too many vertices): Tanner's list does not fit it */
+			if (pmJerichoHipsModels[entry] != NULL)
+				return NULL;
 			if (cTannerVNumbers[LHIP] != -1)
 				return vTannerList + cTannerVNumbers[LHIP];
 			return NULL;
@@ -1783,8 +1868,12 @@ void newRotateBones(LPPEDESTRIAN pDrawingPed, BONE* poBone)
 	MATRIX _oMatrix;
 
 	SVECTOR _svBone[2];
-	SVECTOR _pD[80];
+	SVECTOR _pD;
 	VECTOR _vBoneRotated;
+
+	/* JERICHO: nothing is posed yet this draw */
+	memset(gJerPoseModel, 0, sizeof(gJerPoseModel));
+	memset(gJerPoseState, JER_POSE_STALE, sizeof(gJerPoseState));
 
 	_pMatrix.t[0] = Skel[0].pvOrigPos->vx;
 	_pMatrix.t[1] = Skel[0].pvOrigPos->vy;
@@ -1869,16 +1958,16 @@ void newRotateBones(LPPEDESTRIAN pDrawingPed, BONE* poBone)
 					SVECTOR* pmVerts = GET_MODEL_DATA(SVECTOR, pModel, vertices);
 					int numVerts = pModel->num_vertices;
 
+					/* JERICHO: one vertex at a time (the rotation matrix is fixed for the
+					 * bone), so a baked part is not limited to an 80-entry stack array -
+					 * a bigger one overran it into mStore and threw the next limbs off */
 					for (int c = 0; c < numVerts; c++)
 					{
-						_pD[c].vx = pVerts[c].vx + _svBone[0].vx;
-						_pD[c].vy = pVerts[c].vy + _svBone[0].vy;
-						_pD[c].vz = pVerts[c].vz + _svBone[0].vz;
-					}
+						_pD.vx = pVerts[c].vx + _svBone[0].vx;
+						_pD.vy = pVerts[c].vy + _svBone[0].vy;
+						_pD.vz = pVerts[c].vz + _svBone[0].vz;
 
-					for (int c = 0; c < numVerts; c++)
-					{
-						gte_ldv0(&_pD[c]);
+						gte_ldv0(&_pD);
 
 						gte_rtv0();
 
@@ -1887,6 +1976,12 @@ void newRotateBones(LPPEDESTRIAN pDrawingPed, BONE* poBone)
 						pmVerts[c].vx = _vBoneRotated.vx;
 						pmVerts[c].vy = _vBoneRotated.vy;
 						pmVerts[c].vz = _vBoneRotated.vz;
+					}
+
+					if ((pBone->id & 127) < JER_POSE_SLOTS)
+					{
+						gJerPoseModel[pBone->id & 127] = pModel;
+						gJerPoseState[pBone->id & 127] = JER_POSE_POSED;
 					}
 				}
 			}

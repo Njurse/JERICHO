@@ -91,7 +91,10 @@ def main():
         nl = "\n"
         lines = []
 
-    in_cities = False
+    # keys before any [section] header are the cities too (the shipped and the
+    # wizard-written files are flat): treating them as outside [cities] made this
+    # append a second "[cities]" block and a duplicate city_0
+    in_cities = True
     seen_section = False
     section_end = None          # index AFTER the last line of [cities]
     used = set()
@@ -121,11 +124,22 @@ def main():
                     print("d1city_register: updated %s to %s" % (m.group(2), wanted))
                     return 0
 
-    free = None
-    for n in range(MAX_KEYS):
-        if ("city_%d" % n) not in used:
-            free = "city_%d" % n
-            break
+    # The stock and import families own the first keys (see register_city.py), so
+    # BETAMIAMI takes city_0 and any other bank on it moves to the first free key
+    # from city_5. Nothing else is renamed.
+    free = "city_0"
+    if "city_0" in used:
+        spare = next((n for n in range(5, MAX_KEYS) if ("city_%d" % n) not in used), None)
+        if spare is None:
+            print("d1city_register: all %d city_N slots are taken -- cannot register %s"
+                  % (MAX_KEYS, NAME), file=sys.stderr)
+            return 1
+        for i, line in enumerate(lines):
+            m = KEY_RE.match(line.rstrip("\r\n"))
+            if m and m.group(2).lower() == "city_0":
+                lines[i] = "%scity_%d = %s%s" % (m.group(1), spare, m.group(4), nl)
+        used.discard("city_0")
+        used.add("city_%d" % spare)
 
     if free is None:
         print("d1city_register: all %d city_N slots are taken -- cannot register %s"
@@ -134,7 +148,7 @@ def main():
 
     new_line = "%s = %s%s" % (free, wanted, nl)
 
-    if not seen_section:
+    if not seen_section and not used:
         if lines and not lines[-1].endswith(("\n", "\r")):
             lines[-1] += nl
         if lines and lines[-1].strip():

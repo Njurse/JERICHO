@@ -376,23 +376,26 @@ jobs:
         shell: cmd
         run: JERICHO\sdk\test\build_test.bat
 
-      # Runtime addons (runtime = "dll": bake, fulltwist, yarisbounce, ...). The
+      # Runtime addons (runtime = "dll": bake, fulltwist, ...). The
       # solution build above makes the exe only; without bake.dll the core suite
       # is incomplete and the loader refuses every store addon (FULL TWIST
-      # included). build.py installs them into bin/<config>; both packages ship
-      # them, so copy the built DLLs into the other configuration as well.
+      # included). build.py installs every addon into bin/Release_dev, and only
+      # JERICHO_RELEASE_MODS addons (bake) into bin/Release. The recopy below
+      # is the belt so a stale bin/ cannot leak a dev-only DLL.
       - name: Build runtime addon DLLs
         shell: pwsh
         run: |
           python JERICHO/build.py mods
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # Dev-only addons ship in Release_dev (and the mod repo) only.
-          $devOnly = @('directorbox')
+          # JERICHO_RELEASE_MODS in premake5.lua is the Release set; there is
+          # no mod.toml dev-only flag. Release_dev keeps every addon.
+          $releaseMods = @(python tools/check_release_mods.py --ids)
+          if ($LASTEXITCODE -ne 0) { throw "failed to read JERICHO_RELEASE_MODS" }
           Get-ChildItem "JERICHO/MODS/*/*.dll" | ForEach-Object {
             $id = $_.Directory.Name
             if ($_.BaseName -ne $id) { return }
             foreach ($cfg in @('Release', 'Release_dev')) {
-              if ($devOnly -contains $id -and $cfg -eq 'Release') { continue }
+              if ($cfg -eq 'Release' -and $releaseMods -notcontains $id) { continue }
               $dst = "src_rebuild/bin/$cfg/JERICHO/MODS/$id"
               New-Item -ItemType Directory -Force -Path $dst | Out-Null
               Copy-Item $_.FullName $dst -Force
@@ -500,6 +503,18 @@ jobs:
             New-Item -ItemType Directory -Force -Path $d1dst | Out-Null
             Copy-Item "$d1src/*" $d1dst -Recurse -Force
             Copy-Item "$d1src/README.md" "$bin/JERICHO/MODS/bake/" -Force
+            # Ped authoring (JMPPED) is not part of what a player downloads: the
+            # game reads MODS/mp/JMPPED.LEV, so Release leaves tools/ped out. The
+            # SDK window then simply has no PEDESTRIANS rows. Release_dev keeps it.
+            if ($cfg -eq 'Release') {
+                Remove-Item "$d1dst/ped" -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            # Generated output never ships (tools/car/out is gitignored, this is the belt).
+            @(Get-ChildItem $d1dst -Recurse -Directory -Force -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -in 'out', '__pycache__', 'logs', '.state' }) |
+                ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+            # The BAKE SDK window (every bake tool in one place).
+            Copy-Item "BAKE_SDK.bat" "$bin/" -Force
             # The bake scripts are taken from the repo root, not the mp
             # pack_lan copy: the root is the canonical script, and a re-cut
             # must sample it rather than an older duplicate. The pack_lan
@@ -510,6 +525,28 @@ jobs:
             # Registers the baked Beta Miami bank in JERICHO/CONFIG/cities.ini; the
             # bake script runs it as its last step, so it ships at the package root.
             Copy-Item "tools/d1city_register.py" "$bin/" -Force
+            # The Driver 1 PC cars (PC CARS 1/2, PC TRAFFIC, PC NEWCASTLE): BAKE_D1_CARS runs this
+            # beside the PS1 cars and checks the result. It builds from the player's own Driver (PC)
+            # install in GAMES/DRIVERPC; the mod folder carries only its manifest, never the banks.
+            Copy-Item "d1_pc_bake.py" "$bin/" -Force
+            New-Item -ItemType Directory -Force -Path "$bin/JERICHO/MODS/pcdriver1cars" | Out-Null
+            Copy-Item "JERICHO/MODS/pcdriver1cars/mod.toml","JERICHO/MODS/pcdriver1cars/README.md" "$bin/JERICHO/MODS/pcdriver1cars/" -Force
+            # Custom menu backgrounds: the shipped art the menu loads and the custom_frontend folder
+            # players drop their own BMP/TGA into, with the two palette tools and the guide.
+            New-Item -ItemType Directory -Force -Path "$bin/JERICHO/CORE/custom_frontend", "$bin/docs" | Out-Null
+            Copy-Item "JERICHO/CORE/custom_frontend/*" "$bin/JERICHO/CORE/custom_frontend/" -Recurse -Force
+            if (Test-Path "JERICHO/CORE/jericho_background.tga") { Copy-Item "JERICHO/CORE/jericho_background.tga" "$bin/JERICHO/CORE/" -Force }
+            New-Item -ItemType Directory -Force -Path "$bin/tools" | Out-Null
+            Copy-Item "tools/make_frontend_bmp.py", "tools/fix_frontend_palette.py","tools/resolve_game_paths.py" "$bin/tools/" -Force
+            Copy-Item "docs/CUSTOM_FRONTEND.md" "$bin/docs/" -Force
+            # The game-setup wizard at the package root (the game offers to run it
+            # when no game data is found): launcher, python package, pictures.
+            Copy-Item "SETUP_JERICHO.bat","SETUP_JERICHO.sh","jericho_setup.py" "$bin/" -Force
+            New-Item -ItemType Directory -Force -Path "$bin/tools/jericho_setup" | Out-Null
+            Copy-Item "tools/jericho_setup/*.py" "$bin/tools/jericho_setup/" -Force
+            New-Item -ItemType Directory -Force -Path "$bin/JERICHO/CORE/wizard" | Out-Null
+            Copy-Item "JERICHO/CORE/wizard/*" "$bin/JERICHO/CORE/wizard/" -Recurse -Force
+            Remove-Item "$bin/JERICHO/CORE/wizard/originals" -Recurse -Force -ErrorAction SilentlyContinue
             # The updater, both spellings so a player on either OS has one. It
             # fetches the latest RELEASE (never the alpha pre-release), verifies the
             # checksum, and copies over the install while leaving CONFIG/ and DRIVER/
@@ -543,6 +580,7 @@ jobs:
             New-Item -ItemType Directory -Force -Path $srvDst | Out-Null
             Copy-Item "$mpTools/mp_test.py" "$bin/JERICHO/MODS/mp/tools/" -Force
             Copy-Item "$mpTools/player_id.py" "$bin/JERICHO/MODS/mp/tools/" -Force
+            Copy-Item "$mpTools/make_vegas_arenas.py" "$bin/JERICHO/MODS/mp/tools/" -Force
             Copy-Item "$mpTools/servers/*.py" $srvDst -Force
             Copy-Item "$mpTools/servers/*.md" $srvDst -Force
             Copy-Item "$mpTools/servers/run.bat" $srvDst -Force
@@ -559,6 +597,13 @@ jobs:
             Get-ChildItem "$bin/JERICHO/MODS" -Recurse -Force -ErrorAction SilentlyContinue |
                 Where-Object { $_.Name -eq '.git' } |
                 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+            # Refuse a Release tree that still has a folder with no mod.toml
+            # (the old DLL-only leak) or a module that is not in the Release set.
+            if ($cfg -eq 'Release') {
+              python tools/check_release_mods.py --package $bin
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
 
             Compress-Archive -Path "$bin/*" -DestinationPath "JERICHO_${cfg}_win64.zip" -Force
           }
@@ -709,14 +754,19 @@ jobs:
           test ! -f JERICHO/MODS/example/libexample.so
           JERICHO/sdk/build_mods.sh example
           test -f JERICHO/sdk/example/example.so
-          # ship the addons in BOTH packages (build.py lands them in bin/Release only);
-          # bake.so missing means the core suite refuses every store addon
-          # Dev-only addons ship in Release_dev (and the mod repo) only.
+          # build.py installs every addon into bin/Release_dev, and only
+          # JERICHO_RELEASE_MODS addons (bake) into bin/Release. The recopy
+          # below is the belt so a stale bin/ cannot leak a dev-only .so.
+          # bake.so missing means the core suite refuses every store addon.
+          release_mods=$(python3 tools/check_release_mods.py --ids) || exit 1
+          release_mods=$(printf '%s' "$release_mods" | tr '\n' ' ')
           for so in JERICHO/MODS/*/*.so; do
             id=$(basename "$(dirname "$so")")
             [ "$(basename "$so" .so)" = "$id" ] || continue
             for cfg in Release Release_dev; do
-              case "$cfg:$id" in Release:directorbox) continue ;; esac
+              if [ "$cfg" = "Release" ]; then
+                case " $release_mods " in *" $id "*) ;; *) continue ;; esac
+              fi
               mkdir -p "src_rebuild/bin/$cfg/JERICHO/MODS/$id"
               cp "$so" "src_rebuild/bin/$cfg/JERICHO/MODS/$id/"
             done
@@ -751,12 +801,32 @@ jobs:
             mkdir -p "$d/JERICHO/MODS/bake/tools"
             cp -R "$d1src/." "$d/JERICHO/MODS/bake/tools/"
             cp "$d1src/README.md" "$d/JERICHO/MODS/bake/"
+            # Ped authoring (JMPPED) is Release-less, as on Windows; generated output never ships.
+            if [ "$cfg" = "Release" ]; then rm -rf "$d/JERICHO/MODS/bake/tools/ped"; fi
+            find "$d/JERICHO/MODS/bake/tools" -type d \( -name out -o -name __pycache__ -o -name logs -o -name .state \) -prune -exec rm -rf {} +
             cp BAKE_D1_CARS.bat "$d/"
             cp BAKE_D1_CARS.sh "$d/"
             cp d1_portraits.py "$d/"
             # Registers the baked Beta Miami bank in JERICHO/CONFIG/cities.ini.
             cp tools/d1city_register.py "$d/"
+            # Driver 1 PC cars bake + the pcdriver1cars manifest (never its banks), as on Windows.
+            cp d1_pc_bake.py "$d/"
+            mkdir -p "$d/JERICHO/MODS/pcdriver1cars" "$d/JERICHO/CORE/custom_frontend" "$d/docs" "$d/tools"
+            cp JERICHO/MODS/pcdriver1cars/mod.toml JERICHO/MODS/pcdriver1cars/README.md "$d/JERICHO/MODS/pcdriver1cars/"
+            # Custom menu backgrounds, their palette tools and the guide, as on Windows.
+            cp -R JERICHO/CORE/custom_frontend/. "$d/JERICHO/CORE/custom_frontend/"
+            [ -f JERICHO/CORE/jericho_background.tga ] && cp JERICHO/CORE/jericho_background.tga "$d/JERICHO/CORE/" || true
+            cp tools/make_frontend_bmp.py tools/fix_frontend_palette.py tools/resolve_game_paths.py "$d/tools/"
+            cp docs/CUSTOM_FRONTEND.md "$d/docs/"
             chmod +x "$d/BAKE_D1_CARS.sh"
+            # The game-setup wizard at the package root (the game offers to run it
+            # when no game data is found): launcher, python package, pictures.
+            cp SETUP_JERICHO.bat SETUP_JERICHO.sh jericho_setup.py "$d/"
+            chmod +x "$d/SETUP_JERICHO.sh"
+            mkdir -p "$d/tools/jericho_setup" "$d/JERICHO/CORE/wizard"
+            cp tools/jericho_setup/*.py "$d/tools/jericho_setup/"
+            cp -R JERICHO/CORE/wizard/. "$d/JERICHO/CORE/wizard/"
+            rm -rf "$d/JERICHO/CORE/wizard/originals"
             # The updater, both spellings, same reasoning as the bake scripts above.
             cp JERICHO/MODS/mp/tools/pack_lan/update_jericho.bat "$d/"
             cp JERICHO/MODS/mp/tools/pack_lan/update_jericho.sh "$d/"
@@ -774,6 +844,7 @@ jobs:
             mkdir -p "$srv_dst"
             cp JERICHO/MODS/mp/tools/mp_test.py "$d/JERICHO/MODS/mp/tools/"
             cp JERICHO/MODS/mp/tools/player_id.py "$d/JERICHO/MODS/mp/tools/"
+            cp JERICHO/MODS/mp/tools/make_vegas_arenas.py "$d/JERICHO/MODS/mp/tools/"
             cp JERICHO/MODS/mp/tools/servers/*.py "$srv_dst/"
             cp JERICHO/MODS/mp/tools/servers/*.md "$srv_dst/"
             cp JERICHO/MODS/mp/tools/servers/run.sh "$srv_dst/"
@@ -820,6 +891,12 @@ jobs:
             # A mod checkout's .git is not game data; the mirror strips it and
             # this catches a stale bin/ left over from an earlier build.
             find "$d/JERICHO/MODS" -name .git -exec rm -rf {} + 2>/dev/null || true
+
+            # Refuse a Release tree that still has a folder with no mod.toml
+            # (the old DLL-only leak) or a module that is not in the Release set.
+            if [ "$cfg" = "Release" ]; then
+              python3 tools/check_release_mods.py --package "$d" || exit 1
+            fi
 
             ( cd "$d" && tar -czf "$GITHUB_WORKSPACE/JERICHO_${cfg}_linux-x64.tar.gz" \
                 --exclude=FontTool --exclude=gen_exports --exclude='lib*.a' \

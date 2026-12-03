@@ -1,0 +1,597 @@
+"""Tests for tools/jericho_setup using synthetic discs built here (no game data).
+
+    python -m unittest tools/test_jericho_setup.py        (from the repo root)
+"""
+import hashlib
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from jericho_setup.cli import find_images, main  # noqa: E402
+from jericho_setup.discimage import SYNC, open_image  # noqa: E402
+from jericho_setup.errors import SetupError  # noqa: E402
+from jericho_setup.folderimport import adopt_legacy, import_folder  # noqa: E402
+from jericho_setup.iniedit import get_value, set_value  # noqa: E402
+from jericho_setup.install import add_image, inspect  # noqa: E402
+from jericho_setup.profiles import D2_RELEASES, describe_release, identify, profile_for_serial, release_of, serial_from_system_cnf  # noqa: E402
+from jericho_setup.paths import find_game, register_existing, resolve  # noqa: E402
+from jericho_setup.store import find_repo_root,  list_games, load_game, publish_game, verify_game  # noqa: E402
+
+
+def _rec(name, extent, size, is_dir=False):
+    nb = name.encode()
+    ln = 33 + len(nb)
+    ln += ln % 2
+    r = bytearray(ln)
+    r[0] = ln
+    struct.pack_into("<I", r, 2, extent)
+    struct.pack_into(">I", r, 6, extent)
+    struct.pack_into("<I", r, 10, size)
+    struct.pack_into(">I", r, 14, size)
+    r[25] = 2 if is_dir else 0
+    r[32] = len(nb)
+    r[33:33 + len(nb)] = nb
+    return bytes(r)
+
+
+def _dir_bytes(self_ext, parent_ext, entries):
+    d = _rec("\x00", self_ext, 2048, True) + _rec("\x01", parent_ext, 2048, True)
+    for e in entries:
+        d += _rec(*e)
+    assert len(d) <= 2048
+    return d.ljust(2048, b"\x00")
+
+
+def build_iso(tree, form2=()):
+    """tree: {"LEVELS/MIAMI.LEV": bytes}. Returns (list of 2048-byte sectors, set of form2 sector numbers).
+    Directories: root and one level of subfolders, enough for the tests."""
+    sectors = {}
+    folders = {}
+    for path, data in tree.items():
+        parts = path.split("/")
+        folders.setdefault(parts[0] if len(parts) > 1 else "", []).append((parts[-1], data))
+    nxt = 18 + 1 + len([f for f in folders if f])      # root dir + each subdir
+    dir_ext = {"": 18}
+    for i, f in enumerate(sorted(x for x in folders if x)):
+        dir_ext[f] = 19 + i
+    f2 = set()
+    ents = {}
+    for folder, files in folders.items():
+        ents[folder] = []
+        for name, data in files:
+            ext = nxt
+            n = max(1, (len(data) + 2047) // 2048)
+            for i in range(n):
+                sectors[ext + i] = data[i * 2048:(i + 1) * 2048].ljust(2048, b"\x00")
+                if (folder + "/" + name if folder else name) in form2:
+                    f2.add(ext + i)
+            nxt += n
+            ents[folder].append((name + ";1", ext, len(data)))
+    root_ents = list(ents.get("", [])) + [(f, dir_ext[f], 2048, True) for f in sorted(x for x in folders if x)]
+    sectors[18] = _dir_bytes(18, 18, root_ents)
+    for f in folders:
+        if f:
+            sectors[dir_ext[f]] = _dir_bytes(dir_ext[f], 18, ents[f])
+    pvd = bytearray(2048)
+    pvd[0], pvd[1:6], pvd[6] = 1, b"CD001", 1
+    pvd[40:72] = b"TESTDISC".ljust(32)
+    pvd[156:190] = _rec("\x00", 18, 2048, True)[:34]
+    sectors[16] = bytes(pvd)
+    term = bytearray(2048)
+    term[0], term[1:6], term[6] = 255, b"CD001", 1
+    sectors[17] = bytes(term)
+    return [sectors.get(i, b"\x00" * 2048) for i in range(nxt)], f2
+
+
+def to_raw(sectors, f2=()):
+    out = bytearray()
+    for i, s in enumerate(sectors):
+        if i in f2:
+            hdr = SYNC + b"\x00\x02\x00\x02" + bytes([0, 0, 0x64, 0]) * 2     # submode form 2
+            out += hdr + s[:2048] + b"\x00" * (2352 - 24 - 2048)
+        else:
+            hdr = SYNC + b"\x00\x02\x00\x02" + bytes([0, 0, 0x08, 0]) * 2
+            out += hdr + s + b"\x00" * 280
+    return bytes(out)
+
+
+def d1_tree():
+    t = {n: (n.encode() * 300) for n in ("LEVELS/MIAMI.LEV", "LEVELS/FRISCO.LEV", "LEVELS/NEWYORK.LEV", "LEVELS/LA.LEV",
+                                          "SOUND/VOICES.BLK", "SOUND/BANK.VAB", "SOUND/BANK.VH")}
+    t["SYSTEM.CNF"] = b"BOOT = cdrom:\\SLUS_002.79;1\r\nTCB = 4\r\n"
+    t["MOVIES/INTRO.STR"] = os.urandom(5000)
+    return t
+
+
+def write_disc(d, tree, name="game", audio_secs=2, form2=(), cue=True):
+    secs, f2 = build_iso(tree, form2)
+    data = to_raw(secs, {i for i in f2})
+    audio = b"".join(struct.pack("<hh", i % 3000, -(i % 3000)) for i in range(audio_secs * 44100))
+    audio = audio[:(len(audio) // 2352) * 2352]
+    with open(os.path.join(d, name + ".bin"), "wb") as f:
+        f.write(data + audio)
+    if cue:
+        fr = len(data) // 2352
+        msf = "%02d:%02d:%02d" % (fr // 4500, fr // 75 % 60, fr % 75)
+        txt = 'FILE "%s.bin" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n' % name
+        if audio:
+            txt += '  TRACK 02 AUDIO\r\n    INDEX 00 %s\r\n    INDEX 01 %s\r\n' % (msf, msf)
+        open(os.path.join(d, name + ".cue"), "w").write(txt)
+    return os.path.join(d, name + ".cue"), len(audio)
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        self.games = os.path.join(self.d, "GAMES")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_cue_bin_extract_files_audio_manifest(self):
+        tree = d1_tree()
+        cue, alen = write_disc(self.d, tree)
+        info = inspect(cue)
+        self.assertEqual(info["profile"], "driver1")
+        self.assertEqual(info["serial"], "SLUS-00279")
+        g = add_image(cue, self.games)
+        base = os.path.join(self.games, "DRIVER")
+        for p, data in tree.items():
+            self.assertEqual(open(os.path.join(base, *p.split("/")), "rb").read(), data, p)
+            self.assertEqual(g["files"][p]["sha1"], hashlib.sha1(data).hexdigest())
+        with wave.open(os.path.join(base, "_AUDIO", "track02.wav")) as w:
+            self.assertEqual((w.getnchannels(), w.getframerate(), w.getnframes()), (2, 44100, alen // 4))
+        self.assertEqual(verify_game(self.games, "driver1"), [])
+        self.assertEqual(g["game_root"], "")
+        self.assertTrue(os.path.isfile(os.path.join(base, "game.json")))           # manifest sits in the game root
+        self.assertFalse(os.path.exists(os.path.join(base, "files")))
+        self.assertEqual([x["id"] for x in list_games(self.games)], ["driver1"])
+        self.assertFalse([n for n in os.listdir(self.games) if n.startswith(".")])   # temp cleaned
+
+    def test_verify_catches_damage(self):
+        cue, _ = write_disc(self.d, d1_tree())
+        add_image(cue, self.games)
+        with open(os.path.join(self.games, "DRIVER", "LEVELS", "MIAMI.LEV"), "r+b") as f:
+            f.write(b"X")
+        self.assertEqual(verify_game(self.games, "driver1"), ["changed or damaged: LEVELS/MIAMI.LEV"])
+
+    def test_plain_iso_and_bare_bin(self):
+        secs, _ = build_iso(d1_tree())
+        iso = os.path.join(self.d, "g.iso")
+        open(iso, "wb").write(b"".join(secs))
+        self.assertEqual(inspect(iso)["profile"], "driver1")
+        binp = os.path.join(self.d, "g2.bin")
+        open(binp, "wb").write(to_raw(secs))
+        self.assertEqual(inspect(binp)["profile"], "driver1")
+
+    def test_xa_form2_file_is_kept_raw(self):
+        tree = d1_tree()
+        tree["XA/MUSIC.XA"] = os.urandom(2048 * 4)
+        cue, _ = write_disc(self.d, tree, form2={"XA/MUSIC.XA"})
+        g = add_image(cue, self.games)
+        meta = g["files"]["XA/MUSIC.XA"]
+        self.assertTrue(meta["raw"])
+        self.assertEqual(meta["size"], 2352 * 4)
+        self.assertNotIn("raw", g["files"]["LEVELS/MIAMI.LEV"])
+
+    def test_two_discs_merge_and_conflicts(self):
+        t1 = {"LEVELS/HAVANA.LEV": b"h" * 3000, "SYSTEM.CNF": b"BOOT = cdrom:\\SLUS_011.61;1\r\n"}
+        t2 = {"LEVELS/CHICAGO.LEV": b"c" * 3000, "SYSTEM.CNF": b"BOOT = cdrom:\\SLUS_012.67;1\r\n"}
+        os.makedirs(os.path.join(self.d, "a")); os.makedirs(os.path.join(self.d, "b"))
+        c1, _ = write_disc(os.path.join(self.d, "a"), t1, audio_secs=0)
+        c2, _ = write_disc(os.path.join(self.d, "b"), t2, audio_secs=0)
+        add_image(c1, self.games)
+        g = add_image(c2, self.games)
+        self.assertEqual([x["index"] for x in g["discs"]], [1, 2])
+        base = os.path.join(self.games, "DRIVER2")
+        self.assertTrue(os.path.isfile(os.path.join(base, "LEVELS", "CHICAGO.LEV")))
+        self.assertTrue(os.path.isfile(os.path.join(base, "LEVELS", "HAVANA.LEV")))
+        self.assertIn(b"011.61", open(os.path.join(base, "SYSTEM.CNF"), "rb").read())
+        self.assertIn(b"012.67", open(os.path.join(base, "_CONFLICTS", "disc2", "SYSTEM.CNF"), "rb").read())
+        self.assertEqual(verify_game(self.games, "driver2"), [])
+
+    def test_already_added_and_force(self):
+        cue, _ = write_disc(self.d, d1_tree())
+        add_image(cue, self.games)
+        with self.assertRaises(SetupError) as c:
+            add_image(cue, self.games)
+        self.assertIn("already set up", c.exception.what)
+        add_image(cue, self.games, force=True)
+
+    def test_unknown_disc(self):
+        cue, _ = write_disc(self.d, {"README.TXT": b"x", "SYSTEM.CNF": b"BOOT = cdrom:\\SLUS_000.01;1"})
+        with self.assertRaises(SetupError) as c:
+            add_image(cue, self.games)
+        self.assertIn("not one JERICHO knows", c.exception.what)
+        self.assertFalse(os.path.exists(os.path.join(self.games, "DRIVER")))
+
+    def test_friendly_errors(self):
+        def err(path):
+            with self.assertRaises(SetupError) as c:
+                open_image(path)
+            return c.exception
+        self.assertIn("was not found", err(os.path.join(self.d, "nope.cue")).what)
+        self.assertIn("folder", err(self.d).what)
+        chd = os.path.join(self.d, "x.chd"); open(chd, "wb").write(b"MComprHD")
+        self.assertIn("chdman", err(chd).todo)
+        cue = os.path.join(self.d, "y.cue")
+        open(cue, "w").write('FILE "gone.bin" BINARY\n TRACK 01 MODE2/2352\n  INDEX 01 00:00:00\n')
+        self.assertIn("not found next to it", err(cue).what)
+        junk = os.path.join(self.d, "junk.bin"); open(junk, "wb").write(os.urandom(5000))
+        self.assertIn("does not look like", err(junk).what)
+
+    def test_truncated_image(self):
+        cue, _ = write_disc(self.d, d1_tree(), audio_secs=0)
+        b = os.path.join(self.d, "game.bin")
+        data = open(b, "rb").read()
+        open(b, "wb").write(data[:2352 * 30])
+        with self.assertRaises(SetupError):
+            add_image(cue, self.games)
+        self.assertFalse([n for n in os.listdir(self.games) if n.startswith(".")] if os.path.isdir(self.games) else [])
+
+    def test_cue_path_tricks_use_only_the_basename(self):
+        write_disc(self.d, d1_tree(), audio_secs=0, cue=False)
+        cue = os.path.join(self.d, "z.cue")
+        open(cue, "w").write('FILE "C:\\Users\\other\\..\\GAME.BIN" BINARY\n TRACK 01 MODE2/2352\n  INDEX 01 00:00:00\n')
+        self.assertEqual(inspect(cue)["profile"], "driver1")       # found game.bin beside it, any case
+
+    def test_profiles(self):
+        self.assertEqual(identify(["LEVELS/MIAMI.LEV"])[0].id, "driver1-euro43")
+        self.assertEqual(identify(["DRIVER/LEVELS/MIAMI.LEV", "DRIVER/LEVELS/FRISCO.LEV", "DRIVER/LEVELS/NEWYORK.LEV",
+                                   "DRIVER/LEVELS/LA.LEV"])[1], "DRIVER")
+        self.assertIsNone(identify(["LEVELS/OTHER.LEV"])[0])
+        self.assertEqual(serial_from_system_cnf(b"BOOT = cdrom:\\SCES_012.34;1"), "SCES-01234")
+
+    def test_publish_link_and_refuse_existing(self):
+        cue, _ = write_disc(self.d, d1_tree())
+        g = add_image(cue, self.games)
+        repo = os.path.join(self.d, "repo"); os.makedirs(os.path.join(repo, "JERICHO"))
+        self.assertEqual(publish_game(self.games, g, repo), "link")
+        self.assertTrue(os.path.isfile(os.path.join(repo, "DRIVER", "LEVELS", "MIAMI.LEV")))
+        self.assertEqual(publish_game(self.games, g, repo), "already")
+        os.makedirs(os.path.join(repo, "DRIVER2"))
+        g2 = dict(g, profile="driver2", id="driver2")
+        with self.assertRaises(SetupError):
+            publish_game(self.games, g2, repo)
+
+    def test_publish_repoints_a_dangling_link(self):
+        # a link from the old GAMES/<id>/files layout points at nothing: relink it
+        cue, _ = write_disc(self.d, d1_tree())
+        g = add_image(cue, self.games)
+        repo = os.path.join(self.d, "repo"); os.makedirs(os.path.join(repo, "JERICHO"))
+        gone = os.path.join(self.d, "gone"); os.makedirs(gone)
+        dst = os.path.join(repo, "DRIVER")
+        if sys.platform == "win32":
+            subprocess.run(["cmd", "/c", "mklink", "/J", dst, gone], capture_output=True, check=True)
+        else:
+            os.symlink(gone, dst, target_is_directory=True)
+        os.rmdir(gone)
+        self.assertFalse(os.path.exists(dst))
+        self.assertEqual(publish_game(self.games, g, repo), "link")
+        self.assertTrue(os.path.isfile(os.path.join(repo, "DRIVER", "LEVELS", "MIAMI.LEV")))
+
+    def test_find_images_hides_bin_behind_cue(self):
+        write_disc(self.d, d1_tree())
+        open(os.path.join(self.d, "tiny.bin"), "wb").write(b"x" * 100)
+        self.assertEqual([os.path.basename(p) for p in find_images([self.d])], ["game.cue"])
+
+    def test_cli_end_to_end(self):
+        cue, _ = write_disc(self.d, d1_tree())
+        self.assertEqual(main(["--games-dir", self.games, "add", cue]), 0)
+        self.assertEqual(main(["--games-dir", self.games, "verify"]), 0)
+        self.assertEqual(main(["--games-dir", self.games, "add", cue]), 1)   # already there
+
+    def _folder(self, name="DRIVER2"):
+        f = os.path.join(self.d, "repo", name)
+        os.makedirs(os.path.join(f, "LEVELS"))
+        open(os.path.join(f, "LEVELS", "HAVANA.LEV"), "wb").write(b"h" * 500)
+        open(os.path.join(f, "readme.txt"), "wb").write(b"r")
+        return f
+
+    def test_import_folder_copy_then_verify(self):
+        f = self._folder()
+        g = import_folder(f, self.games)
+        self.assertEqual(g["id"], "driver2")
+        self.assertTrue(os.path.isfile(os.path.join(f, "LEVELS", "HAVANA.LEV")))      # original kept
+        self.assertEqual(verify_game(self.games, "driver2"), [])
+        with self.assertRaises(SetupError):
+            import_folder(f, self.games)
+
+    def test_adopt_legacy_moves_and_links(self):
+        f = self._folder()
+        repo = os.path.join(self.d, "repo"); os.makedirs(os.path.join(repo, "JERICHO"))
+        got = adopt_legacy(repo, self.games)
+        self.assertEqual([g["id"] for g in got], ["driver2"])
+        self.assertTrue(os.path.isdir(os.path.join(self.games, "DRIVER2", "LEVELS")))
+        self.assertFalse(os.path.exists(f))
+        self.assertEqual(verify_game(self.games, "driver2"), [])
+
+    def test_import_rejects_non_game_folder(self):
+        os.makedirs(os.path.join(self.d, "x"))
+        with self.assertRaises(SetupError):
+            import_folder(os.path.join(self.d, "x"), self.games)
+
+    def test_repo_root_is_found_from_where_the_tool_lives_not_the_cwd(self):
+        repo = os.path.join(self.d, "repo")
+        os.makedirs(os.path.join(repo, "JERICHO")); os.makedirs(os.path.join(repo, "tools", "x"))
+        open(os.path.join(repo, "jericho_setup.py"), "w").close()
+        self.assertEqual(find_repo_root(os.path.join(repo, "tools", "x")), repo)
+        other = os.path.join(self.d, "elsewhere"); os.makedirs(other)
+        self.assertIsNone(find_repo_root(other))
+
+    def test_unwritable_games_folder_is_a_friendly_error(self):
+        blocker = os.path.join(self.d, "file"); open(blocker, "w").close()
+        cue, _ = write_disc(self.d, d1_tree())
+        with self.assertRaises(SetupError) as c:
+            add_image(cue, os.path.join(blocker, "GAMES"))
+        self.assertIn("could not create the games folder", c.exception.what)
+
+    def test_euro43_folder_with_betamiami_and_driverpc_is_force_only(self):
+        f = os.path.join(self.d, "EURO43"); os.makedirs(os.path.join(f, "LEVELS")); os.makedirs(os.path.join(f, "SOUND"))
+        open(os.path.join(f, "LEVELS", "BETAMIAMI.LEV"), "wb").write(b"b")
+        open(os.path.join(f, "SOUND", "SOUND.SBK"), "wb").write(b"s")
+        self.assertEqual(import_folder(f, self.games)["id"], "driver1-euro43")
+        pc = os.path.join(self.d, "PC"); os.makedirs(pc); open(os.path.join(pc, "DRIVER.EXE"), "wb").write(b"x")
+        with self.assertRaises(SetupError):
+            import_folder(pc, self.games)                      # never auto-detected
+        g = import_folder(pc, self.games, force_game="driverpc")
+        self.assertEqual(publish_game(self.games, g, self.d), "skipped")
+
+    def test_ini_edit_in_place(self):
+        p = os.path.join(self.d, "CONFIG", "jericho.ini")
+        self.assertIsNone(get_value(p, "tabbed_pause"))
+        set_value(p, "tabbed_pause", "0")
+        self.assertEqual(open(p).read(), "tabbed_pause=0\n")
+        open(p, "w", newline="").write("# note\r\nupdate_check=0\r\ntabbed_pause=1\r\n")
+        set_value(p, "tabbed_pause", "0"); set_value(p, "other", "x")
+        self.assertEqual(open(p, newline="").read(), "# note\r\nupdate_check=0\r\ntabbed_pause=0\r\nother=x\r\n")
+        self.assertEqual(get_value(p, "tabbed_pause"), "0")
+
+    def test_serials_and_wrong_game(self):
+        tree = {"LEVELS/HAVANA.LEV": b"h" * 3000, "SYSTEM.CNF": b"BOOT = cdrom:\\SLUS_013.18;1\r\n"}
+        cue, _ = write_disc(self.d, tree, audio_secs=0)
+        with self.assertRaises(SetupError) as c:
+            add_image(cue, self.games, force_game="driver1")
+        self.assertIn("Driver 2 disc", c.exception.what)
+        g = add_image(cue, self.games)
+        self.assertEqual((g["discs"][0]["serial"], g["discs"][0]["disc_no"]), ("SLUS-01318", 2))
+        self.assertEqual(profile_for_serial("SLUS-00842")[0].id, "driver1")
+        self.assertEqual(profile_for_serial("SCED-01153")[0].id, "driver1-euro43")
+
+    def _d2_disc(self, serial, level, name):
+        cnf = ("BOOT = cdrom:\\%s_%s.%s;1\r\n" % (serial[:4], serial[5:8], serial[8:])).encode()
+        return write_disc(self.d, {"LEVELS/%s.LEV" % level: level.encode() * 800, "SYSTEM.CNF": cnf}, name=name, audio_secs=0)[0]
+
+    def test_every_driver2_language_is_accepted_and_recorded(self):
+        langs = {"SLUS": "EN", "SLES-0299": None}
+        for disc1, (no1, region, lang) in sorted((s, r) for s, r in D2_RELEASES.items() if r[0] == 1):
+            disc2 = "SLES-1" + disc1[6:] if disc1.startswith("SLES") else "SLUS-01318"
+            self.assertEqual(D2_RELEASES[disc2][1:], (region, lang))
+            games = os.path.join(self.d, "G_" + disc1)
+            g = add_image(self._d2_disc(disc1, "HAVANA", "a_" + disc1), games)
+            self.assertEqual(g["release"], {"serial": disc1, "region": region, "language": lang,
+                                            "language_id": {"EN": 0, "IT": 1, "GE": 2, "FR": 3, "SP": 4}[lang]})
+            g = add_image(self._d2_disc(disc2, "VEGAS", "b_" + disc2), games)
+            self.assertEqual([d["disc_no"] for d in g["discs"]], [1, 2])
+            self.assertEqual({d["language"] for d in g["discs"]}, {lang})
+            with self.assertRaises(SetupError):                  # a second run of the same disc is a clean no-op error
+                add_image(self._d2_disc(disc1, "HAVANA", "c_" + disc1), games)
+            saved = load_game(games, "driver2")                  # what is on disk, read back
+            self.assertEqual((saved["release"]["language"], saved["release"]["region"]), (lang, region))
+            self.assertEqual(verify_game(games, "driver2"), [])
+
+    def test_mixing_two_driver2_languages_is_refused_unless_forced(self):
+        add_image(self._d2_disc("SLES-02994", "HAVANA", "fr1"), self.games)             # French disc 1
+        with self.assertRaises(SetupError) as c:
+            add_image(self._d2_disc("SLES-12995", "VEGAS", "ge2"), self.games)          # German disc 2
+        self.assertIn("German", c.exception.what)
+        self.assertEqual(len(load_game(self.games, "driver2")["discs"]), 1)
+        g = add_image(self._d2_disc("SLES-12995", "VEGAS", "ge2"), self.games, force=True)
+        self.assertEqual(len(g["discs"]), 2)
+        self.assertEqual(g["release"]["language"], "FR")                                # the first disc's release stays recorded
+
+    def test_unknown_driver2_serial_is_still_accepted_without_a_release(self):
+        g = add_image(self._d2_disc("SLPS-01234", "HAVANA", "jp"), self.games)
+        self.assertEqual((g["id"], g["discs"][0]["serial"], g["discs"][0]["disc_no"], g["discs"][0]["language"]),
+                         ("driver2", "SLPS-01234", 0, ""))
+        self.assertNotIn("release", g)
+        self.assertIsNone(release_of(g))
+        g = add_image(self._d2_disc("SLES-12996", "VEGAS", "it2"), self.games)          # a known disc can follow an unknown one
+        self.assertEqual(release_of(g)["language"], "IT")
+        self.assertEqual(describe_release(release_of(g)), "PAL Italian (languageId 1)")
+
+    def test_folder_import_reads_the_release_from_system_cnf_and_old_manifests_still_answer(self):
+        f = os.path.join(self.d, "d2folder")
+        os.makedirs(os.path.join(f, "LEVELS"))
+        open(os.path.join(f, "LEVELS", "HAVANA.LEV"), "wb").write(b"h" * 100)
+        open(os.path.join(f, "SYSTEM.CNF"), "wb").write(b"BOOT = cdrom:\\SLES_029.97;1\r\n")
+        g = import_folder(f, self.games)
+        self.assertEqual((g["release"]["language"], g["discs"][0]["serial"], g["discs"][0]["disc_no"]), ("SP", "SLES-02997", 1))
+        self.assertEqual(load_game(self.games, "driver2")["release"]["language_id"], 4)
+        old = {"discs": [{"serial": "SLES-02995"}]}                                     # a game.json from before the field existed
+        self.assertEqual(release_of(old)["language"], "GE")
+        self.assertIsNone(release_of({"discs": [{"serial": ""}]}))
+
+    def test_import_move_removes_readonly_source(self):
+        # Disc files often arrive read-only; the move must still remove the original.
+        f = self._folder()
+        for base, _, names in os.walk(f):
+            for n in names:
+                os.chmod(os.path.join(base, n), 0o444)
+        g = import_folder(f, self.games, move=True)
+        self.assertEqual(g["id"], "driver2")
+        self.assertFalse(os.path.exists(f))
+        self.assertTrue(os.path.isfile(os.path.join(self.games, "DRIVER2", "LEVELS", "HAVANA.LEV")))
+
+    def _d1_folder(self, root, extra=None):
+        names = ["LEVELS/MIAMI.LEV", "LEVELS/FRISCO.LEV", "LEVELS/NEWYORK.LEV", "LEVELS/LA.LEV", "LEVELS/FLAT.LEV", "SOUND/VOICES.BLK"]
+        for n in names:
+            p = os.path.join(root, *n.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(n.encode() * 50)
+        return root
+
+    def _leftover_case(self):
+        repo = os.path.join(self.d, "repo"); os.makedirs(os.path.join(repo, "JERICHO"))
+        src = self._d1_folder(os.path.join(self.d, "src_d1"))
+        g = import_folder(src, self.games)          # copy; GAMES/DRIVER now holds everything
+        self.assertEqual(g["id"], "driver1")
+        return repo, g
+
+    def test_publish_replaces_incomplete_leftover(self):
+        # A remnant DRIVER/ left after a failed move (only FLAT.LEV, read-only) is a verified
+        # duplicate of GAMES/DRIVER: replace it with the link.
+        repo, g = self._leftover_case()
+        flat = os.path.join(repo, "DRIVER", "LEVELS", "FLAT.LEV")
+        os.makedirs(os.path.dirname(flat))
+        with open(flat, "wb") as f:
+            f.write(("LEVELS/FLAT.LEV").encode() * 50)
+        os.chmod(flat, 0o444)
+        self.assertEqual(publish_game(self.games, g, repo), "link")
+        self.assertTrue(os.path.isfile(os.path.join(repo, "DRIVER", "LEVELS", "MIAMI.LEV")))
+        self.assertTrue(os.path.isfile(os.path.join(self.games, "DRIVER", "LEVELS", "FLAT.LEV")))
+
+    def test_publish_never_deletes_a_complete_user_folder(self):
+        repo, g = self._leftover_case()
+        mine = self._d1_folder(os.path.join(repo, "DRIVER"))
+        with self.assertRaises(SetupError):
+            publish_game(self.games, g, repo)
+        self.assertTrue(os.path.isfile(os.path.join(mine, "LEVELS", "MIAMI.LEV")))
+        self.assertFalse(os.path.islink(mine))
+
+    def test_publish_keeps_a_leftover_that_has_a_file_not_in_games(self):
+        repo, g = self._leftover_case()
+        base = os.path.join(repo, "DRIVER", "LEVELS"); os.makedirs(base)
+        with open(os.path.join(base, "FLAT.LEV"), "wb") as f:
+            f.write(("LEVELS/FLAT.LEV").encode() * 50)
+        with open(os.path.join(base, "MYMOD.LEV"), "wb") as f:
+            f.write(b"user file")
+        with self.assertRaises(SetupError):
+            publish_game(self.games, g, repo)
+        self.assertTrue(os.path.isfile(os.path.join(base, "MYMOD.LEV")))
+
+    def test_publish_keeps_a_leftover_whose_file_differs(self):
+        repo, g = self._leftover_case()
+        base = os.path.join(repo, "DRIVER", "LEVELS"); os.makedirs(base)
+        with open(os.path.join(base, "FLAT.LEV"), "wb") as f:
+            f.write(("LEVELS/FLAT.LEV").encode() * 50 + b"X")      # same name, different bytes
+        with self.assertRaises(SetupError):
+            publish_game(self.games, g, repo)
+        self.assertTrue(os.path.isfile(os.path.join(base, "FLAT.LEV")))
+
+    def test_move_with_readonly_files_leaves_no_root_folder_and_links(self):
+        repo = os.path.join(self.d, "repo"); os.makedirs(os.path.join(repo, "JERICHO"))
+        src = self._d1_folder(os.path.join(repo, "DRIVER"))
+        for base, _, names in os.walk(src):
+            for n in names:
+                os.chmod(os.path.join(base, n), 0o444)
+        got = adopt_legacy(repo, self.games)
+        self.assertEqual([x["id"] for x in got], ["driver1"])
+        self.assertFalse(os.path.exists(src))
+        self.assertEqual(publish_game(self.games, got[0], repo), "link")
+        self.assertTrue(os.path.isfile(os.path.join(repo, "DRIVER", "LEVELS", "MIAMI.LEV")))
+        self.assertEqual(verify_game(self.games, "driver1"), [])
+
+    def _repo(self):
+        repo = os.path.join(self.d, "install")
+        os.makedirs(os.path.join(repo, "JERICHO"))
+        open(os.path.join(repo, "jericho_setup.py"), "w").write("#\n")
+        return repo
+
+    def _put_d2(self, base, nested=""):
+        root = os.path.join(base, *([p for p in nested.split("/") if p]))
+        os.makedirs(os.path.join(root, "LEVELS"))
+        os.makedirs(os.path.join(root, "MISSIONS"))
+        open(os.path.join(root, "LEVELS", "HAVANA.LEV"), "wb").write(b"h" * 200)
+        open(os.path.join(root, "MISSIONS", "MISSIONS.BLK"), "wb").write(b"m" * 50)
+        return root
+
+    def test_resolve_uses_games_when_the_root_folder_is_missing(self):
+        # Fresh 0.14.2 layout: setup stored the game in GAMES/ and the root
+        # DRIVER2 junction was never created (or could not be).
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        self._put_d2(os.path.join(games, "DRIVER2"))
+        self.assertFalse(os.path.isdir(os.path.join(repo, "DRIVER2")))
+        r = resolve(repo, games)
+        self.assertEqual(r["HAVE_D2"], "1")
+        self.assertTrue(os.path.samefile(r["D2"], os.path.join(games, "DRIVER2", "LEVELS")))
+        self.assertTrue(os.path.samefile(r["D2ROOT"], os.path.join(games, "DRIVER2")))
+        self.assertTrue(os.path.isfile(os.path.join(r["D2MISSIONS"], "MISSIONS.BLK")))
+        self.assertTrue(os.path.samefile(find_game(repo, games, "driver2"), os.path.join(games, "DRIVER2")))
+
+    def test_resolve_prefers_games_over_a_stub_root_folder(self):
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        self._put_d2(os.path.join(games, "DRIVER2"))
+        stub = os.path.join(repo, "DRIVER2", "LEVELS")
+        os.makedirs(stub)
+        open(os.path.join(stub, "FLAT.LEV"), "wb").write(b"leftover")
+        r = resolve(repo, games)
+        self.assertEqual(r["HAVE_D2"], "1")
+        self.assertTrue(os.path.samefile(r["D2"], os.path.join(games, "DRIVER2", "LEVELS")))
+
+    def test_resolve_follows_game_root_nesting(self):
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        # Imported one folder too high: GAMES/DRIVER2/DRIVER2/LEVELS/HAVANA.LEV
+        self._put_d2(os.path.join(games, "DRIVER2"), "DRIVER2")
+        r = resolve(repo, games)
+        self.assertEqual(r["HAVE_D2"], "1")
+        self.assertTrue(os.path.samefile(r["D2"], os.path.join(games, "DRIVER2", "DRIVER2", "LEVELS")))
+
+    def test_register_existing_games_folder_without_manifest(self):
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        self._put_d2(os.path.join(games, "DRIVER2"))
+        self.assertIsNone(load_game(games, "driver2"))
+        got = register_existing(repo, games)
+        self.assertEqual([g["id"] for g in got], ["driver2"])
+        self.assertIsNone(got[0].get("external_path"))
+        self.assertEqual(verify_game(games, "driver2"), [])
+        # Files were not copied or moved.
+        self.assertTrue(os.path.isfile(os.path.join(games, "DRIVER2", "LEVELS", "HAVANA.LEV")))
+        # A second scan does not write again.
+        self.assertEqual(register_existing(repo, games), [])
+
+    def test_register_existing_legacy_root_without_reimport(self):
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        src = self._put_d2(os.path.join(repo, "DRIVER2"))
+        got = register_existing(repo, games)
+        self.assertEqual([g["id"] for g in got], ["driver2"])
+        self.assertTrue(os.path.samefile(got[0]["external_path"], src))
+        self.assertEqual(verify_game(games, "driver2"), [])
+        # Original files stay put; GAMES/DRIVER2 holds only the manifest.
+        self.assertTrue(os.path.isfile(os.path.join(src, "LEVELS", "HAVANA.LEV")))
+        self.assertFalse(os.path.isfile(os.path.join(games, "DRIVER2", "LEVELS", "HAVANA.LEV")))
+        self.assertTrue(os.path.isfile(os.path.join(games, "DRIVER2", "game.json")))
+        r = resolve(repo, games)
+        self.assertEqual(r["HAVE_D2"], "1")
+        self.assertTrue(os.path.samefile(r["D2"], os.path.join(src, "LEVELS")))
+
+    def test_resolve_driver1_and_euro43_from_games(self):
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        self._d1_folder(os.path.join(games, "DRIVER"))
+        os.makedirs(os.path.join(games, "EURO43", "LEVELS"))
+        open(os.path.join(games, "EURO43", "LEVELS", "BETAMIAMI.LEV"), "wb").write(b"b" * 50)
+        r = resolve(repo, games)
+        self.assertEqual(r["HAVE_D1"], "1")
+        self.assertEqual(r["BETA"], "1")
+        self.assertTrue(os.path.isfile(os.path.join(r["LEV"], "MIAMI.LEV")))
+        self.assertTrue(os.path.isfile(os.path.join(r["EURO43LEV"], "BETAMIAMI.LEV")))
+
+
+
+if __name__ == "__main__":
+    unittest.main()

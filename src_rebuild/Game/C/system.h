@@ -101,6 +101,13 @@ int JerCityFirstCustom(void);
 int JerCityRegistered(int city);
 /* Display name, "" when unregistered. Never NULL. */
 const char* JerCityName(int city);
+/* 1 for a row registered from cities.ini; its NAME beats a bank's display name. */
+int JerCityIsIniRow(int city);
+
+/* City row selected by -pack, or -1 when the flag was not used. Valid after
+ * the engine has finished parsing the command line (carhacks uses this to
+ * import the boot car from that pack). */
+int JerBootPackCity(void);
 /* The table's own relative path for that file kind, "" when there is none.
  * This is what cities.ini said - NOT rooted, NOT slash-normalised. */
 const char* JerCityFile(int city, int kind);

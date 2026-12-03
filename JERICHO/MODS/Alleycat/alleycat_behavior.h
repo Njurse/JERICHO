@@ -17,6 +17,7 @@
 #define ALLEYCAT_MODE_JOYRIDE	1	/* drive around at random, on the streets */
 #define ALLEYCAT_MODE_EVADE	2	/* wander at a pace, keep clear of the police */
 #define ALLEYCAT_MODE_PURSUIT	3	/* chase another player's car (MP follow) */
+#define ALLEYCAT_MODE_DRIVETO	4	/* drive to a point picked on the map */
 
 typedef struct ALLEYCAT_BEHAVIOR
 {

@@ -44,6 +44,52 @@ int AlleycatMapClearance(const ALLEYCAT_MAP* map, int ix, int iz)
 	return map->clear[iz][ix];
 }
 
+/* How near a ROAD sample is to the road's edge (nearest non-road sample, 1..3; 4 =
+ * none close). The grid only says road / not road, so without this every sample
+ * across a road's width costs the same and the A* hugs whichever kerb is the shorter
+ * way: the car then rides the edge, clips corners and drops a wheel onto the verge.
+ * Windows edges are unknown, not "edge". */
+int AlleycatMapRoadEdge(const ALLEYCAT_MAP* map, int ix, int iz)
+{
+	int d, dx, dz;
+
+	for (d = 1; d <= 3; d++)
+		for (dz = -d; dz <= d; dz++)
+			for (dx = -d; dx <= d; dx++)
+			{
+				int sx = ix + dx, sz = iz + dz;
+
+				if ((dx < 0 ? -dx : dx) != d && (dz < 0 ? -dz : dz) != d)
+					continue;	/* inner ring: already tested */
+
+				if (sx < 0 || sz < 0 || sx >= ALLEYCAT_MAP_SIZE || sz >= ALLEYCAT_MAP_SIZE)
+					continue;
+
+				if (!AlleycatMapRoad(map, sx, sz))
+					return d;
+			}
+
+	return 4;
+}
+
+/* Entering a sample AGAINST the way its lane flows costs extra: the planner keeps to
+ * the traffic side of a road where it can, and still crosses over when it must. */
+int AlleycatMapMoveCost(const ALLEYCAT_MAP* map, int ix, int iz, int dx, int dz)
+{
+	int fx, fz;
+
+	if (map == NULL || map->laneCost <= 0 || ix < 0 || iz < 0 || ix >= ALLEYCAT_MAP_SIZE || iz >= ALLEYCAT_MAP_SIZE)
+		return 0;
+
+	fx = map->flowX[iz][ix];
+	fz = map->flowZ[iz][ix];
+
+	if (fx == 0 && fz == 0)
+		return 0;
+
+	return (dx * fx + dz * fz < 0) ? map->laneCost * 3 : 0;
+}
+
 int AlleycatMapCost(const ALLEYCAT_MAP* map, int ix, int iz)
 {
 	int cost;
@@ -60,6 +106,8 @@ int AlleycatMapCost(const ALLEYCAT_MAP* map, int ix, int iz)
 	 * being able to leave it to reach a goal that is not on it. */
 	if (!AlleycatMapRoad(map, ix, iz))
 		cost += map->offroadCost;
+	else
+		cost += (4 - AlleycatMapRoadEdge(map, ix, iz)) * 12;	/* prefer the middle of the road */
 
 	/* Hug the middle HARD. The clearance term has to be able to outweigh extra
 	 * distance, or A* chooses to squeeze a short gap past a building over driving
@@ -72,7 +120,68 @@ int AlleycatMapCost(const ALLEYCAT_MAP* map, int ix, int iz)
 		cost += tight * tight * 4;
 	}
 
+	/* LANE: sit in the middle of a lane (0..laneCost for the 0..256 units off it) */
+	if (map->laneCost > 0 && (map->flowX[iz][ix] != 0 || map->flowZ[iz][ix] != 0))
+		cost += map->laneOff[iz][ix] * map->laneCost / 256;
+
+	/* stay on the route we were already on, unless another is clearly better */
+	if (map->stickCost > 0 && !map->stick[iz][ix])
+		cost += map->stickCost;
+
 	return cost;
+}
+
+void AlleycatMapStickClear(ALLEYCAT_MAP* map)
+{
+	int ix, iz;
+
+	if (map == NULL)
+		return;
+
+	for (iz = 0; iz < ALLEYCAT_MAP_SIZE; iz++)
+		for (ix = 0; ix < ALLEYCAT_MAP_SIZE; ix++)
+			map->stick[iz][ix] = 0;
+
+	map->stickCost = 0;
+}
+
+void AlleycatMapStickPath(ALLEYCAT_MAP* map, const int* wx, const int* wz, int n, int surcharge)
+{
+	int i;
+
+	if (map == NULL || wx == NULL || wz == NULL || n < 2 || surcharge <= 0)
+		return;
+
+	for (i = 0; i < n - 1; i++)
+	{
+		long long dx = (long long)wx[i + 1] - wx[i];
+		long long dz = (long long)wz[i + 1] - wz[i];
+		int steps = (int)(sqrt((double)(dx * dx + dz * dz)) / (ALLEYCAT_MAP_STEP / 2)) + 1;
+		int k;
+
+		for (k = 0; k <= steps; k++)
+		{
+			int x = wx[i] + (int)(dx * k / steps);
+			int z = wz[i] + (int)(dz * k / steps);
+			int ix, iz, ox, oz;
+
+			if (!AlleycatMapSampleIndex(map, x, z, &ix, &iz))
+				continue;
+
+			for (oz = -1; oz <= 1; oz++)
+			{
+				for (ox = -1; ox <= 1; ox++)
+				{
+					int sx = ix + ox, sz = iz + oz;
+
+					if (sx >= 0 && sz >= 0 && sx < ALLEYCAT_MAP_SIZE && sz < ALLEYCAT_MAP_SIZE)
+						map->stick[sz][sx] = 1;
+				}
+			}
+		}
+	}
+
+	map->stickCost = surcharge;
 }
 
 /* Nearest sample, FLOORING for negative offsets. C integer division truncates toward
@@ -84,6 +193,13 @@ static int AlleycatMapSampleRound(int v, int step)
 		return (v + step / 2) / step;
 
 	return -(((-v) + step / 2) / step);
+}
+
+int AlleycatMapSnapOrigin(int centre)
+{
+	int snapped = AlleycatMapSampleRound(centre, ALLEYCAT_MAP_STEP) * ALLEYCAT_MAP_STEP;
+
+	return snapped - (ALLEYCAT_MAP_SIZE / 2) * ALLEYCAT_MAP_STEP;
 }
 
 int AlleycatMapSampleIndex(const ALLEYCAT_MAP* map, int x, int z, int* ix, int* iz)

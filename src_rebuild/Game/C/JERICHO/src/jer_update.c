@@ -76,6 +76,7 @@ const char* jer_root_dir(void);
 int jer_build_is_dev(void);	/* FEmain.c: the EXE knows its flavour, this library does not */
 void jer_update_start(void);
 void jer_update_frontend_tick(int onMainMenu);
+int jer_update_pending(void);
 void jer_frontend_dim_rect(int x, int y, int w, int h, int shade);	/* FEmain.c */
 extern int gJerUpdateForce;	/* -forceupdatecheck (redriver2_psxpc.cpp) */
 #ifdef __cplusplus
@@ -84,7 +85,7 @@ extern int gJerUpdateForce;	/* -forceupdatecheck (redriver2_psxpc.cpp) */
 
 #define JER_UPD_URL	"https://api.github.com/repos/Njurse/JERICHO/releases/latest"
 #define JER_UPD_WAIT_S	5	/* how long the main menu waits for THIS launch's answer */
-#define JER_UPD_LINES	96	/* changelog lines kept (after wrapping) */
+#define JER_UPD_LINES	144	/* changelog lines kept (after wrapping) */
 #define JER_UPD_LINE_W	120
 
 #define JER_UPD_DEV	(jer_build_is_dev() != 0)
@@ -860,6 +861,18 @@ int jer_update_screen_active(void)
 	int menu = jer_frontend_find("jericho.update");
 
 	return menu >= 0 && jer_frontend_current_menu() == menu;
+}
+
+/* Is the update question still ahead of the player? Non-zero from boot until the
+ * check has been decided on the main menu (answer in, or given up on), and while
+ * the notes screen is up. The startup mod-update question and the bake questions
+ * hold back until it is 0, so the update prompt always comes first and the rest
+ * follow once it is answered. 0 when update checks are off. */
+int jer_update_pending(void)
+{
+	if (jer_update_screen_active())
+		return 1;
+	return !gUpdDecided && gUpdState != UPD_IDLE;
 }
 
 /* FEmain.c, every frontend frame after the screen is drawn. onMainMenu = the

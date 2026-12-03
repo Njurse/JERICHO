@@ -283,8 +283,12 @@ function New-Package {
         New-Item -ItemType Directory -Force -Path $d1dst | Out-Null
         $d1tracked = & git -C $d1repo ls-files 'tools/*.py'
         if ($LASTEXITCODE -ne 0) { throw "cannot list the bake tools" }
+        # Keep the tools/car, tools/ped, tools/common layout: the bake scripts run
+        # tools\car\bake.py and tools\require_deps.py, so flattening breaks them.
         foreach ($rel in $d1tracked) {
-            Copy-Item (Join-Path $d1repo $rel) (Join-Path $d1dst (Split-Path -Leaf $rel)) -Force
+            $dst = Join-Path $d1dst ($rel -replace '^tools/', '')
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+            Copy-Item (Join-Path $d1repo $rel) $dst -Force
         }
         Copy-Item (Join-Path $d1repo 'tools\README.md') (Join-Path $stage 'JERICHO\MODS\bake') -Force
         # The bake scripts come from the REPO ROOT (the canonical copies), and the
@@ -293,6 +297,20 @@ function New-Package {
             Copy-Item (Join-Path $RepoRoot $bake) $stage -Force
         }
         Copy-Item (Join-Path $RepoRoot 'tools\d1city_register.py') $stage -Force
+
+        # The game-setup wizard: launcher, python package and its pictures, at the
+        # package root so a player can double-click SETUP_JERICHO.bat. The game offers
+        # to run it when no game data is found (main.c).
+        foreach ($wz in 'SETUP_JERICHO.bat', 'SETUP_JERICHO.sh', 'jericho_setup.py') {
+            Copy-Item (Join-Path $RepoRoot $wz) $stage -Force
+        }
+        $wzPkg = Join-Path $stage 'tools\jericho_setup'
+        New-Item -ItemType Directory -Force -Path $wzPkg | Out-Null
+        Copy-Item (Join-Path $RepoRoot 'tools\jericho_setup\*.py') $wzPkg -Force
+        $wzArt = Join-Path $stage 'JERICHO\CORE\wizard'
+        New-Item -ItemType Directory -Force -Path $wzArt | Out-Null
+        Copy-Item (Join-Path $RepoRoot 'JERICHO\CORE\wizard\*') $wzArt -Recurse -Force
+        Remove-Item (Join-Path $wzArt 'originals') -Recurse -Force -ErrorAction SilentlyContinue
 
         # The store helper and the config merger, both at the package root.
         Copy-Item (Join-Path $RepoRoot 'JERICHO\CORE\modstore\modstore.bat') $stage -Force

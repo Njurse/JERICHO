@@ -24,7 +24,7 @@
  * MpGetPlayer(0) answers NULL. There, "the host" to chase or run from is the
  * NEAREST other connected player with a car. A listen server's host row is
  * always there, so this never runs on one. -1 when nobody qualifies. */
-static int AlleycatNearestPeerCar(CAR_DATA* car)
+int AlleycatNearestPeerCar(CAR_DATA* car)
 {
 	int best = -1, i;
 	long long bestD2 = 0;
@@ -73,6 +73,10 @@ static int AlleycatResolveTargetCar(CAR_DATA* car)
 	if (gAlleycat.followCar >= 0)
 	{
 		slot = gAlleycat.followCar;
+	}
+	else if (AlleycatChosenSlot(car, &slot))
+	{
+		/* the menu named the player: slot is theirs, or -1 */
 	}
 	else
 	{
@@ -171,6 +175,10 @@ int AlleycatThreatTarget(CAR_DATA* car, int* x, int* z)
 	if (gAlleycat.fleeCar >= 0)
 	{
 		best = gAlleycat.fleeCar;
+	}
+	else if (AlleycatChosenSlot(car, &best))
+	{
+		/* the menu named the player to run from (any role: host or client): best is theirs, or -1 */
 	}
 	else
 	{

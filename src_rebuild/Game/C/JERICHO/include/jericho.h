@@ -305,6 +305,14 @@ enum
 					   (mission.c). `frames` is in/out, 180 =
 					   stock (see JER_ARGS_UPSIDE_DOWN) */
 
+	JER_EVENT_GET_DEATH_HELD,	/* query: has a module already answered this
+					   player car's death? fired in HandleGameOver
+					   (mission.c) before the wreck / upside-down
+					   test; `held` = 1 skips it, so a car left
+					   wrecked on purpose does not re-arm the
+					   "wrecked" banner and game over every few
+					   seconds (see JER_ARGS_DEATH_HELD) */
+
 	JER_EVENT_MODULE_CUSTOM = 1000	/* modules define custom ids from here */
 };
 

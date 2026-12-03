@@ -29,7 +29,7 @@ int AlleycatDrivePlanTo(CAR_DATA* car, int toX, int toZ, int force);
 int AlleycatDriveBuildMap(CAR_DATA* car);
 
 /* Forget the per-level driving state (plan, stuck/feeler/slew state, last
- * heading). Called on JER_EVENT_GAME_START. */
+ * heading, learned grip). Called on JER_EVENT_GAME_START. */
 void AlleycatDriveResetRun(void);
 
 /* The road's own speed limit under the car (civ_ai.c speedLimits[]), or
@@ -42,7 +42,9 @@ int AlleycatDriveRoadLimit(CAR_DATA* car, int fallback);
 int AlleycatDriveStopLightAhead(CAR_DATA* car, int range, int* distOut);
 
 /* The point to steer at this frame: the furthest waypoint within the
- * look-ahead. Returns 1 and writes it, or 0 when there is no plan. */
+ * look-ahead - shortened until the car can SEE it (the line from the car to the aim
+ * must not cross a blocked sample, or it cuts the corner of the block). Returns 1
+ * and writes it, or 0 when there is no plan. */
 int AlleycatDriveAim(int* aimX, int* aimZ);
 
 /* A steering/throttle pad toward (aimX, aimZ), with wall and traffic
@@ -62,8 +64,7 @@ unsigned int AlleycatDriveHoldPad(CAR_DATA* car);
 unsigned int AlleycatRand(void);
 void AlleycatRandSeed(unsigned int s);
 
-/* The player's own car (whatever its controlType), or NULL. Unlike
- * AlleycatPlayerCar (which is the old AI-hand-off helper), this is the car pad
+/* The player's own car (whatever its controlType), or NULL: the car pad
  * injection drives. */
 CAR_DATA* AlleycatOwnCar(void);
 
@@ -85,8 +86,10 @@ ALLEYCAT_CARSTATE AlleycatReadCar(CAR_DATA* car);
 
 /* The corner the plan leads into: a car cannot turn or brake instantly, so the
  * driver has to know what the line does BEFORE it arrives. `sharp` is the
- * heading change at the sharpest waypoint ahead within the horizon (game units,
- * signed: + right, - left), `dist` is how far along the plan it sits. */
+ * heading change at the corner that LIMITS the speed within the horizon (game
+ * units, signed: + right, - left) - not merely the sharpest, since a moderate bend
+ * close by can allow less speed than a hairpin far off; `dist` is how far along the
+ * plan it sits. */
 typedef struct ALLEYCAT_CURVE
 {
 	int	sharp;		/* sharpest heading change ahead, game units (-2048..2048) */

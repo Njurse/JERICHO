@@ -3065,7 +3065,24 @@ int HandleGameOver(void)
 
 		if (lp->playerType == PLAYER_TYPE_CAR)
 		{
-			if ((Mission.timer[0].flags & TIMER_FLAG_BOMB_COUNTDOWN) || 
+			JER_ARGS_DEATH_HELD jerHeld;
+
+			/* JERICHO-HOOK: a death a module has already answered (it refused
+			 * the game over and is leaving the car wrecked on purpose) is not
+			 * counted again. Without this the wreck test below re-arms on the
+			 * very next frame and the "wrecked" banner + game over loop for as
+			 * long as the wreck stays. No handler = stock. */
+			jerHeld.car = &car_data[lp->playerCarId];
+			jerHeld.playerId = player_id;
+			jerHeld.held = 0;
+			jer_fire(JER_EVENT_GET_DEATH_HELD, &jerHeld);
+
+			if (jerHeld.held)
+			{
+				lp->dying = 0;
+				lp->upsideDown = 0;
+			}
+			else if ((Mission.timer[0].flags & TIMER_FLAG_BOMB_COUNTDOWN) || 
 				TannerStuckInCar(0, player_id))
 			{
 				cp = &car_data[lp->playerCarId];

@@ -221,7 +221,7 @@ module supplies the input):
 | `CheckCarEffects` wreck guards | handling.c:1594, :1601, :1632, :1685 | **harmless no-op** (effects only) | Only gate skid marks / tyre noise / smoke for a totaled car; no physics. Also note it uses `MaxPlayerDamage[0]` for every car rather than the per-`player_id` value. |
 | `civ_ai.c` AI-driving rewrite | civ_ai.c:3645 (and the follow-distance braking above it) | **parity risk** | Changes AI *input* (throttle/braking/steering penalty), not the handling model; the car still uses stock physics. |
 
-The squishy-Yaris bounce model that used to sit in this table (the dead `fiddleWithTheModel` in cars.c plus the `gBouncePhase` write in handling.c) has been **moved out into its own `yarisbounce` module** — the engine no longer carries it.
+The squishy-Yaris bounce model that used to sit in this table (the dead `fiddleWithTheModel` in cars.c plus the `gBouncePhase` write in handling.c) was moved out of the engine and is no longer in this tree.
 
 So: **no handling-overriding module ⇒ vanilla handling.**
 
