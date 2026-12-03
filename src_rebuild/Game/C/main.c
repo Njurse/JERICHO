@@ -2431,6 +2431,8 @@ static int gBootLevel = -1;		/* 0=Chicago, 1=Havana, 2=Las Vegas, 3=Rio */
 static int gBootGameMode = -1;		/* GAMETYPE (default GAME_TAKEADRIVE) */
 static char gBootCarStr[32];		/* raw -car value (resolved once level is known) */
 static int gBootCar = -1;		/* wanted car model index */
+static char gBootPackStr[64];	/* raw -pack value (resolved once the registry is up) */
+static int gBootPackCity = -1;	/* city row -pack selected, or -1 */
 static int gBootWeather = -1;		/* WEATHER_* or -1 = mission default */
 static int gBootTime = -1;		/* TIMEOFDAY_* or -1 = mission default */
 
@@ -2450,6 +2452,116 @@ static int BootEq(const char* a, const char* b)
 	}
 
 	return *a == *b;
+}
+
+/* City row selected by -pack, or -1 when the flag was not used. Valid after
+ * the frontend-bypass block has resolved the name against the city registry. */
+int JerBootPackCity(void)
+{
+	return gBootPackCity;
+}
+
+static int BootParsePack(const char* s)
+{
+	int c, n;
+
+	if (s == NULL || s[0] == 0)
+		return -1;
+
+	/* A bank may have appeared since boot; cheap, and keeps the list honest. */
+	JerCityRegistryRefresh();
+
+	n = JerCityCount();
+	for (c = 0; c < n; c++)
+	{
+		if (!JerCityRegistered(c))
+			continue;
+
+		/* JerCityName is the registry name and the display name on this tree. */
+		if (BootEq(s, JerCityName(c)))
+			return c;
+	}
+
+	return -1;
+}
+
+static void BootPrintKnownPacks(void)
+{
+	char list[1024];
+	int c, n, len = 0, first = 1;
+
+	n = JerCityCount();
+	list[0] = 0;
+
+	for (c = 0; c < n; c++)
+	{
+		const char* name;
+		int add;
+
+		if (!JerCityRegistered(c))
+			continue;
+
+		name = JerCityName(c);
+		if (name == NULL || name[0] == 0)
+			continue;
+
+		add = (int)strlen(name) + (first ? 0 : 2);
+		if (len + add + 1 >= (int)sizeof(list))
+			break;
+
+		if (!first)
+		{
+			list[len++] = ',';
+			list[len++] = ' ';
+		}
+
+		memcpy(list + len, name, (size_t)strlen(name));
+		len += (int)strlen(name);
+		list[len] = 0;
+		first = 0;
+	}
+
+	printError("Known packs: %s\n", list[0] ? list : "(none registered)");
+}
+
+/* Frontend slot N (1-based) -> model number for city. Pack rows are filled
+ * lazily when the car screen opens, and a -level boot never opens it, so an
+ * empty table is rebuilt from the bank's own model bits (same order the
+ * frontend uses). */
+static int BootSlotModel(int city, int n)
+{
+	extern char carNumLookup[CITY_COUNT][10];
+	extern unsigned JerCityCarModels(int city);
+	unsigned present;
+	int slot, model, any = 0;
+
+	if (city < 0 || city >= CITY_COUNT || n < 1 || n > 10)
+		return -2;
+
+	for (slot = 0; slot < 10; slot++)
+	{
+		if (carNumLookup[city][slot] != 0)
+			any = 1;
+	}
+
+	if (any)
+		return (int)(signed char)carNumLookup[city][n - 1];
+
+	present = JerCityCarModels(city);
+	slot = 0;
+
+	for (model = 0; model <= CAR_MODEL_LUMP_ENTRIES && slot < 10; model++)
+	{
+		if ((present & (1u << model)) == 0)
+			continue;
+
+		if (slot == n - 1)
+			return model;
+
+		slot++;
+	}
+
+	return -2;
 }
 
 static int BootParseLevel(const char* s)
@@ -2523,6 +2635,8 @@ void PrintCommandLineArguments()
 		"  -level <chicago|havana|lasvegas|rio|0-3> : boot straight into a city,\n"
 		"        bypassing the frontend (game mode defaults to Take A Ride)\n"
 		"  -car <number|slot1..slot10> : player car (model index or frontend slot)\n"
+		"  -pack <name> : with -level and -car, use that car pack's roster\n"
+		"        (e.g. -level chicago -pack \"PC CARS 2\" -car slot1)\n"
 		"  -vramview [interval] [scale] [x y w h] : open a second window showing the\n"
 		"        live VRAM, refreshed every frame (also re-dumps vram_live.tga every\n"
 		"        <interval>, default 15, for tools/vramdump.py). [scale] is an integer\n"
@@ -3188,6 +3302,18 @@ int redriver2_main(int argc, char** argv)
 			gBootCarStr[sizeof(gBootCarStr) - 1] = 0;
 			i++;
 		}
+		else if (!strcmp(argv[i], "-pack"))
+		{
+			if (argc - i < 2)
+			{
+				printError("-pack missing argument! (car pack name, e.g. \"PC CARS 2\")");
+				return -1;
+			}
+
+			strncpy(gBootPackStr, argv[i + 1], sizeof(gBootPackStr) - 1);
+			gBootPackStr[sizeof(gBootPackStr) - 1] = 0;
+			i++;
+		}
 		else if (!strcmp(argv[i], "-vramview"))
 		{
 			// Optional numeric tail: interval (default 15), scale, then x y w h of the
@@ -3490,7 +3616,7 @@ int redriver2_main(int argc, char** argv)
 	/* Frontend-bypass boot: -level [options...].
 	 * Game mode defaults to Take A Ride; -car/-gamemode/-weather/-time all
 	 * need -level. A -car "slotN" is resolved against the frontend's car
-	 * table for the selected city.
+	 * table for the selected city, or against -pack's row when that flag is set.
 	 *
 	 * The -level options ALWAYS set the session's level globals; only the actual
 	 * entry into the level is skipped when a module has taken the launch over
@@ -3498,9 +3624,21 @@ int redriver2_main(int argc, char** argv)
 	 * the session would load another. */
 	if (gBootLevel >= 0)
 	{
+		if (gBootPackStr[0] != 0)
+		{
+			gBootPackCity = BootParsePack(gBootPackStr);
+
+			if (gBootPackCity < 0)
+			{
+				printError("Unknown -pack '%s'!\n", gBootPackStr);
+				BootPrintKnownPacks();
+				return -1;
+			}
+		}
+
 		if (gBootCarStr[0] != 0)
 		{
-			extern char carNumLookup[CITY_COUNT][10];      /* the registry, not Driver 2's four */
+			int carCity = (gBootPackCity >= 0) ? gBootPackCity : gBootLevel;
 
 			if (gBootCarStr[0] >= '0' && gBootCarStr[0] <= '9')
 			{
@@ -3511,7 +3649,7 @@ int redriver2_main(int argc, char** argv)
 				int n = atoi(gBootCarStr + 4);
 
 				if (n >= 1 && n <= 10)
-					gBootCar = carNumLookup[gBootLevel][n - 1];
+					gBootCar = BootSlotModel(carCity, n);
 				else
 					gBootCar = -2;
 			}
@@ -3538,7 +3676,10 @@ int redriver2_main(int argc, char** argv)
 
 			if (gBootCar == -2)
 			{
-				printError("Unknown -car '%s'! (model number or slot1..slot10)\n", gBootCarStr);
+				if (gBootPackCity >= 0 && strncmp(gBootCarStr, "slot", 4) == 0)
+					printError("-car %s is empty in pack '%s'\n", gBootCarStr, JerCityName(gBootPackCity));
+				else
+					printError("Unknown -car '%s'! (model number or slot1..slot10)\n", gBootCarStr);
 				return -1;
 			}
 		}
@@ -3550,9 +3691,10 @@ int redriver2_main(int argc, char** argv)
 		{
 			static const char* bootLevelNames[4] = { "chicago", "havana", "lasvegas", "rio" };
 
-			printInfo("[boot] frontend bypass: level=%d (%s) gamemode=%d car=%d time=%d weather=%d onfoot=%d mp=%d arena=%d\n",
-				gBootLevel, bootLevelNames[gBootLevel], (int)GameType,
-				gBootCar, gBootTime, gBootWeather, gBootOnFoot, gBootMpLevel, gBootMpArena);
+			printInfo("[boot] frontend bypass: level=%d (%s) pack=%s (%d) gamemode=%d car=%d time=%d weather=%d onfoot=%d mp=%d arena=%d\n",
+				gBootLevel, bootLevelNames[gBootLevel],
+				(gBootPackCity >= 0) ? JerCityName(gBootPackCity) : "-", gBootPackCity,
+				(int)GameType, gBootCar, gBootTime, gBootWeather, gBootOnFoot, gBootMpLevel, gBootMpArena);
 		}
 
 		if (gBootCar >= 0)
@@ -3590,7 +3732,7 @@ int redriver2_main(int argc, char** argv)
 			SetState(STATE_GAMESTART);
 		}
 	}
-	else if (gBootLevel < 0 && (gBootCarStr[0] != 0 || gBootGameMode >= 0 || gBootWeather >= 0 || gBootTime >= 0))
+	else if (gBootLevel < 0 && (gBootCarStr[0] != 0 || gBootPackStr[0] != 0 || gBootGameMode >= 0 || gBootWeather >= 0 || gBootTime >= 0))
 	{
 		/* Dependent options: at least a level is required. Report it as a notice,
 		 * never as a message box. This runs before the frontend, so a modal here
@@ -3599,8 +3741,8 @@ int redriver2_main(int argc, char** argv)
 		 * client that was given -car without -level looked exactly like "the
 		 * client cannot connect", and the box sitting over the window was the
 		 * whole cause. */
-		printError("-car / -gamemode / -weather / -time need -level (e.g. -level havana)\n");
-		jer_error("-car / -gamemode / -weather / -time need -level");
+		printError("-car / -pack / -gamemode / -weather / -time need -level (e.g. -level havana)\n");
+		jer_error("-car / -pack / -gamemode / -weather / -time need -level");
 	}
 #endif // !PSX && !EMSCRIPTEN
 
