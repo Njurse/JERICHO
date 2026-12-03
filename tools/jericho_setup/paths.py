@@ -341,7 +341,16 @@ def main(argv=None):
     else:
         text = format_env(vals, a.format)
     if a.out:
-        enc = "utf-8-sig" if a.format == "bat" else "utf-8"
+        # No BOM: cmd runs a .cmd that starts with one as "<BOM>set ..." and the first
+        # assignment fails. cmd reads batch files in the OEM code page, so use that
+        # on Windows (plain ASCII paths are identical in every code page).
+        enc = "utf-8"
+        if a.format == "bat" and sys.platform == "win32":
+            try:
+                text.encode("oem")
+                enc = "oem"
+            except (LookupError, UnicodeEncodeError):
+                enc = "utf-8"
         with open(a.out, "w", encoding=enc, newline="\r\n" if a.format == "bat" else "\n") as f:
             f.write(text)
     else:
