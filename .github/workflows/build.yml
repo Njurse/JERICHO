@@ -522,6 +522,20 @@ jobs:
             # Registers the baked Beta Miami bank in JERICHO/CONFIG/cities.ini; the
             # bake script runs it as its last step, so it ships at the package root.
             Copy-Item "tools/d1city_register.py" "$bin/" -Force
+            # The Driver 1 PC cars (PC CARS 1/2, PC TRAFFIC, PC NEWCASTLE): BAKE_D1_CARS runs this
+            # beside the PS1 cars and checks the result. It builds from the player's own Driver (PC)
+            # install in GAMES/DRIVERPC; the mod folder carries only its manifest, never the banks.
+            Copy-Item "d1_pc_bake.py" "$bin/" -Force
+            New-Item -ItemType Directory -Force -Path "$bin/JERICHO/MODS/pcdriver1cars" | Out-Null
+            Copy-Item "JERICHO/MODS/pcdriver1cars/mod.toml","JERICHO/MODS/pcdriver1cars/README.md" "$bin/JERICHO/MODS/pcdriver1cars/" -Force
+            # Custom menu backgrounds: the shipped art the menu loads and the custom_frontend folder
+            # players drop their own BMP/TGA into, with the two palette tools and the guide.
+            New-Item -ItemType Directory -Force -Path "$bin/JERICHO/CORE/custom_frontend", "$bin/docs" | Out-Null
+            Copy-Item "JERICHO/CORE/custom_frontend/*" "$bin/JERICHO/CORE/custom_frontend/" -Recurse -Force
+            if (Test-Path "JERICHO/CORE/jericho_background.tga") { Copy-Item "JERICHO/CORE/jericho_background.tga" "$bin/JERICHO/CORE/" -Force }
+            New-Item -ItemType Directory -Force -Path "$bin/tools" | Out-Null
+            Copy-Item "tools/make_frontend_bmp.py", "tools/fix_frontend_palette.py" "$bin/tools/" -Force
+            Copy-Item "docs/CUSTOM_FRONTEND.md" "$bin/docs/" -Force
             # The game-setup wizard at the package root (the game offers to run it
             # when no game data is found): launcher, python package, pictures.
             Copy-Item "SETUP_JERICHO.bat","SETUP_JERICHO.sh","jericho_setup.py" "$bin/" -Force
@@ -780,6 +794,15 @@ jobs:
             cp d1_portraits.py "$d/"
             # Registers the baked Beta Miami bank in JERICHO/CONFIG/cities.ini.
             cp tools/d1city_register.py "$d/"
+            # Driver 1 PC cars bake + the pcdriver1cars manifest (never its banks), as on Windows.
+            cp d1_pc_bake.py "$d/"
+            mkdir -p "$d/JERICHO/MODS/pcdriver1cars" "$d/JERICHO/CORE/custom_frontend" "$d/docs" "$d/tools"
+            cp JERICHO/MODS/pcdriver1cars/mod.toml JERICHO/MODS/pcdriver1cars/README.md "$d/JERICHO/MODS/pcdriver1cars/"
+            # Custom menu backgrounds, their palette tools and the guide, as on Windows.
+            cp -R JERICHO/CORE/custom_frontend/. "$d/JERICHO/CORE/custom_frontend/"
+            [ -f JERICHO/CORE/jericho_background.tga ] && cp JERICHO/CORE/jericho_background.tga "$d/JERICHO/CORE/" || true
+            cp tools/make_frontend_bmp.py tools/fix_frontend_palette.py "$d/tools/"
+            cp docs/CUSTOM_FRONTEND.md "$d/docs/"
             chmod +x "$d/BAKE_D1_CARS.sh"
             # The game-setup wizard at the package root (the game offers to run it
             # when no game data is found): launcher, python package, pictures.

@@ -912,6 +912,7 @@ project "JERICHO"
             "copy /Y \"..\\..\\BAKE_D1_CARS.bat\" \"%{cfg.buildtarget.directory}BAKE_D1_CARS.bat\"",
             "copy /Y \"..\\..\\BAKE_D1_CARS.sh\" \"%{cfg.buildtarget.directory}BAKE_D1_CARS.sh\"",
             "copy /Y \"..\\..\\d1_portraits.py\" \"%{cfg.buildtarget.directory}d1_portraits.py\"",
+            "copy /Y \"..\\..\\d1_pc_bake.py\" \"%{cfg.buildtarget.directory}d1_pc_bake.py\"",
             -- The updater, at the build's ROOT next to the exe, so a locally built
             -- install carries exactly what a downloaded one does. The packaging step
             -- used to be the only thing that placed these, which meant bin/<cfg> - the
@@ -1073,7 +1074,7 @@ project "JERICHO"
             "cp -f ../../JERICHO/MODS/mp/tools/pack_lan/update_jericho.sh \"%{cfg.buildtarget.directory}/update_jericho.sh\"",
             "cp -f ../../JERICHO/MODS/mp/tools/pack_lan/update_jericho.bat \"%{cfg.buildtarget.directory}/update_jericho.bat\"",
             "chmod +x \"%{cfg.buildtarget.directory}/update_jericho.sh\"",
-            "cp -f ../../BAKE_D1_CARS.sh ../../BAKE_D1_CARS.bat ../../d1_portraits.py \"%{cfg.buildtarget.directory}/\" && chmod +x \"%{cfg.buildtarget.directory}/BAKE_D1_CARS.sh\"",
+            "cp -f ../../BAKE_D1_CARS.sh ../../BAKE_D1_CARS.bat ../../d1_portraits.py ../../d1_pc_bake.py \"%{cfg.buildtarget.directory}/\" && chmod +x \"%{cfg.buildtarget.directory}/BAKE_D1_CARS.sh\"",
             -- the mod store's helper, next to the exe too - see the Windows block
             "cp -f ../../JERICHO/CORE/modstore/modstore.sh \"%{cfg.buildtarget.directory}/modstore.sh\"",
             "cp -f ../../JERICHO/CORE/modstore/modstore.bat \"%{cfg.buildtarget.directory}/modstore.bat\"",

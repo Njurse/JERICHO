@@ -60,7 +60,7 @@ set "CITIES=MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 set "BETA=0"
 rem BAKE_VERSION: bump when the bake gains something the game reads (history at the
 rem version check below). The game reads the first BAKE_VERSION= in this file.
-set "BAKE_VERSION=13"
+set "BAKE_VERSION=14"
 rem JERICHO\CONFIG\rebake.result tells the game how this run ended (ok, failed,
 rem skipped-no-driver1), so a failed bake is not asked about again on relaunch.
 set "RESULT=ok"
@@ -185,6 +185,19 @@ if not defined VEGAS_MISSING (
 )
 echo.
 
+rem Driver 1 PC cars (PC CARS 1, PC CARS 2, PC TRAFFIC, PC NEWCASTLE): built from YOUR
+rem Driver (PC) install, which SETUP_JERICHO keeps in GAMES\DRIVERPC. Independent of the
+rem PS1 Driver 1 cars below, so it runs (or is skipped with a message) either way. A
+rem failure is reported at the end, after the PS1 cars are done.
+set "PC_FAILED="
+if exist "%~dp0d1_pc_bake.py" (
+	echo [pc] building the Driver 1 PC cars from your Driver ^(PC^) install ...
+	%PY% "%~dp0d1_pc_bake.py" --version %BAKE_VERSION% --d2 "%D2%" || set "PC_FAILED=1"
+) else (
+	echo   ^(no d1_pc_bake.py in this package -- the Driver 1 PC cars are not built^)
+)
+echo.
+
 if not exist "%LEV%\MIAMI.LEV" (
 	if not exist "%LEV%" (
 		echo   No "%LEV%" -- skipping the Driver 1 cars. Put your Driver 1 game data
@@ -230,6 +243,8 @@ rem 11 writes unused body-colour CLUT rows into LUMP_PALLET (civ slots 1..5).
 rem 12 drops the stray extra traffic palette: a body colour's page CLUT is now lump palette 0.
 rem 13 PC cars: new PC CARS 1/2 split (10/7), no see-through holes, darker blacks, Newcastle wheels from
 rem Miami; iView offers 4 cars; Beta Miami has 8; pack order is pinned in cities.ini.
+rem 14 also builds and checks the Driver (PC) banks (PC CARS 1/2, PC TRAFFIC, PC NEWCASTLE) with
+rem their car-select pictures, from GAMES\DRIVERPC (d1_pc_bake.py).
 rem A bank from 10 or earlier still has only the colours the source lump named.
 rem (BAKE_VERSION itself is set at the top of the script.)
 set "HAVE_VERSION="
@@ -345,6 +360,13 @@ if "%BETA%"=="1" if exist "%OUT%\BETAMIAMI.LEV" (
 	echo   ^(Put the Euro Demo 43's LEVELS and SOUND in EURO43\ and re-run for Beta Miami.^)
 )
 :finish
+if defined PC_FAILED (
+	set "STEP=building the Driver 1 PC cars (PC CARS 1/2, PC TRAFFIC, PC NEWCASTLE)"
+	set "CAUSE=the Driver (PC) files in GAMES\DRIVERPC are incomplete, or JERICHO\MODS\pcdriver1cars is read-only. The Driver 1 PS1 cars above did build."
+	set "TODO=read the [pc] lines above, re-add Driver (PC) in SETUP_JERICHO if needed, then run this again."
+	set "PC_FAILED="
+	goto :fail
+)
 call :write_result
 if "%FROM_GAME%"=="1" goto :reopen
 pause

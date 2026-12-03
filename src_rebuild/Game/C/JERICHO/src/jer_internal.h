@@ -36,6 +36,17 @@ char* jerTrim(char* s);
  * drop the comments. Returns 1 when written. (jer_config.c) */
 int jer_config_set_line(const char* mod, const char* key, const char* value);
 
+/* jer_update.c: non-zero while the update question is still ahead of the player
+ * (check not yet decided, or its notes on screen). Startup prompts from the mod
+ * store and the bake wait on it so the update prompt is always answered first. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+int jer_update_pending(void);
+#ifdef __cplusplus
+}
+#endif
+
 /* Parsed JERICHO/CONFIG/modlist.ini state (module id + enabled flag, in
  * file order = load order). */
 typedef struct JER_MODLIST_ITEM

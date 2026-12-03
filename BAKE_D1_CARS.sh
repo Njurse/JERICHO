@@ -87,7 +87,7 @@ CITIES="MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 BETA=0
 # BAKE_VERSION: bump when the bake gains something the game reads (history at the
 # version check below). The game reads the first BAKE_VERSION= in this file.
-BAKE_VERSION=13
+BAKE_VERSION=14
 
 # JERICHO/CONFIG/rebake.result tells the game how this run ended (ok, failed,
 # skipped-no-driver1), so a failed bake is not asked about again on relaunch.
@@ -242,10 +242,31 @@ else
 fi
 echo
 
+# Driver 1 PC cars (PC CARS 1, PC CARS 2, PC TRAFFIC, PC NEWCASTLE): built from YOUR
+# Driver (PC) install, which SETUP_JERICHO keeps in GAMES/DRIVERPC. Independent of the
+# PS1 Driver 1 cars below, so it runs (or is skipped with a message) either way. A
+# failure is reported at the end, after the PS1 cars are done.
+PC_FAILED=""
+if [ -f "$HERE/d1_pc_bake.py" ]; then
+	echo "[pc] building the Driver 1 PC cars from your Driver (PC) install ..."
+	"$PY" "$HERE/d1_pc_bake.py" --version "$BAKE_VERSION" --d2 "$D2" || PC_FAILED=1
+else
+	echo "  (no d1_pc_bake.py in this package -- the Driver 1 PC cars are not built)"
+fi
+echo
+pc_check() {
+	if [ -n "$PC_FAILED" ]; then
+		fail "building the Driver 1 PC cars (PC CARS 1/2, PC TRAFFIC, PC NEWCASTLE)." \
+			"the Driver (PC) files in GAMES/DRIVERPC are incomplete, or JERICHO/MODS/pcdriver1cars is read-only. The Driver 1 PS1 cars above did build." \
+			"read the [pc] lines above, re-add Driver (PC) in SETUP_JERICHO if needed, then run this again."
+	fi
+}
+
 if [ ! -f "$LEV/MIAMI.LEV" ]; then
 	if [ ! -d "$LEV" ]; then
 		echo "  No \"$LEV\" -- skipping the Driver 1 cars. Put your Driver 1 game data in"
 		echo "  DRIVER/ or GAMES/DRIVER/ (so LEVELS/MIAMI.LEV exists) and re-run to bake them."
+		pc_check
 		write_result skipped-no-driver1
 		reopen_game
 		exit 0
@@ -281,6 +302,8 @@ fi
 # 12 drops the stray extra traffic palette: a body colour's page CLUT is now lump palette 0.
 # 13 PC cars: new PC CARS 1/2 split (10/7), no see-through holes, darker blacks, Newcastle wheels from
 # Miami; iView offers 4 cars; Beta Miami has 8; pack order is pinned in cities.ini.
+# 14 also builds and checks the Driver (PC) banks (PC CARS 1/2, PC TRAFFIC, PC NEWCASTLE) with
+# their car-select pictures, from GAMES/DRIVERPC (d1_pc_bake.py).
 # A bank from 10 or earlier still has only the colours the source lump named.
 # (BAKE_VERSION itself is set at the top of the script.)
 if [ -d "$OUT" ] && [ "$(cat "$OUT/BAKE_VERSION" 2>/dev/null)" != "$BAKE_VERSION" ]; then
@@ -375,5 +398,6 @@ else
 	echo "  Start the game and the seven retail Driver 1 cities will be offered."
 	echo "  (Put the Euro Demo 43's LEVELS and SOUND in EURO43/ and re-run for Beta Miami.)"
 fi
+pc_check
 write_result ok
 reopen_game

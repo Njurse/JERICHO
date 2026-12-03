@@ -566,6 +566,14 @@ void jer_rebake_frontend_tick(int onMainMenu)
 	if (sRebakeAsked)
 		return;
 
+	/* The game's own update question comes before every other startup prompt:
+	 * wait until it is answered (or there is none), then ask as usual. */
+	if (jer_update_pending())
+	{
+		sRebakeSettled = 0;
+		return;
+	}
+
 	/* The store's startup update question comes first, and may still be fetching
 	 * the repo index or applying an update. Do not raise "re-bake your D1 cars?"
 	 * on top of it: an update can bring the newer bake tooling this is about to
