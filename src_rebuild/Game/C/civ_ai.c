@@ -215,6 +215,11 @@ int InitCar(CAR_DATA* cp, int direction, LONGVECTOR4* startPos, unsigned char co
 	CreateDentableCar(cp);
 	DentCar(cp);
 
+	// JERICHO: second wheel CLUT bind after the car is fully built. The first bind can
+	// run before the page loader's wheel palette row exists (or be skipped on a hot
+	// load), leaving wheel palettes wrong/black until the car is reloaded.
+	CarReapplyHubcapState(cp->id);
+
 	return 1;
 }
 
