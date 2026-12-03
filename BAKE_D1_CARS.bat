@@ -179,7 +179,7 @@ if not defined VEGAS_MISSING (
 		echo   Likely cause: DRIVER2\MISSIONS\MISSIONS.BLK is missing, so there is nothing to build them from.
 		echo   What to do  : copy the MISSIONS folder from your Driver 2 install into DRIVER2, then run this again.
 	) else (
-		echo   Likely cause: the Vegas step above failed ^(read its message^), or DRIVER2\MISSIONS is read-only.
+		echo   Likely cause: the Vegas step above did not run or failed ^(read its message^), or DRIVER2\MISSIONS is read-only or incomplete.
 		echo   What to do  : make DRIVER2\MISSIONS writable, then run this again. The cars are not affected.
 	)
 )
