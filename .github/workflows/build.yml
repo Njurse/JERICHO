@@ -500,6 +500,18 @@ jobs:
             New-Item -ItemType Directory -Force -Path $d1dst | Out-Null
             Copy-Item "$d1src/*" $d1dst -Recurse -Force
             Copy-Item "$d1src/README.md" "$bin/JERICHO/MODS/bake/" -Force
+            # Ped authoring (JMPPED) is not part of what a player downloads: the
+            # game reads MODS/mp/JMPPED.LEV, so Release leaves tools/ped out. The
+            # SDK window then simply has no PEDESTRIANS rows. Release_dev keeps it.
+            if ($cfg -eq 'Release') {
+                Remove-Item "$d1dst/ped" -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            # Generated output never ships (tools/car/out is gitignored, this is the belt).
+            @(Get-ChildItem $d1dst -Recurse -Directory -Force -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -in 'out', '__pycache__', 'logs', '.state' }) |
+                ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+            # The BAKE SDK window (every bake tool in one place).
+            Copy-Item "BAKE_SDK.bat" "$bin/" -Force
             # The bake scripts are taken from the repo root, not the mp
             # pack_lan copy: the root is the canonical script, and a re-cut
             # must sample it rather than an older duplicate. The pack_lan
@@ -759,6 +771,9 @@ jobs:
             mkdir -p "$d/JERICHO/MODS/bake/tools"
             cp -R "$d1src/." "$d/JERICHO/MODS/bake/tools/"
             cp "$d1src/README.md" "$d/JERICHO/MODS/bake/"
+            # Ped authoring (JMPPED) is Release-less, as on Windows; generated output never ships.
+            if [ "$cfg" = "Release" ]; then rm -rf "$d/JERICHO/MODS/bake/tools/ped"; fi
+            find "$d/JERICHO/MODS/bake/tools" -type d \( -name out -o -name __pycache__ -o -name logs -o -name .state \) -prune -exec rm -rf {} +
             cp BAKE_D1_CARS.bat "$d/"
             cp BAKE_D1_CARS.sh "$d/"
             cp d1_portraits.py "$d/"
