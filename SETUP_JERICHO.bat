@@ -21,7 +21,7 @@ goto :eof
 :ask_update
 echo.
 set "JER_UPD="
-set /p JER_UPD=A newer JERICHO is available. Update now before setup? [Y/N] 
+set /p JER_UPD=A newer or re-cut JERICHO is available. Update now before setup? [Y/N] 
 if /i not "%JER_UPD%"=="Y" if /i not "%JER_UPD%"=="YES" (
 	echo Continuing with the current install.
 	goto :eof

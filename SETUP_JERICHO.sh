@@ -8,7 +8,7 @@ if [ -f ./update_jericho.sh ]; then
 	rc=0
 	./update_jericho.sh --check || rc=$?
 	if [ "$rc" -eq 2 ]; then
-		printf "A newer JERICHO is available. Update now before setup? [Y/N] "
+		printf "A newer or re-cut JERICHO is available. Update now before setup? [Y/N] "
 		read -r JER_UPD || JER_UPD=
 		case $JER_UPD in
 			[Yy]|[Yy][Ee][Ss]) ./update_jericho.sh ;;
