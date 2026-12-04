@@ -24,9 +24,7 @@ a source-level reimplementation of Driver 2. It is not a library you drop onto
 someone else's build — the call sites live in the engine's own functions, and
 this tree carries them.
 
-![The in-game mod manager (Options → JERICHO)](readme_images/jericho_mod_menu_example.png)
-
-*The Mods menu (**Options → JERICHO**): enable, disable and reorder every
+*JERICHO contains a Mod Manager (**Options → JERICHO**): enable, disable and reorder every
 installed module, and drop into each module's own page. In-game toggles are
 written straight back to `JERICHO/CONFIG/modlist.ini`, and per-module settings
 live in `JERICHO/CONFIG/<modid>.ini`.*
