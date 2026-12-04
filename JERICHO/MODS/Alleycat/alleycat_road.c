@@ -42,6 +42,30 @@ int AlleycatRoadNodeForSurf(const ALLEYCAT_ROAD_GRAPH* graph, int surfId)
 	return -1;
 }
 
+int AlleycatRoadNearestNode(const ALLEYCAT_ROAD_GRAPH* graph, int x, int z)
+{
+	int i, nearest = -1;
+	long long best = 0;
+
+	if (graph == NULL || !graph->valid || graph->nodeCount <= 0)
+		return -1;
+
+	for (i = 0; i < graph->nodeCount; i++)
+	{
+		long long dx = (long long)graph->nodes[i].x - x;
+		long long dz = (long long)graph->nodes[i].z - z;
+		long long d2 = dx * dx + dz * dz;
+
+		if (nearest < 0 || d2 < best)
+		{
+			best = d2;
+			nearest = i;
+		}
+	}
+
+	return nearest;
+}
+
 static int AlleycatRoadAddNode(ALLEYCAT_ROAD_GRAPH* g, int surfId, int kind,
 	int x, int y, int z, int lanes, int limit)
 {
