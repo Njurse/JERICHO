@@ -1,33 +1,24 @@
 /*
  * alleycat_dest.c -- the Drive-to destination: where it may be, and getting it onto a road.
  *
- * A point comes off the map as a raw world position. Three things make it one the car can
- * drive to:
+ * A point comes off the map as a raw world position. Clamp it inside the level, then
+ * snap it to the nearest node in the engine road graph. The graph contains the actual
+ * road surfaces for the whole loaded level, so this works for distant map picks too;
+ * it does not depend on the occupancy grid's current window or RoadInCell's streamed area.
  *
- *   1. INSIDE THE LEVEL. Clamped a couple of cells off the edge (the level's bounds are
- *      units_across_halved / units_down_halved, as in alleycat_map.c), so a pick at the
- *      border neither sends the car out of the world nor leaves the planner nothing to
- *      sample around the goal.
- *   2. ON A ROAD, where the engine can say. RoadInCell is answered for the ground that is
- *      streamed in around the car; for a far pick it says nothing, and the point stays as
- *      picked until...
- *   3. ...it enters the planner's window. AlleycatDestRefine then pulls it onto the nearest
- *      road SAMPLE of the planner's own grid, once - so the car arrives on the same road
- *      surface the plan runs on.
+ * If the graph is not available, the existing planner-window refinement remains as a
+ * fallback once the destination enters the occupancy grid.
  */
 
 #include "alleycat_internal.h"
 #include "alleycat_behavior.h"
 
-#include "dr2roads.h"	/* RoadInCell */
 #include "map.h"	/* units_across_halved, units_down_halved, MAP_CELL_SIZE */
 
 #include "jer_config.h"
 
 #define ALLEYCAT_DEST_EDGE	(2 * MAP_CELL_SIZE)	/* kept this far inside the level */
-#define ALLEYCAT_DEST_ROAD_REACH	6000		/* how far the engine road search looks */
-#define ALLEYCAT_DEST_ROAD_STEP	150
-#define ALLEYCAT_DEST_SAMPLE_REACH	16		/* samples the grid search looks around */
+#define ALLEYCAT_DEST_SAMPLE_REACH	16		/* samples the grid fallback looks around */
 
 static int AlleycatDestClamp(int v, int halved)
 {
@@ -39,47 +30,34 @@ static int AlleycatDestClamp(int v, int halved)
 	return v < -lim ? -lim : (v > lim - 1 ? lim - 1 : v);
 }
 
-/* the nearest road the ENGINE can see: expanding rings, as the sandbox's map teleport does */
-static int AlleycatDestEngineRoad(int* x, int* z, int y)
-{
-	static const int DX[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
-	static const int DZ[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
-	int r, i;
-
-	for (r = 0; r <= ALLEYCAT_DEST_ROAD_REACH; r += ALLEYCAT_DEST_ROAD_STEP)
-	{
-		for (i = 0; i < 8; i++)
-		{
-			VECTOR p;
-			int d = (DX[i] != 0 && DZ[i] != 0) ? (r * 7) / 10 : r;
-
-			p.vx = AlleycatDestClamp(*x + DX[i] * d, units_across_halved);
-			p.vz = AlleycatDestClamp(*z + DZ[i] * d, units_down_halved);
-			p.vy = y;
-
-			if (RoadInCell(&p))
-			{
-				*x = p.vx;
-				*z = p.vz;
-				return 1;
-			}
-		}
-	}
-
-	return 0;
-}
-
 void AlleycatDestSet(int x, int z, int y)
 {
+	int snapped = 0;
+	int node;
+
+	(void)y; /* graph nodes already carry their own world-space road height */
+
 	x = AlleycatDestClamp(x, units_across_halved);
 	z = AlleycatDestClamp(z, units_down_halved);
 
-	AlleycatDestEngineRoad(&x, &z, y);
+	/* Unlike RoadInCell, the extracted graph covers the entire loaded level.
+	 * Compare real world-space distances so the selected node is genuinely nearest,
+	 * regardless of which direction a ring search happens to visit first. */
+	if (AlleycatEnsureRoadGraph())
+	{
+		node = AlleycatRoadNearestNode(&gAlleycat.road, x, z);
+		if (node >= 0)
+		{
+			x = gAlleycat.road.nodes[node].x;
+			z = gAlleycat.road.nodes[node].z;
+			snapped = 1;
+		}
+	}
 
 	gAlleycat.destX = x;
 	gAlleycat.destZ = z;
 	gAlleycat.destSet = 1;
-	gAlleycat.destSnapped = 0;
+	gAlleycat.destSnapped = snapped;
 	gAlleycat.destArrived = 0;
 
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_MODE, ALLEYCAT_MODE_DRIVETO);
