@@ -75,6 +75,10 @@ int AlleycatRoadBuild(ALLEYCAT_ROAD_GRAPH* graph);
  * graph is small and this is used while building and by the dump. */
 int AlleycatRoadNodeForSurf(const ALLEYCAT_ROAD_GRAPH* graph, int surfId);
 
+/* Index of the graph node nearest to a world X/Z point, or -1 for an invalid
+ * or empty graph. Distance is measured in world space, not graph/grid indices. */
+int AlleycatRoadNearestNode(const ALLEYCAT_ROAD_GRAPH* graph, int x, int z);
+
 /* Write `graph` to Alleycat_roadgraph.json + Alleycat_roadgraph.obj in the working
  * directory (the OBJ in world/4096, X mirrored). Returns 1 when something was
  * written. Defined in alleycat_dump.c. */
