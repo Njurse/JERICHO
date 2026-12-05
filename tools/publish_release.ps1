@@ -247,9 +247,8 @@ function New-Package {
         # bin\<cfg> by the post-build step; copied here from the same canonical source
         # CI uses, because this function curates the payload and would otherwise omit
         # a root-level file a local release must match a CI one on.
-        $packLan = Join-Path $RepoRoot 'JERICHO\MODS\mp\tools\pack_lan'
         foreach ($u in 'update_jericho.bat', 'update_jericho.sh') {
-            Copy-Item (Join-Path $packLan $u) $stage -Force
+            Copy-Item (Join-Path $RepoRoot $u) $stage -Force
         }
 
         # The rest of the CI Package payload. The stage is curated from data/,
@@ -351,6 +350,26 @@ function New-Package {
         Get-ChildItem $stage -Recurse -Force -Filter '.git' -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -eq '.git' } |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+
+        # Record tag/version so a fresh unzip can be compared with a later release.
+        $instDir = Join-Path $stage 'JERICHO\CONFIG'
+        New-Item -ItemType Directory -Force -Path $instDir | Out-Null
+        $ver = ''
+        $packExe = Join-Path $stage 'JERICHO.exe'
+        if (-not (Test-Path $packExe)) { $packExe = Join-Path $stage 'JERICHO_dev.exe' }
+        if (Test-Path $packExe) {
+            $ver = [string][Diagnostics.FileVersionInfo]::GetVersionInfo($packExe).FileVersion
+            if ($ver -match '(\d+\.\d+(?:\.\d+)?)') { $ver = $Matches[1] }
+        }
+        $tag = $env:GITHUB_REF_NAME
+        if (-not $tag -or -not $tag.StartsWith('v')) {
+            $tag = $(if ($ver) { "v$ver" } else { '' })
+        }
+        $assetName = "JERICHO_${cfg}_win64.zip"
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        $body = "{`r`n  `"tag`": `"$tag`",`r`n  `"asset`": `"$assetName`",`r`n  `"version`": `"$ver`"`r`n}`r`n"
+        [IO.File]::WriteAllText((Join-Path $instDir 'installed.json'), $body, $utf8)
 
         $zip = Join-Path $OutPath "JERICHO_${cfg}_win64.zip"
         Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force

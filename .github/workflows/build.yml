@@ -115,6 +115,9 @@ jobs:
           python3 -m pip install --user Pillow
           python3 tools/test_d1_portraits.py
 
+      - name: Updater --check (missing sha256 still prompts)
+        run: python3 tools/test_update_jericho.py
+
       # The mod interface is what lets a mod be built and released on its own, so
       # it is checked on every push: each manifest's `interface` against the
       # engine's JERICHO_SDK_VERSION, no two mods claiming the same custom event
@@ -547,13 +550,14 @@ jobs:
             New-Item -ItemType Directory -Force -Path "$bin/JERICHO/CORE/wizard" | Out-Null
             Copy-Item "JERICHO/CORE/wizard/*" "$bin/JERICHO/CORE/wizard/" -Recurse -Force
             Remove-Item "$bin/JERICHO/CORE/wizard/originals" -Recurse -Force -ErrorAction SilentlyContinue
-            # The updater, both spellings so a player on either OS has one. It
-            # fetches the latest RELEASE (never the alpha pre-release), verifies the
+            # The updater, both spellings so a player on either OS has one. The
+            # canonical scripts live at the repo root (same pattern as BAKE_D1_CARS).
+            # It fetches the latest RELEASE (never the alpha pre-release), verifies the
             # checksum, and copies over the install while leaving CONFIG/ and DRIVER/
             # alone - so it is safe to hand somebody instead of "re-download and
             # work out which files are yours".
-            Copy-Item "JERICHO/MODS/mp/tools/pack_lan/update_jericho.bat" "$bin/" -Force
-            Copy-Item "JERICHO/MODS/mp/tools/pack_lan/update_jericho.sh" "$bin/" -Force
+            Copy-Item "update_jericho.bat" "$bin/" -Force
+            Copy-Item "update_jericho.sh" "$bin/" -Force
 
             # The MOD STORE's helper, both spellings: the Mod Repo screen cannot
             # install anything without it, so a package that lacks it ships a game
@@ -604,6 +608,30 @@ jobs:
               python tools/check_release_mods.py --package $bin
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
+
+
+            # Record this package's identity so a fresh unzip can be compared
+            # with a later release without waiting for the updater to have run
+            # once. The zip's own sha256 cannot go in the zip; the updater writes
+            # that after a verified install. The exe FileVersion is the primary
+            # version signal for existing 0.14.x installs too.
+            $instDir = Join-Path $bin 'JERICHO\CONFIG'
+            New-Item -ItemType Directory -Force -Path $instDir | Out-Null
+            $ver = ''
+            $exe = Join-Path $bin 'JERICHO.exe'
+            if (-not (Test-Path $exe)) { $exe = Join-Path $bin 'JERICHO_dev.exe' }
+            if (Test-Path $exe) {
+              $ver = [string][Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion
+              if ($ver -match '(\d+\.\d+(?:\.\d+)?)') { $ver = $Matches[1] }
+            }
+            $tag = $env:GITHUB_REF_NAME
+            if (-not $tag -or -not $tag.StartsWith('v')) {
+              $tag = $(if ($ver) { "v$ver" } else { '' })
+            }
+            $assetName = "JERICHO_${cfg}_win64.zip"
+            $utf8 = New-Object System.Text.UTF8Encoding $false
+            $body = "{`r`n  `"tag`": `"$tag`",`r`n  `"asset`": `"$assetName`",`r`n  `"version`": `"$ver`"`r`n}`r`n"
+            [IO.File]::WriteAllText((Join-Path $instDir 'installed.json'), $body, $utf8)
 
             Compress-Archive -Path "$bin/*" -DestinationPath "JERICHO_${cfg}_win64.zip" -Force
           }
@@ -828,8 +856,8 @@ jobs:
             cp -R JERICHO/CORE/wizard/. "$d/JERICHO/CORE/wizard/"
             rm -rf "$d/JERICHO/CORE/wizard/originals"
             # The updater, both spellings, same reasoning as the bake scripts above.
-            cp JERICHO/MODS/mp/tools/pack_lan/update_jericho.bat "$d/"
-            cp JERICHO/MODS/mp/tools/pack_lan/update_jericho.sh "$d/"
+            cp update_jericho.bat "$d/"
+            cp update_jericho.sh "$d/"
             cp JERICHO/MODS/mp/tools/pack_lan/merge_config.ps1 "$d/"
             chmod +x "$d/update_jericho.sh"
             # The mod store's helper, both spellings - the store is dead without it.
@@ -897,6 +925,26 @@ jobs:
             if [ "$cfg" = "Release" ]; then
               python3 tools/check_release_mods.py --package "$d" || exit 1
             fi
+
+
+            # Record tag/version so a fresh extract can be compared with a later
+            # release. Zip sha256 cannot live inside the archive.
+            inst_dir="$d/JERICHO/CONFIG"
+            mkdir -p "$inst_dir"
+            ver=""
+            for b in "$d/jericho" "$d/JERICHO_dev" "$d/JERICHO.exe"; do
+              if [ -f "$b" ]; then
+                ver=$(python3 -c "import re,sys; d=open(sys.argv[1],'rb').read(); ms=re.findall(rb'JERICHO (\d+\.\d+(?:\.\d+)?)', d); print(ms[0].decode() if ms else '')" "$b") || ver=""
+                [ -n "$ver" ] && break
+              fi
+            done
+            tag="${GITHUB_REF_NAME:-}"
+            case "$tag" in
+              v*) ;;
+              *) if [ -n "$ver" ]; then tag="v$ver"; else tag=""; fi ;;
+            esac
+            asset="JERICHO_${cfg}_linux-x64.tar.gz"
+            printf '{\n  "tag": "%s",\n  "asset": "%s",\n  "version": "%s"\n}\n' "$tag" "$asset" "$ver" > "$inst_dir/installed.json"
 
             ( cd "$d" && tar -czf "$GITHUB_WORKSPACE/JERICHO_${cfg}_linux-x64.tar.gz" \
                 --exclude=FontTool --exclude=gen_exports --exclude='lib*.a' \

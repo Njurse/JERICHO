@@ -74,10 +74,16 @@ Each build is packaged with everything needed to run:
   `--tag vX.Y.Z --wait <pid> --relaunch <exe>` and the flavour (`dev` / `release`) of
   the running build, so a `Release_dev` install stays on `JERICHO_Release_dev_*`. Run by
   hand with no flavour, a script keeps the one `JERICHO/CONFIG/installed.json` records;
-  each successful update writes that file (tag, asset, SHA256), which is also how the
-  game notices a re-cut tag (the release's asset `digest` no longer matches). Both
-  scripts first copy themselves to a temp file and run from there, because the release
-  carries them too and overwriting a running script derails it.
+  each successful update writes that file (tag, asset, SHA256, version). `--check`
+  and the setup wizard compare the installed `JERICHO.exe` / `jericho` version
+  (the FileVersion string on Windows, the `JERICHO x.y.z` banner on Linux) with
+  the latest GitHub release tag, so a fresh unzip that has no `sha256` still gets
+  an update prompt. The recorded SHA256 is how a same-tag re-cut is noticed.
+  Packaging writes `tag`, `asset` and `version` into `installed.json` inside the
+  archive; the zip checksum cannot live inside the zip. The canonical scripts live
+  at the repo root (copied into the package and into `bin/<cfg>/` by premake).
+  Both scripts first copy themselves to a temp file and run from there, because the
+  release carries them too and overwriting a running script derails it.
 - `config.ini` is packaged as **`config.default.ini`**: an archive unpacked over an install
   must not replace the player's window, binds and options. The game seeds `config.ini`
   from it when there is none, and the updater merges new keys from it into an existing one.

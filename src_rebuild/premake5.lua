@@ -918,8 +918,8 @@ project "JERICHO"
             -- used to be the only thing that placed these, which meant bin/<cfg> - the
             -- tree people actually run from - never had an updater. Both spellings, as
             -- the packages carry both: whichever OS the folder is copied to, one fits.
-            "copy /Y \"..\\..\\JERICHO\\MODS\\mp\\tools\\pack_lan\\update_jericho.bat\" \"%{cfg.buildtarget.directory}update_jericho.bat\"",
-            "copy /Y \"..\\..\\JERICHO\\MODS\\mp\\tools\\pack_lan\\update_jericho.sh\" \"%{cfg.buildtarget.directory}update_jericho.sh\"",
+            "copy /Y \"..\\..\\update_jericho.bat\" \"%{cfg.buildtarget.directory}update_jericho.bat\"",
+            "copy /Y \"..\\..\\update_jericho.sh\" \"%{cfg.buildtarget.directory}update_jericho.sh\"",
             -- The MOD STORE's helper, same reasoning as the updater above: the store
             -- cannot install without it, and it only sat next to the exe because
             -- someone copied it by hand - so a clean build (and CI) produced a game
@@ -1071,8 +1071,8 @@ project "JERICHO"
             -- the updater at the build's root, next to the exe - see the Windows block.
             -- cp does not carry the executable bit reliably and this one is a script, so
             -- the chmod is not decoration: the file is meant to be run from here.
-            "cp -f ../../JERICHO/MODS/mp/tools/pack_lan/update_jericho.sh \"%{cfg.buildtarget.directory}/update_jericho.sh\"",
-            "cp -f ../../JERICHO/MODS/mp/tools/pack_lan/update_jericho.bat \"%{cfg.buildtarget.directory}/update_jericho.bat\"",
+            "cp -f ../../update_jericho.sh \"%{cfg.buildtarget.directory}/update_jericho.sh\"",
+            "cp -f ../../update_jericho.bat \"%{cfg.buildtarget.directory}/update_jericho.bat\"",
             "chmod +x \"%{cfg.buildtarget.directory}/update_jericho.sh\"",
             "cp -f ../../BAKE_D1_CARS.sh ../../BAKE_D1_CARS.bat ../../d1_portraits.py ../../d1_pc_bake.py \"%{cfg.buildtarget.directory}/\" && chmod +x \"%{cfg.buildtarget.directory}/BAKE_D1_CARS.sh\"",
             -- the mod store's helper, next to the exe too - see the Windows block
