@@ -1057,6 +1057,9 @@ void UpdateXMSamples(int num_samps)
 		XM_SetVAGAddress(VABID, i, samples[0][i].address);
 }
 
+#define JER_PC_SPU_LIMIT	(1024 * 1024)	/* = PsyX_SPUAL.cpp SPU_REALMEMSIZE: where PsyCross warns */
+#define JER_PC_SPU_HARD		(2048 * 1024)	/* = PsyX_SPUAL.cpp SPU_MEMSIZE: the buffer really ends here */
+
 // [D] [T]
 int LoadSoundBankDynamic(char *address, int length, int dbank)
 {
@@ -1123,6 +1126,32 @@ int LoadSoundBankDynamic(char *address, int length, int dbank)
 
 	slength = num_samples * sizeof(SAMPLE_DATA) + sizeof(int);
 
+#ifndef PSX
+	/* JERICHO: name the bank that crosses the SPU line. PsyCross only printed
+	 * "SpuWrite exceeded SPU_REALMEMSIZE by N bytes" to stderr, with no bank, so
+	 * an overflow could not be traced to what caused it. Past 1 MiB the sample
+	 * still lands in PsyCross's 2 MiB buffer and plays; past 2 MiB the memcpy in
+	 * PsyX_SPUAL_Write runs off the buffer (its assert is gone in Release), so
+	 * that bank is refused instead. */
+	{
+		int payload = length - slength;
+		int end = (int)lsbTabs.addr + payload;
+
+		if (payload < 0 || end > JER_PC_SPU_HARD)
+		{
+			printWarning("[sound] bank %d: %d sample(s), %d bytes at SPU 0x%x would end %d KB past the %d KB sample memory - NOT loaded\n",
+				dbank, num_samples, payload, (int)lsbTabs.addr, (end - JER_PC_SPU_HARD) / 1024, JER_PC_SPU_HARD / 1024);
+			return 0;
+		}
+
+		if (end > JER_PC_SPU_LIMIT)
+		{
+			printWarning("[sound] bank %d: %d sample(s), %d bytes at SPU 0x%x end %d KB past the %d KB SPU line (kept: the PC buffer is %d KB)\n",
+				dbank, num_samples, payload, (int)lsbTabs.addr, (end - JER_PC_SPU_LIMIT) / 1024, JER_PC_SPU_LIMIT / 1024, JER_PC_SPU_HARD / 1024);
+		}
+	}
+#endif
+
 	memcpy((u_char*)(samples[dbank] + lsbTabs.count[dbank]), (u_char*)(address + sizeof(int)), num_samples * sizeof(SAMPLE_DATA));
 
 	SpuSetTransferMode(SPU_TRANSFER_BY_DMA);
@@ -1159,8 +1188,6 @@ int SoundBankHasRoom(int bank, int samples)
 
 	return lsbTabs.count[bank] + samples <= MAX_SOUND_BANK_SAMPLES;
 }
-
-#define JER_PC_SPU_LIMIT	(1024 * 1024)	/* = PsyX_SPUAL.cpp SPU_REALMEMSIZE */
 
 /* JERICHO: bytes of SPU sample memory left in the dynamic region the
  * LoadSoundBankDynamic appends go to (bankaddr[1], banksize[1]). The append

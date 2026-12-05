@@ -1135,6 +1135,18 @@ static void ClearSirenNoises(void)
  * banks) drops every appended block, then the live slots are loaded again from
  * their CURRENT resident model/source. The result is one block per live slot,
  * which the capacity invariant in sound.h guarantees fits. */
+/* How many slots hold a block appended after the level's checkpoint, i.e. what
+ * RebuildImportedCarSoundBanks could reclaim. */
+static int JerCarSoundAppendedCount(void)
+{
+	int slot, n = 0;
+
+	for (slot = 0; slot < MAX_CAR_RESIDENT_MODELS; slot++)
+		n += car_slot_appended[slot] != 0;
+
+	return n;
+}
+
 static void RebuildImportedCarSoundBanks(void)
 {
 	int reload[MAX_CAR_RESIDENT_MODELS];
@@ -1267,7 +1279,38 @@ void LoadCarSoundForSlot(int slot)
 	// Every imported car bank is three samples. If one more would fill the
 	// bank, reclaim the appended blocks first. One block per live slot fits,
 	// so this is what keeps a long session switching correctly.
-	if (car_sound_checkpoint_ready && !car_sound_rebuilding &&
+	//
+	// The SAMPLE count is only half of it: the blocks also cost SPU bytes, and a
+	// Driver 1 / PC bank's engine loop is far bigger than a stock one. Counting
+	// samples alone let car changes walk the SPU write address past the 1 MiB line
+	// long before the bank filled ("SpuWrite exceeded SPU_REALMEMSIZE", #12), so
+	// reclaim as well when this bank's bytes no longer fit.
+	{
+		int need = 0;
+		int srcCity = GetCarModelSourceCity(slot);
+		char* embBank;
+		int embSize;
+
+		if (srcCity >= 0 && GetCarImportSoundBank(srcCity, model, &embBank, &embSize))
+			need = embSize;
+		else
+			need = BankLumpSize(MapCarIndexToBank(slot));
+
+		if (car_sound_checkpoint_ready && !car_sound_rebuilding &&
+			need > SoundBankSpuRoom() && JerCarSoundAppendedCount() > 0)
+		{
+			printInfo("gamesnd: slot %d (%s model %d) needs %d SPU bytes, %d left - reclaiming appended car banks\n",
+				slot, LevelNames[city], model, need, SoundBankSpuRoom());
+			RebuildImportedCarSoundBanks();
+			rewound = 1;
+
+			if (car_slot_sample[slot] >= 0 &&
+				car_slot_city[slot] == city && car_slot_model[slot] == model)
+				return;
+		}
+	}
+
+	if (!rewound && car_sound_checkpoint_ready && !car_sound_rebuilding &&
 		!SoundBankHasRoom(SOUND_BANK_CARS, 3))
 	{
 		RebuildImportedCarSoundBanks();
