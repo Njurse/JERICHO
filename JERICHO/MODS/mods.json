@@ -42,7 +42,7 @@
       "name": "bake",
       "path": "JERICHO/MODS/bake",
       "repo": "https://github.com/Njurse/JERICHO-D1.git",
-      "ref": "cd373f26e541b442a89733ac29572ae82dd3647e",
+      "ref": "2a262c3fa2f29afe7061bbf448097fc0027f9d34",
       "branch": "main",
       "required": true,
       "release": true,
