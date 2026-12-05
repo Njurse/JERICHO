@@ -7,7 +7,7 @@ import shutil
 
 from . import SCHEMA, __version__
 from .errors import SetupError
-from .profiles import BY_ID, PROFILES, identify, profile_for_serial, release_for_serial, serial_from_system_cnf
+from .profiles import BY_ID, PROFILES, identify, paths_under_root, profile_for_serial, release_for_serial, serial_from_system_cnf
 from .store import _sha1, _rmtree, _is_link, game_dir, load_game, save_game
 
 
@@ -28,6 +28,7 @@ def import_folder(folder, games_dir, force_game=None, move=False, progress=None)
                          "pick the folder that contains LEVELS (for example your DRIVER2 folder).")
     rels = _walk(folder)
     prof, root = identify(rels, force_game)
+    mapping = paths_under_root(rels, root) if prof else {}
     if not prof:
         raise SetupError("\"%s\" does not look like a Driver game folder." % folder,
                          "it has no LEVELS folder with the game's .LEV files, or it is one folder too high or low.",
@@ -38,6 +39,7 @@ def import_folder(folder, games_dir, force_game=None, move=False, progress=None)
     dest = game_dir(games_dir, prof.id)
     if os.path.exists(dest):
         raise SetupError("%s already exists." % dest, "a previous import stopped half way.", "delete that folder and run again.")
+    rels = list(mapping.keys())
     need = sum(os.path.getsize(os.path.join(folder, *r.split("/"))) for r in rels)
     from .install import _make_dir
     _make_dir(games_dir)
@@ -51,19 +53,21 @@ def import_folder(folder, games_dir, force_game=None, move=False, progress=None)
     try:
         os.makedirs(tmp)
         for r in rels:
-            src, dst = os.path.join(folder, *r.split("/")), os.path.join(tmp, *r.split("/"))
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            stored = mapping[r]
+            src, dst = os.path.join(folder, *r.split("/")), os.path.join(tmp, *stored.split("/"))
+            os.makedirs(os.path.dirname(dst) or tmp, exist_ok=True)
             shutil.copy2(src, dst)      # copy first even for a move: the original goes only after the copy is verified
             done += os.path.getsize(src)
-            progress("extracting", done, need, r)
+            progress("extracting", done, need, stored)
     except OSError as e:
         shutil.rmtree(tmp, ignore_errors=True)
         raise SetupError("could not copy (%s)." % (e.strerror or e), "the disk is full, or a file is locked by another program.",
                          "close the game and anything using the folder, free some space, and run again.")
     files = {}
     for r in rels:
-        p = os.path.join(tmp, *r.split("/"))
-        files[r] = {"size": os.path.getsize(p), "sha1": _sha1(p), "disc": 1}
+        stored = mapping[r]
+        p = os.path.join(tmp, *stored.split("/"))
+        files[stored] = {"size": os.path.getsize(p), "sha1": _sha1(p), "disc": 1}
     os.replace(tmp, dest)
     # a folder copied straight off a disc still has SYSTEM.CNF beside LEVELS/; it names the release
     serial = ""
@@ -78,7 +82,7 @@ def import_folder(folder, games_dir, force_game=None, move=False, progress=None)
                 break
     rel = release_for_serial(serial)
     game = {"schema": SCHEMA, "id": prof.id, "title": prof.title, "profile": prof.id, "audio": [], "files": files,
-            "game_root": root,
+            "game_root": "",
             "discs": [{"index": 1, "image": "folder: " + folder, "volume": "", "serial": serial,
                        "disc_no": profile_for_serial(serial)[1],
                        "region": rel["region"] if rel else "", "language": rel["language"] if rel else "", "audio_tracks": 0,

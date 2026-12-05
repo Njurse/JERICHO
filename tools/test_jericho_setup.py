@@ -5,6 +5,7 @@
 import hashlib
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -50,35 +51,43 @@ def _dir_bytes(self_ext, parent_ext, entries):
 
 
 def build_iso(tree, form2=()):
-    """tree: {"LEVELS/MIAMI.LEV": bytes}. Returns (list of 2048-byte sectors, set of form2 sector numbers).
-    Directories: root and one level of subfolders, enough for the tests."""
-    sectors = {}
-    folders = {}
+    """tree: {"LEVELS/MIAMI.LEV": bytes} or nested {"DRIVER/LEVELS/MIAMI.LEV": bytes}.
+    Returns (list of 2048-byte sectors, set of form2 sector numbers)."""
+    dirs = {""}
+    files_in = {"": []}
     for path, data in tree.items():
         parts = path.split("/")
-        folders.setdefault(parts[0] if len(parts) > 1 else "", []).append((parts[-1], data))
-    nxt = 18 + 1 + len([f for f in folders if f])      # root dir + each subdir
-    dir_ext = {"": 18}
-    for i, f in enumerate(sorted(x for x in folders if x)):
-        dir_ext[f] = 19 + i
-    f2 = set()
-    ents = {}
-    for folder, files in folders.items():
-        ents[folder] = []
-        for name, data in files:
+        acc = []
+        for p in parts[:-1]:
+            acc.append(p)
+            d = "/".join(acc)
+            dirs.add(d)
+            files_in.setdefault(d, [])
+        parent = "/".join(parts[:-1])
+        files_in.setdefault(parent, []).append((parts[-1], data, path))
+
+    dir_list = [""] + sorted(d for d in dirs if d)
+    dir_ext, nxt, sectors, f2, ents = {}, 18, {}, set(), {d: [] for d in dirs}
+    for d in dir_list:
+        dir_ext[d] = nxt
+        nxt += 1
+    for d, items in files_in.items():
+        for name, data, full in items:
             ext = nxt
             n = max(1, (len(data) + 2047) // 2048)
             for i in range(n):
                 sectors[ext + i] = data[i * 2048:(i + 1) * 2048].ljust(2048, b"\x00")
-                if (folder + "/" + name if folder else name) in form2:
+                if full in form2:
                     f2.add(ext + i)
             nxt += n
-            ents[folder].append((name + ";1", ext, len(data)))
-    root_ents = list(ents.get("", [])) + [(f, dir_ext[f], 2048, True) for f in sorted(x for x in folders if x)]
-    sectors[18] = _dir_bytes(18, 18, root_ents)
-    for f in folders:
-        if f:
-            sectors[dir_ext[f]] = _dir_bytes(dir_ext[f], 18, ents[f])
+            ents[d].append((name + ";1", ext, len(data)))
+    for d in dirs:
+        if d:
+            parent, _, name = d.rpartition("/")
+            ents[parent].append((name, dir_ext[d], 2048, True))
+    for d in dir_list:
+        parent = d.rpartition("/")[0] if d else ""
+        sectors[dir_ext[d]] = _dir_bytes(dir_ext[d], dir_ext[parent or ""], ents[d])
     pvd = bytearray(2048)
     pvd[0], pvd[1:6], pvd[6] = 1, b"CD001", 1
     pvd[40:72] = b"TESTDISC".ljust(32)
@@ -105,7 +114,7 @@ def to_raw(sectors, f2=()):
 def d1_tree():
     t = {n: (n.encode() * 300) for n in ("LEVELS/MIAMI.LEV", "LEVELS/FRISCO.LEV", "LEVELS/NEWYORK.LEV", "LEVELS/LA.LEV",
                                           "SOUND/VOICES.BLK", "SOUND/BANK.VAB", "SOUND/BANK.VH")}
-    t["SYSTEM.CNF"] = b"BOOT = cdrom:\\SLUS_002.79;1\r\nTCB = 4\r\n"
+    t["SYSTEM.CNF"] = b"BOOT = cdrom:\\SLUS_008.42;1\r\nTCB = 4\r\n"
     t["MOVIES/INTRO.STR"] = os.urandom(5000)
     return t
 
@@ -136,12 +145,95 @@ class T(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_wrapped_driver_folder_is_flattened(self):
+        # A disc whose files sit in DRIVER/ (or DRIVER2/) must land in GAMES/<GAME>/LEVELS,
+        # not GAMES/<GAME>/DRIVER/LEVELS.
+        tree = {"DRIVER/" + p: d for p, d in d1_tree().items()}
+        cue, _ = write_disc(self.d, tree)
+        g = add_image(cue, self.games)
+        self.assertEqual(g["id"], "driver1")
+        self.assertEqual(g["game_root"], "")
+        self.assertTrue(os.path.isfile(os.path.join(self.games, "DRIVER", "LEVELS", "MIAMI.LEV")))
+        self.assertFalse(os.path.isdir(os.path.join(self.games, "DRIVER", "DRIVER")))
+        self.assertIn("LEVELS/MIAMI.LEV", g["files"])
+        self.assertNotIn("DRIVER/LEVELS/MIAMI.LEV", g["files"])
+
+        d2 = {"DRIVER2/LEVELS/HAVANA.LEV": b"h" * 5000, "DRIVER2/SYSTEM.CNF": b"BOOT = cdrom:\\SLUS_011.61;1\r\n"}
+        cue, _ = write_disc(self.d, d2, name="d2")
+        g2 = add_image(cue, self.games)
+        self.assertEqual(g2["id"], "driver2")
+        self.assertEqual(g2["game_root"], "")
+        self.assertTrue(os.path.isfile(os.path.join(self.games, "DRIVER2", "LEVELS", "HAVANA.LEV")))
+        self.assertFalse(os.path.isdir(os.path.join(self.games, "DRIVER2", "DRIVER2")))
+
+    def test_wrapped_driver_folder_import_is_flattened(self):
+        src = os.path.join(self.d, "dump", "DRIVER", "LEVELS")
+        os.makedirs(src)
+        open(os.path.join(src, "MIAMI.LEV"), "wb").write(b"m" * 100)
+        open(os.path.join(src, "FRISCO.LEV"), "wb").write(b"f" * 100)
+        open(os.path.join(src, "NEWYORK.LEV"), "wb").write(b"n" * 100)
+        open(os.path.join(src, "LA.LEV"), "wb").write(b"l" * 100)
+        from jericho_setup.folderimport import import_folder
+        g = import_folder(os.path.join(self.d, "dump"), self.games)
+        self.assertEqual(g["id"], "driver1")
+        self.assertEqual(g["game_root"], "")
+        self.assertTrue(os.path.isfile(os.path.join(self.games, "DRIVER", "LEVELS", "MIAMI.LEV")))
+        self.assertFalse(os.path.isdir(os.path.join(self.games, "DRIVER", "DRIVER")))
+
+    def test_driver1_serials_include_pal_and_japan(self):
+        for s in ("SLUS-00842", "SLES-01816", "SLES-01975", "SLES-01976",
+                  "SLES-01977", "SLES-01978", "SLPS-02613", "SLPS-03273"):
+            self.assertEqual(profile_for_serial(s)[0].id, "driver1", s)
+        self.assertIsNone(profile_for_serial("SLUS-00279")[0])
+
+    def test_extract_works_when_the_path_has_spaces(self):
+        folder = os.path.join(self.d, "Nuova cartella")
+        os.makedirs(folder)
+        cue, _ = write_disc(folder, d1_tree())
+        games = os.path.join(folder, "GAMES")
+        g = add_image(cue, games)
+        self.assertEqual(g["id"], "driver1")
+        self.assertTrue(os.path.isfile(os.path.join(games, "DRIVER", "LEVELS", "MIAMI.LEV")))
+
+    def test_script_cmd_runs_a_bat_in_a_folder_with_spaces(self):
+        folder = os.path.join(self.d, "Nuova cartella")
+        os.makedirs(folder)
+        bat = os.path.join(folder, "go.bat")
+        out = os.path.join(folder, "ok.txt")
+        open(bat, "w").write("@echo off\r\necho ok>ok.txt\r\n")
+        from jericho_setup.store import script_cmd
+        r = subprocess.run(script_cmd(bat), cwd=folder, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(os.path.isfile(out))
+
+    def test_flatten_existing_nested_games_folder(self):
+        from jericho_setup.store import flatten_game_wrapper, save_game
+        from jericho_setup.store import publish_game
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        nested = os.path.join(games, "DRIVER", "DRIVER", "LEVELS")
+        os.makedirs(nested)
+        for name in ("MIAMI.LEV", "FRISCO.LEV", "NEWYORK.LEV", "LA.LEV"):
+            open(os.path.join(nested, name), "wb").write(name.encode() * 20)
+        game = {"schema": 1, "id": "driver1", "title": "Driver 1", "profile": "driver1",
+                "audio": [], "game_root": "DRIVER",
+                "files": {"DRIVER/LEVELS/MIAMI.LEV": {"size": 9, "sha1": "x", "disc": 1}},
+                "discs": []}
+        save_game(games, game)
+        g = flatten_game_wrapper(games, load_game(games, "driver1"))
+        self.assertEqual(g["game_root"], "")
+        self.assertTrue(os.path.isfile(os.path.join(games, "DRIVER", "LEVELS", "MIAMI.LEV")))
+        self.assertFalse(os.path.isdir(os.path.join(games, "DRIVER", "DRIVER")))
+        self.assertIn("LEVELS/MIAMI.LEV", g["files"])
+        self.assertEqual(publish_game(games, g, repo), "link")
+        self.assertTrue(os.path.samefile(os.path.join(repo, "DRIVER"), os.path.join(games, "DRIVER")))
+
     def test_cue_bin_extract_files_audio_manifest(self):
         tree = d1_tree()
         cue, alen = write_disc(self.d, tree)
         info = inspect(cue)
         self.assertEqual(info["profile"], "driver1")
-        self.assertEqual(info["serial"], "SLUS-00279")
+        self.assertEqual(info["serial"], "SLUS-00842")
         g = add_image(cue, self.games)
         base = os.path.join(self.games, "DRIVER")
         for p, data in tree.items():
@@ -333,6 +425,25 @@ class T(unittest.TestCase):
         with self.assertRaises(SetupError) as c:
             add_image(cue, os.path.join(blocker, "GAMES"))
         self.assertIn("could not create the games folder", c.exception.what)
+
+    def test_euro43_magazine_disc_with_the_demo_in_a_subfolder(self):
+        # Euro Demo 43 holds many demos; the Driver demo is in its own folder, maybe without LEVELS/
+        other = {"SYSTEM.CNF": b"BOOT = cdrom:\\SCED_011.53;1\r\n", "BUGSLIFE/BUG.EXE": b"x" * 3000}
+        cases = [("DRIVER/" + n, n) for n in ("MIAMI.LEV", "BETAMIAMI.LEV")]
+        cases += [("DRIVER/LEVELS/" + n, n) for n in ("MIAMI.LEV", "BETAMIAMI.LEV")]
+        for src, lev in cases:
+            d = tempfile.mkdtemp()
+            games = os.path.join(d, "GAMES")
+            cue, _ = write_disc(d, dict(other, **{src: b"m" * 5000, "DRIVER/DRIVER.EXE": b"e" * 3000, "DRIVER/SOUND.SBK": b"s" * 3000}))
+            g = add_image(cue, games)
+            self.assertEqual(g["id"], "driver1-euro43")
+            self.assertEqual(g["game_root"], "")
+            self.assertEqual(sorted(g["files"]), ["DRIVER.EXE", "LEVELS/" + lev, "SOUND/SOUND.SBK"])
+            self.assertTrue(os.path.isfile(os.path.join(games, "EURO43", "LEVELS", lev)))
+            self.assertFalse(os.path.isdir(os.path.join(games, "EURO43", "DRIVER")))
+            self.assertEqual(g["audio"], [])
+            self.assertEqual(resolve(d, games)["BETA"], "1")
+            shutil.rmtree(d, ignore_errors=True)
 
     def test_euro43_folder_with_betamiami_and_driverpc_is_force_only(self):
         f = os.path.join(self.d, "EURO43"); os.makedirs(os.path.join(f, "LEVELS")); os.makedirs(os.path.join(f, "SOUND"))

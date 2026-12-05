@@ -22,6 +22,7 @@ from .store import (
     _sha1,
     default_games_dir,
     find_repo_root,
+    flatten_game_wrapper,
     game_dir,
     load_game,
     save_game,
@@ -72,7 +73,7 @@ def _marker_names(prof):
     """Level file names that mean this game is present (any one is enough)."""
     if prof.id == "driverpc":
         return ("miami_01.lev",)
-    names = list(prof.required) + list(prof.any_of)
+    names = list(prof.required) + list(prof.any_of) + list(prof.leaf_any_of)
     return tuple(n.split("/")[-1] for n in names if n.lower().endswith(".lev") or "/" in n)
 
 
@@ -289,6 +290,8 @@ def register_existing(repo_root, games_dir):
         if external:
             game["external_path"] = external
         save_game(games_dir, game)
+        if not external:
+            game = flatten_game_wrapper(games_dir, game)
         recorded.append(game)
     return recorded
 

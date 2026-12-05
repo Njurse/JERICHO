@@ -2708,13 +2708,10 @@ void PrintCommandLineArguments(void);	/* defined further down */
  * arguments up front, print the list to the terminal and quit. */
 #include <stdio.h>
 #include <stdlib.h>
-/* ---- JERICHO: game-setup wizard hooks --------------------------------------
- * The wizard (SETUP_JERICHO.bat/.sh at the package root, tools/jericho_setup)
- * extracts the player's Driver discs or folders into GAMES/ and links DRIVER/,
- * DRIVER2/, EURO43/ to them. The game offers it (a) when no game files are
- * found and (b) when game data still sits in the old, hand-copied layout. Both
- * are plain SDL message boxes with ordinary file checks: they run before the
- * engine has loaded anything, and they only ever START the wizard and exit. */
+/* ---- JERICHO: find the Driver 2 data folder ---------------------------------
+ * The engine fonts live under gDataFolder (DRIVER2\). After setup, that folder
+ * may be a junction to GAMES/DRIVER2, or one wrapper folder too deep
+ * (GAMES/DRIVER2/DRIVER2). Try those before the engine reports the data missing. */
 static int JerFileOk(const char* path)
 {
 	FILE* f = fopen(path, "rb");
@@ -2725,102 +2722,38 @@ static int JerFileOk(const char* path)
 	return 1;
 }
 
-#if defined(_WIN32)
-#define JER_SETUP_SCRIPT "SETUP_JERICHO.bat"
-#else
-#define JER_SETUP_SCRIPT "SETUP_JERICHO.sh"
-#endif
-
-static void JerRunSetupWizard(void)
+static int JerFontsAt(const char* prefix)
 {
-#if defined(_WIN32)
-	system("start \"\" \"" JER_SETUP_SCRIPT "\"");
-#else
-	system("sh ./" JER_SETUP_SCRIPT " >/dev/null 2>&1 &");
-#endif
+	char a[160], b[160];
+
+	snprintf(a, sizeof(a), "%sDATA\\FEFONT.BNK", prefix);
+	snprintf(b, sizeof(b), "%sGFX\\FONT2.FNT", prefix);
+	return JerFileOk(a) && JerFileOk(b);
 }
 
-/* 1 = first button (run the wizard), 2 = second (not now), 3 = third (never) */
-static int JerSetupAsk(const char* title, const char* msg, const char* yes, const char* no, const char* never)
+static int JerGameFilesPresent(void)
 {
-	SDL_MessageBoxButtonData b[3];
-	SDL_MessageBoxData d;
-	int n = 0, id = 2;
+	static const char* const kTry[] = {
+		"DRIVER2\\",
+		"GAMES\\DRIVER2\\",
+		"GAMES\\DRIVER2\\DRIVER2\\",
+		"DRIVER2\\DRIVER2\\",
+		"",
+	};
+	int i;
 
-	memset(b, 0, sizeof(b));
-	b[n].flags = SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT; b[n].buttonid = 1; b[n].text = yes; n++;
-	b[n].flags = SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT; b[n].buttonid = 2; b[n].text = no; n++;
-	if (never != NULL)
+	if (JerFontsAt(gDataFolder))
+		return 1;
+	for (i = 0; i < (int)(sizeof(kTry) / sizeof(kTry[0])); i++)
 	{
-		b[n].flags = 0; b[n].buttonid = 3; b[n].text = never; n++;
+		if (JerFontsAt(kTry[i]))
+		{
+			if (strlen(kTry[i]) < sizeof(gDataFolder))
+				strcpy(gDataFolder, kTry[i]);
+			return 1;
+		}
 	}
-	memset(&d, 0, sizeof(d));
-	d.flags = SDL_MESSAGEBOX_INFORMATION;
-	d.title = title;
-	d.message = msg;
-	d.numbuttons = n;
-	d.buttons = b;
-	if (SDL_ShowMessageBox(&d, &id) < 0)
-		return 2;
-	return id;
-}
-
-/* Not set up (no game files where the game looks): explain the 0.14.2 GAMES/
- * layout and offer the wizard. Shown with or without the wizard script; without
- * it the box only explains. 1 = the wizard was started (exit now). */
-static int JerNotSetUpScreen(const char* folder)
-{
-	(void)folder;
-	char str[240];
-	int haveWizard = JerFileOk(JER_SETUP_SCRIPT);
-
-	snprintf(str, sizeof(str),
-		"JERICHO 0.14.2 stores game files in a GAMES/ folder.\n\n"
-		"Run setup (%s), or move your existing game data into GAMES/ and run setup once.",
-		JER_SETUP_SCRIPT);
-	if (!haveWizard)
-	{
-		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "JERICHO is not set up", str, NULL);
-		return 0;
-	}
-	if (JerSetupAsk("JERICHO is not set up", str, "Run setup", "Close", NULL) != 1)
-		return 0;
-	JerRunSetupWizard();
-	return 1;
-}
-
-/* Game data in the old hand-copied layout (DRIVER2/LEVELS and no GAMES/DRIVER2):
- * recommend migrating. 1 = the wizard was started (exit now). Asked on a normal
- * launch only; "Don't remind me" leaves JERICHO/CONFIG/setup_migrate.declined. */
-static int JerMigratePrompt(void)
-{
-	static const char* kDecl = "JERICHO/CONFIG/setup_migrate.declined";
-	int legacy2 = JerFileOk("DRIVER2/LEVELS/HAVANA.LEV") && !JerFileOk("GAMES/DRIVER2/game.json");
-	int legacy1 = JerFileOk("DRIVER/LEVELS/MIAMI.LEV") && !JerFileOk("GAMES/DRIVER/game.json");
-	int ans;
-
-	if (!(legacy1 || legacy2) || !JerFileOk(JER_SETUP_SCRIPT) || JerFileOk(kDecl))
-		return 0;
-	ans = JerSetupAsk("JERICHO",
-		"Your game files are in the old layout.\n\n"
-		"Version 0.14.2 changes how game files are stored: each game now lives in its own folder under GAMES/.\n\n"
-		"Run the setup wizard to migrate them to the new GAMES folder structure. "
-		"The new version needs it, and the wizard keeps your files safe (it checks every copy).\n\n"
-		"If you installed JERICHO inside an existing REDRIVER2 install, it is recommended to download JERICHO "
-		"fresh and put it in a new folder.",
-		"Run setup wizard", "Later", "Don't remind me");
-	if (ans == 3)
-	{
-		FILE* f = fopen(kDecl, "wb");
-
-		if (f != NULL)
-			fclose(f);
-		return 0;
-	}
-	if (ans != 1)
-		return 0;
-	JerRunSetupWizard();
-	return 1;
+	return 0;
 }
 
 static int JerichoEarlyHelp(int argc, char** argv)
@@ -3051,19 +2984,16 @@ int redriver2_main(int argc, char** argv)
 #endif
 
 #if !defined(PSX) && !defined(__EMSCRIPTEN__)
-	// verify installation
-	if (!FileExists("DATA\\FEFONT.BNK") || !FileExists("GFX\\FONT2.FNT"))
+	// verify installation: engine fonts under gDataFolder, or the GAMES/DRIVER2
+	// copies (including one extra wrapper folder from a nested ISO extract).
+	if (!JerGameFilesPresent())
 	{
 		char str[320];
 		sprintf(str, "Cannot initialize REDRIVER2\n\nGame files not found by folder '%s'\n", gDataFolder);
 		printError("%s", str);
-		JerNotSetUpScreen(gDataFolder);	// JERICHO: explain the GAMES/ layout; may start the setup wizard
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ERROR!", str, NULL);
 		return -1;
 	}
-
-	// JERICHO: game data in the old hand-copied layout -> recommend the wizard
-	if (argc <= 1 && JerMigratePrompt())
-		return -1;
 
 	// init language
 	if (!InitStringMng())
