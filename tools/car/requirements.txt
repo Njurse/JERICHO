@@ -1,0 +1,7 @@
+# Python packages the bake tools actually import.
+# Built from tools under JERICHO/MODS/bake/tools (car, common, ped, sdk):
+#   Pillow  - texture/palette work (fourbpp, pages, portraits, JMPPED images, SDK icons)
+#   numpy   - PC car colour/paint (pc_bank, pc_colour, pc_paint), eval, ped preview
+# Preview windows also import pygame / PyOpenGL; a bake does not need those.
+Pillow
+numpy

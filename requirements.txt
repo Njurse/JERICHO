@@ -1,0 +1,6 @@
+# Python packages the setup wizard and the bake entry points install.
+# SETUP_JERICHO and BAKE_D1_CARS / BAKE_SDK run: python -m pip install -r <this file>
+# See tools/car/requirements.txt for the bake-only list (Pillow, numpy).
+customtkinter
+Pillow
+numpy

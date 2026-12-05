@@ -544,9 +544,16 @@ jobs:
             Copy-Item "docs/CUSTOM_FRONTEND.md" "$bin/docs/" -Force
             # The game-setup wizard at the package root (the game offers to run it
             # when no game data is found): launcher, python package, pictures.
-            Copy-Item "SETUP_JERICHO.bat","SETUP_JERICHO.sh","jericho_setup.py" "$bin/" -Force
+            Copy-Item "SETUP_JERICHO.bat","SETUP_JERICHO.sh","jericho_setup.py","requirements.txt" "$bin/" -Force
             New-Item -ItemType Directory -Force -Path "$bin/tools/jericho_setup" | Out-Null
             Copy-Item "tools/jericho_setup/*.py" "$bin/tools/jericho_setup/" -Force
+            if (Test-Path "tools/car/requirements.txt") {
+                New-Item -ItemType Directory -Force -Path "$bin/tools/car" | Out-Null
+                Copy-Item "tools/car/requirements.txt" "$bin/tools/car/" -Force
+                if (Test-Path "$bin/JERICHO/MODS/bake/tools/car") {
+                    Copy-Item "tools/car/requirements.txt" "$bin/JERICHO/MODS/bake/tools/car/" -Force
+                }
+            }
             New-Item -ItemType Directory -Force -Path "$bin/JERICHO/CORE/wizard" | Out-Null
             Copy-Item "JERICHO/CORE/wizard/*" "$bin/JERICHO/CORE/wizard/" -Recurse -Force
             Remove-Item "$bin/JERICHO/CORE/wizard/originals" -Recurse -Force -ErrorAction SilentlyContinue
@@ -849,10 +856,17 @@ jobs:
             chmod +x "$d/BAKE_D1_CARS.sh"
             # The game-setup wizard at the package root (the game offers to run it
             # when no game data is found): launcher, python package, pictures.
-            cp SETUP_JERICHO.bat SETUP_JERICHO.sh jericho_setup.py "$d/"
+            cp SETUP_JERICHO.bat SETUP_JERICHO.sh jericho_setup.py requirements.txt "$d/"
             chmod +x "$d/SETUP_JERICHO.sh"
             mkdir -p "$d/tools/jericho_setup" "$d/JERICHO/CORE/wizard"
             cp tools/jericho_setup/*.py "$d/tools/jericho_setup/"
+            if [ -f tools/car/requirements.txt ]; then
+              mkdir -p "$d/tools/car"
+              cp tools/car/requirements.txt "$d/tools/car/"
+              if [ -d "$d/JERICHO/MODS/bake/tools/car" ]; then
+                cp tools/car/requirements.txt "$d/JERICHO/MODS/bake/tools/car/"
+              fi
+            fi
             cp -R JERICHO/CORE/wizard/. "$d/JERICHO/CORE/wizard/"
             rm -rf "$d/JERICHO/CORE/wizard/originals"
             # The updater, both spellings, same reasoning as the bake scripts above.

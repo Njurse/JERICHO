@@ -6,9 +6,20 @@ rem Offer a JERICHO update first (via update_jericho --check / the existing
 rem downloader). A failed or offline check is a one-line note, never a stop.
 if exist "%~dp0update_jericho.bat" call :offer_update
 
-where python >nul 2>nul && (python jericho_setup.py %* & goto :end)
-where py >nul 2>nul && (py -3 jericho_setup.py %* & goto :end)
-echo Python 3 was not found. Install it from python.org (tick "Add Python to PATH"), then run this again.
+set "PY="
+where python >nul 2>nul && set "PY=python"
+if not defined PY where py >nul 2>nul && set "PY=py -3"
+if not defined PY (
+	echo Python 3 was not found. Install it from python.org (tick "Add Python to PATH"), then run this again.
+	goto :end
+)
+
+rem Install requirements.txt for this Python (idempotent; already-satisfied is a no-op).
+rem A failed or offline install is a note, not a stop: the window can still fall back
+rem to the text prompt.
+if exist "%~dp0tools\jericho_setup\reqs.py" %PY% "%~dp0tools\jericho_setup\reqs.py"
+
+%PY% jericho_setup.py %*
 :end
 pause
 exit /b 0

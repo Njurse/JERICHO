@@ -29,7 +29,7 @@
 #  Re-run it after updating JERICHO if the game says D1CARS is out of date
 #  (bakes from before v0.10.9 lack the D1 wheels and sounds). Re-running is safe.
 #
-#  NEEDS: Python 3 on PATH (Pillow is installed automatically if it is
+#  NEEDS: Python 3 on PATH (requirements.txt is installed automatically if it is
 #  missing); your Driver 2 data in DRIVER2/ (the wheel geometry and ride
 #  height are derived from Driver 2's own car files, not guessed).
 # ============================================================================
@@ -177,12 +177,18 @@ if ! "$PY" -c "import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)" >/dev
 		"install Python 3 and make sure \"python3\" runs it, then run this again."
 fi
 
-# Python packages: Pillow is imported lazily while a texture crop with more
-# than sixteen colours is quantised, so check it up front and install it for
-# the player instead of failing halfway through a bake. The helper ships with
-# the tools; a package without it still gets Pillow from the inline check.
+# Python packages: install every requirements.txt (Pillow, numpy, ...) for
+# this Python, then the bake's require_deps.py (or the inline Pillow check)
+# as a fallback. A stamp of the file hash makes a rerun a no-op; an already-
+# satisfied environment is not failed if pip is offline.
+REQS="$HERE/tools/jericho_setup/reqs.py"
 DEPS="$T/../require_deps.py"
 echo "[deps] checking the Python packages the bake needs ..."
+if [ -f "$REQS" ]; then
+	"$PY" "$REQS" || fail "could not set up the Python packages in requirements.txt." \
+		"no internet connection, pip is missing, or you are not allowed to install packages." \
+		"connect to the internet and run this again, or install it by hand: \"$PY\" -m pip install --user --disable-pip-version-check -r requirements.txt"
+fi
 if [ -f "$DEPS" ]; then
 	"$PY" "$DEPS" || fail "could not set up the Python packages the bake needs (Pillow)." \
 		"no internet connection, pip is missing, or you are not allowed to install packages." \

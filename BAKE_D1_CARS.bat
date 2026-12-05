@@ -25,8 +25,8 @@ rem
 rem  Re-run it after updating JERICHO if the game says D1CARS is out of date
 rem  (bakes from before v0.10.9 lack the D1 wheels and sounds). Re-running is safe.
 rem
-rem  NEEDS: Python 3 on PATH (Pillow is installed automatically if it is
-rem  missing); your Driver 2 data in DRIVER2\ (the wheel geometry and ride
+rem  NEEDS: Python 3 on PATH (requirements.txt is installed automatically if
+rem  packages are missing); your Driver 2 data in DRIVER2\ (the wheel geometry and ride
 rem  height are derived from Driver 2's own car files, not guessed).
 rem ============================================================================
 setlocal
@@ -95,15 +95,19 @@ if errorlevel 1 (
 	goto :fail
 )
 
-rem Python packages: Pillow is imported lazily while a texture crop with more
-rem than sixteen colours is quantised, so check it up front and install it for
-rem the player instead of failing halfway through a bake. The helper ships with
-rem the tools; a package without it still gets Pillow from the inline check.
+rem Python packages: install every requirements.txt (Pillow, numpy, ...) for
+rem this Python, then the bake's require_deps.py (or the inline Pillow check)
+rem as a fallback. A stamp of the file hash makes a rerun a no-op; an already-
+rem satisfied environment is not failed if pip is offline.
+set "REQS=%~dp0tools\jericho_setup\reqs.py"
 set "DEPS=%T%\..\require_deps.py"
 echo [deps] checking the Python packages the bake needs ...
-set "STEP=setting up the Python package Pillow"
+set "STEP=setting up the Python packages in requirements.txt"
 set "CAUSE=no internet connection, pip is missing, or you are not allowed to install packages."
-set "TODO=connect to the internet and run this again, or install it by hand: open a Command Prompt and type  python -m pip install --user Pillow"
+set "TODO=connect to the internet and run this again, or install it by hand: open a Command Prompt and type  python -m pip install --user --disable-pip-version-check -r requirements.txt"
+if exist "%REQS%" (
+	%PY% "%REQS%" || goto :fail
+)
 if exist "%DEPS%" (
 	%PY% "%DEPS%" || goto :fail
 ) else (

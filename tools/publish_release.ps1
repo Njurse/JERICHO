@@ -300,12 +300,31 @@ function New-Package {
         # The game-setup wizard: launcher, python package and its pictures, at the
         # package root so a player can double-click SETUP_JERICHO.bat. The game offers
         # to run it when no game data is found (main.c).
-        foreach ($wz in 'SETUP_JERICHO.bat', 'SETUP_JERICHO.sh', 'jericho_setup.py') {
+        foreach ($wz in 'SETUP_JERICHO.bat', 'SETUP_JERICHO.sh', 'jericho_setup.py', 'requirements.txt') {
             Copy-Item (Join-Path $RepoRoot $wz) $stage -Force
         }
         $wzPkg = Join-Path $stage 'tools\jericho_setup'
         New-Item -ItemType Directory -Force -Path $wzPkg | Out-Null
         Copy-Item (Join-Path $RepoRoot 'tools\jericho_setup\*.py') $wzPkg -Force
+        # Bake tools requirements (Pillow, numpy), at tools/car and beside the bake scripts.
+        $carReq = Join-Path $RepoRoot 'tools\car\requirements.txt'
+        if (Test-Path $carReq) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $stage 'tools\car') | Out-Null
+            Copy-Item $carReq (Join-Path $stage 'tools\car\requirements.txt') -Force
+            $bakeCar = Join-Path $stage 'JERICHO\MODS\bake\tools\car'
+            if (Test-Path $bakeCar) {
+                Copy-Item $carReq (Join-Path $bakeCar 'requirements.txt') -Force
+            }
+        }
+        # If the bake checkout has its own requirements.txt, those win for that path.
+        foreach ($extra in 'tools/requirements.txt', 'tools/car/requirements.txt') {
+            $src = Join-Path $d1repo $extra
+            if (Test-Path $src) {
+                $dst = Join-Path $d1dst ($extra -replace '^tools/', '')
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+                Copy-Item $src $dst -Force
+            }
+        }
         $wzArt = Join-Path $stage 'JERICHO\CORE\wizard'
         New-Item -ItemType Directory -Force -Path $wzArt | Out-Null
         Copy-Item (Join-Path $RepoRoot 'JERICHO\CORE\wizard\*') $wzArt -Recurse -Force

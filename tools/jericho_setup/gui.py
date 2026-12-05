@@ -6,8 +6,8 @@ white headings in a condensed uppercase face, cinematic panels.
 
 Pictures come from JERICHO/CORE/wizard/ (logo.png, panels/splash_panel.png,
 panels/side_panel.png, boxart/<game>.png); overwrite a file to replace it, and a
-missing one falls back to plain text. CustomTkinter is installed on first run
-(like Pillow for the bake); if that is impossible the text prompt takes over.
+missing one falls back to plain text. requirements.txt (customtkinter, Pillow, numpy) is installed on first run;
+if customtkinter cannot be imported the text prompt takes over.
 """
 
 import glob
@@ -633,6 +633,8 @@ def make_app(repo_root, games_dir):
 
 
 def run(games_dir=None, repo_root=None):
+    from .reqs import ensure as ensure_reqs
+    ensure_reqs()
     if not ensure_customtkinter():
         raise ImportError("customtkinter")
     repo = repo_root or find_repo_root()

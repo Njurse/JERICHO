@@ -23,7 +23,7 @@ converting game formats (the bake and mods still do that); network access.
 
 | Question | Decision | Why |
 |---|---|---|
-| Language | **Python 3 standard library only** for the core | The bake tooling is already Python; `BAKE_D1_CARS` already finds Python and installs Pillow. No new toolchain. Works on 3.8+ (the dev VM is 3.10). |
+| Language | **Python 3 standard library only** for the core | The bake tooling is already Python; `SETUP_JERICHO` and `BAKE_D1_CARS` find Python and install `requirements.txt` (customtkinter, Pillow, numpy). No new toolchain. Works on 3.8+ (the dev VM is 3.10). |
 | GUI toolkit | **CustomTkinter** (tkinter underneath), a thin layer over the same core | Modern dark, rounded widgets and automatic DPI scaling for one small pip package, installed on first run the way the bake installs Pillow; it needs Pillow, which the bake already requires. Plain tkinter looked dated; PySide6/Qt is a ~200 MB download; Electron/.NET is a second toolchain; an in-game menu cannot extract before the game has data. |
 | CLI parity | Every GUI action is a CLI subcommand; the GUI shows the equivalent command | One code path, scriptable, testable without a display. |
 | Disc reading | Own ISO 9660 reader (about 200 lines) | PS1 discs are plain ISO 9660, so no 7-Zip/xorriso dependency. Reads 2048 (`.iso`), 2352 (`.bin`) and 2336 sectors, and cue sheets with several tracks. |
@@ -168,8 +168,8 @@ file; a missing one falls back to plain text:
 * **Details** pane (hidden until asked, or until something fails) lists every action
   with its command-line equivalent. Progress bar and Cancel at the bottom; work runs
   on a background thread and Cancel keeps nothing half-written.
-* Pillow shows JPG/WebP pictures; the window runs the bake's `require_deps.py` once to
-  install it. Without Pillow only PNG/GIF pictures show.
+* Pillow shows JPG/WebP pictures. The launcher and the window install `requirements.txt`
+  (customtkinter, Pillow, numpy) once; a rerun is a no-op. Without Pillow only PNG/GIF pictures show.
 * No tkinter or customtkinter (install fails): a one-line explanation, then the same job in
   the text prompt (`--text` forces it).
 * Layout fits any window: game cards sit in a scrolling list, and the window is sized to the

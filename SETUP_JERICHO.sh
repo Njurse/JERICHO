@@ -17,8 +17,19 @@ if [ -f ./update_jericho.sh ]; then
 	fi
 fi
 
+PY=
 for cand in python3 python; do
-	if command -v "$cand" >/dev/null 2>&1; then exec "$cand" jericho_setup.py "$@"; fi
+	if command -v "$cand" >/dev/null 2>&1; then PY=$cand; break; fi
 done
-echo "Python 3 was not found. Install it (python.org, or: sudo apt install python3), then run this again."
-exit 1
+if [ -z "$PY" ]; then
+	echo "Python 3 was not found. Install it (python.org, or: sudo apt install python3), then run this again."
+	exit 1
+fi
+
+# Install requirements.txt for this Python (idempotent; already-satisfied is a no-op).
+# A failed or offline install is a note, not a stop: the text prompt can still run.
+if [ -f ./tools/jericho_setup/reqs.py ]; then
+	"$PY" ./tools/jericho_setup/reqs.py || true
+fi
+
+exec "$PY" jericho_setup.py "$@"
