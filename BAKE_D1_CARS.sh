@@ -95,7 +95,8 @@ BETA=0
 BAKE_VERSION=14
 
 # JERICHO/CONFIG/rebake.result tells the game how this run ended (ok, failed,
-# skipped-no-driver1), so a failed bake is not asked about again on relaunch.
+# skipped-no-driver1), so a failed bake is not asked about again on relaunch
+# (a failed bake started from the game asks Retry or Skip: see ask_retry).
 write_result() {
 	mkdir -p "$HERE/JERICHO/CONFIG" 2>/dev/null || true
 	printf 'result=%s\nversion=%s\n' "$1" "$BAKE_VERSION" > "$HERE/JERICHO/CONFIG/rebake.result" 2>/dev/null || true
@@ -112,8 +113,36 @@ fail() {
 	echo "  Nothing was changed in a way you cannot re-run. Fix the problem above and"
 	echo "  run this again. If you ask for help, include everything printed above."
 	write_result failed
-	reopen_game
+	if [ "$FROM_GAME" = 1 ]; then ask_retry; fi
 	exit 1
+}
+
+# The game started this bake and has closed. Leave the error on screen and let
+# the player choose. Retry runs the whole bake again (a fresh copy of this script,
+# which reopens the game itself when it ends). Skip reopens the game now: with
+# rebake.result=failed it does not ask again for this tooling and the Driver 1
+# cars are simply not offered (stock cars), so Skip never loops. No answer in
+# 60 seconds is Skip, and so is no terminal to answer on (stdin closed or
+# /dev/null), since read then fails at once.
+ask_retry() {
+	echo
+	echo "  [R] Retry the bake"
+	echo "  [S] Skip: start the game without the custom cars (stock cars)"
+	echo "  Skip is chosen by itself in 60 seconds. The game will not ask to bake"
+	echo "  again; use Mods - Bake or run this script when you want to try again."
+	printf '  Retry or Skip? '
+	ANSWER=""
+	read -r -t 60 ANSWER || ANSWER=""
+	echo
+	case "$ANSWER" in
+		[Rr]*)
+			if [ "$PORTRAITS_ONLY" = 1 ]; then
+				exec bash "$HERE/BAKE_D1_CARS.sh" --from-game "$GAME_EXE" --portraits-only
+			fi
+			exec bash "$HERE/BAKE_D1_CARS.sh" --from-game "$GAME_EXE"
+			;;
+	esac
+	reopen_game
 }
 
 # A tool script exited with an error. The tool already printed the real reason
@@ -305,10 +334,15 @@ pc_check() {
 	fi
 }
 
-if [ ! -f "$LEV/MIAMI.LEV" ]; then
-	if [ ! -d "$LEV" ]; then
-		echo "  No \"$LEV\" -- skipping the Driver 1 cars. Put your Driver 1 game data in"
-		echo "  DRIVER/ or GAMES/DRIVER/ (so LEVELS/MIAMI.LEV exists) and re-run to bake them."
+if [ -z "$LEV" ] || [ ! -f "$LEV/MIAMI.LEV" ]; then
+	if [ -z "$LEV" ] || [ ! -d "$LEV" ]; then
+		if [ -z "$LEV" ]; then
+			echo "  The Driver 1 path is not set (no Driver 1 game data found) -- skipping the Driver 1 cars."
+		else
+			echo "  No \"$LEV\" -- skipping the Driver 1 cars."
+		fi
+		echo "  Put your Driver 1 game data in DRIVER/ or GAMES/DRIVER/ (so LEVELS/MIAMI.LEV"
+		echo "  exists) and re-run to bake them."
 		pc_check
 		write_result skipped-no-driver1
 		reopen_game
