@@ -971,6 +971,34 @@ static void jerActivateModules(const char* rootDir)
 		}
 	}
 
+	/* Open DLL addons only now that the enable decision is made (#4): a module
+	 * modlist.ini (or -nomods) switched off never has its binary mapped, so its
+	 * DllMain and static initialisers do not run. Core modules are opened even
+	 * when listed off, because the block below force-enables them. */
+	if (!gDisableAllModules)
+	{
+		for (i = 0; i < gModuleCount; i++)
+		{
+			JER_MODULE* m = &gModules[i];
+			int wanted = m->enabled;
+			int c;
+
+			if (!m->fromLoader || m->entry != NULL)
+				continue;
+
+			for (c = 0; !wanted && c < jer_manager_core_count(); c++)
+			{
+				const char* id = jer_manager_core_id(c);
+
+				if (id != NULL && strcmp(id, m->id) == 0)
+					wanted = 1;
+			}
+
+			if (wanted)
+				jer_loader_load_binary(rootDir, m);
+		}
+	}
+
 	/* MANDATORY CORE, FIRST IN LINE. The suite is enforced in memory as well as in
 	 * modlist.ini: a release ships no modlist, and a player can hand-edit one. An
 	 * installed core module is enabled whether or not the file said so, and it goes

@@ -100,6 +100,9 @@ typedef struct JER_MODULE
 					 * log (where it used to be, and nobody reads the log). */
 	int enabledFromModlist;	/* 1 = modlist.ini decided, 0 = mod.toml default */
 	int isDllAddon;			/* mod.toml declares runtime = "dll" (loaded, not compiled in) */
+	int fromLoader;			/* found by the MODS/ scan (not the compiled-in registry): its
+					 * binary is opened by jer_loader_load_binary once the module is
+					 * known to be enabled, never during the scan (#4) */
 } JER_MODULE;
 
 /* ------------------------------------------------------------------ */
@@ -108,11 +111,16 @@ typedef struct JER_MODULE
 
 /*
  * Scan <root>/MODS and fill table (up to max entries) with every installed
- * module, loading each compiled binary and resolving its entry symbol.
- * Metadata comes from each mod.toml; missing binaries yield entry=NULL
- * (module listed but not activatable). Returns the number of modules.
+ * module. Metadata comes from each mod.toml; NO binary is opened here, so
+ * entry/handle stay NULL until jer_loader_load_binary (a disabled module's
+ * DLL is never mapped into the process). Returns the number of modules.
  */
 int jer_loader_scan(const char* rootDir, JER_MODULE* table, int max);
+
+/* Open a scanned module's <id>.dll(.so) and resolve its entry symbol. Only for
+ * modules from jer_loader_scan; call it once the module is known to run.
+ * Returns 1 when m->entry is set. */
+int jer_loader_load_binary(const char* rootDir, JER_MODULE* m);
 
 /* The `dependencies` a compiled-in (deep) module declares in its own mod.toml. The
  * generated registry cannot carry them, so without this a deep module's manifest was

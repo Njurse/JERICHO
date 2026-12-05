@@ -436,13 +436,34 @@ static void jerLoadScanEntry(const char* name, int isDir, void* user)
 	snprintf(m->version, sizeof(m->version), "?");
 	jerParseModToml(modtoml, m);
 
-	if (!jerLoadBinary(s->rootDir, m->id, &m->handle, &m->entry))
+	/* The binary is NOT opened here (#4). Loading a DLL runs its DllMain and
+	 * static initialisers, so scanning used to execute code from every module
+	 * folder, including ones modlist.ini switched off. jer_system.c opens it
+	 * with jer_loader_load_binary after the enable decision. */
+	m->fromLoader = 1;
+
+	s->count++;
+}
+
+int jer_loader_load_binary(const char* rootDir, JER_MODULE* m)
+{
+	if (m == NULL || rootDir == NULL)
+		return 0;
+
+	if (m->entry != NULL)
+		return 1;
+
+	if (!m->fromLoader || !jerValidId(m->id))
+		return 0;
+
+	if (!jerLoadBinary(rootDir, m->id, &m->handle, &m->entry))
 	{
 		m->handle = NULL;
 		m->entry = NULL;
+		return 0;
 	}
 
-	s->count++;
+	return 1;
 }
 
 int jer_loader_scan(const char* rootDir, JER_MODULE* table, int max)
