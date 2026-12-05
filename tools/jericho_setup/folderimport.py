@@ -7,7 +7,7 @@ import shutil
 
 from . import SCHEMA, __version__
 from .errors import SetupError
-from .profiles import BY_ID, PROFILES, identify, paths_under_root, profile_for_serial, release_for_serial, serial_from_system_cnf
+from .profiles import BY_ID, PROFILES, identify, paths_under_root, profile_for_serial, release_for_serial, serial_from_paths, serial_from_system_cnf
 from .store import _sha1, _rmtree, _is_link, game_dir, load_game, save_game
 
 
@@ -27,6 +27,7 @@ def import_folder(folder, games_dir, force_game=None, move=False, progress=None)
         raise SetupError("\"%s\" is not a folder." % folder, "the path has a typo or the folder was moved.",
                          "pick the folder that contains LEVELS (for example your DRIVER2 folder).")
     rels = _walk(folder)
+    all_rels = list(rels)      # before the wrapper is stripped: the boot exe may sit outside it
     prof, root = identify(rels, force_game)
     mapping = paths_under_root(rels, root) if prof else {}
     if not prof:
@@ -80,6 +81,9 @@ def import_folder(folder, games_dir, force_game=None, move=False, progress=None)
                 pass
             if serial:
                 break
+    # no SYSTEM.CNF (or an unreadable one): the boot exe's file name is the same product code
+    if not serial:
+        serial = serial_from_paths(all_rels)
     rel = release_for_serial(serial)
     game = {"schema": SCHEMA, "id": prof.id, "title": prof.title, "profile": prof.id, "audio": [], "files": files,
             "game_root": "",

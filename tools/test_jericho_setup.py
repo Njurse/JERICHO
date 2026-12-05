@@ -21,7 +21,7 @@ from jericho_setup.errors import SetupError  # noqa: E402
 from jericho_setup.folderimport import adopt_legacy, import_folder  # noqa: E402
 from jericho_setup.iniedit import get_value, set_value  # noqa: E402
 from jericho_setup.install import add_image, inspect  # noqa: E402
-from jericho_setup.profiles import D2_RELEASES, describe_release, identify, profile_for_serial, release_of, serial_from_system_cnf  # noqa: E402
+from jericho_setup.profiles import D2_RELEASES, describe_release, identify, profile_for_serial, release_of, serial_from_paths, serial_from_system_cnf  # noqa: E402
 from jericho_setup.paths import find_game, register_existing, resolve  # noqa: E402
 from jericho_setup.store import find_repo_root,  list_games, load_game, publish_game, verify_game  # noqa: E402
 
@@ -545,6 +545,17 @@ class T(unittest.TestCase):
         old = {"discs": [{"serial": "SLES-02995"}]}                                     # a game.json from before the field existed
         self.assertEqual(release_of(old)["language"], "GE")
         self.assertIsNone(release_of({"discs": [{"serial": ""}]}))
+
+    def test_folder_import_without_system_cnf_reads_the_release_from_the_boot_exe(self):
+        f = os.path.join(self.d, "d2nocnf")
+        os.makedirs(os.path.join(f, "LEVELS"))
+        open(os.path.join(f, "LEVELS", "HAVANA.LEV"), "wb").write(b"h" * 100)
+        open(os.path.join(f, "SLES_029.94"), "wb").write(b"exe")                       # French disc 1's boot file
+        open(os.path.join(f, "SLUS_999.99"), "wb").write(b"x")                          # an unknown code loses to a known one
+        g = import_folder(f, self.games)
+        self.assertEqual((g["release"]["language"], g["discs"][0]["serial"], g["discs"][0]["disc_no"]), ("FR", "SLES-02994", 1))
+        self.assertEqual(serial_from_paths(["DRIVER2/SLES_129.96;1", "LEVELS/RIO.LEV"]), "SLES-12996")
+        self.assertEqual(serial_from_paths(["LEVELS/RIO.LEV"]), "")
 
     def test_import_move_removes_readonly_source(self):
         # Disc files often arrive read-only; the move must still remove the original.

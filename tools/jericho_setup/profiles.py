@@ -160,6 +160,27 @@ def serial_from_system_cnf(data):
     return ("%s-%s%s" % (m.group(1).decode().upper(), m.group(2).decode(), m.group(3).decode())) if m else ""
 
 
+_BOOT_EXE = re.compile(r"^([A-Z]{4})_(\d{3})\.(\d{2})(?:;1)?$")
+
+
+def serial_from_paths(paths):
+    """Product code from the boot executable's FILE NAME (SLES_029.94 -> "SLES-02994"), or ''.
+
+    A PlayStation disc boots the file SYSTEM.CNF names, and that file is named after
+    the product code, so a folder copied off a disc without SYSTEM.CNF (or a
+    REDRIVER2 folder that kept the exe) still says which release it is. A code
+    this file knows wins over an unknown one."""
+    found = []
+    for p in sorted(paths):
+        m = _BOOT_EXE.match(p.replace("\\", "/").rpartition("/")[2].upper())
+        if m:
+            found.append("%s-%s%s" % m.groups())
+    for s in found:
+        if profile_for_serial(s)[0] is not None:
+            return s
+    return found[0] if found else ""
+
+
 def paths_under_root(paths, root):
     """{original: stored} with the disc's wrapper folder (DRIVER/, DRIVER2/) removed.
 
