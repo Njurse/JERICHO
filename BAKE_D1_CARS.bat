@@ -65,7 +65,8 @@ rem BAKE_VERSION: bump when the bake gains something the game reads (history at 
 rem version check below). The game reads the first BAKE_VERSION= in this file.
 set "BAKE_VERSION=14"
 rem JERICHO\CONFIG\rebake.result tells the game how this run ended (ok, failed,
-rem skipped-no-driver1), so a failed bake is not asked about again on relaunch.
+rem skipped-no-driver1), so a failed bake is not asked about again on relaunch
+rem (a failed bake started from the game asks Retry or Skip: see :ask_retry).
 set "RESULT=ok"
 set "STEP=a step of the bake - the lines just above this say which one"
 set "CAUSE=a game file the bake needs is missing or damaged or is not the retail version, or a file in JERICHO\MODS\carhacks\D1CARS is locked or read-only."
@@ -446,17 +447,27 @@ echo   Nothing was changed in a way you cannot re-run. Fix the problem above and
 echo   run this again. If you ask for help, include everything printed above.
 set "RESULT=failed"
 call :write_result
-if "%FROM_GAME%"=="1" (
-	rem Leave the error on screen: the game reopens after this and will not ask
-	rem again until the bake tooling changes (rebake.result says it failed).
-	echo.
-	echo   The game reopens in 30 seconds ^(any key now^). It will not ask to bake
-	echo   again; fix the error above, then use Mods - Bake or run this script.
-	timeout /t 30 >nul
-	goto :reopen
-)
+if "%FROM_GAME%"=="1" goto :ask_retry
 pause
 exit /b 1
+
+rem The game started this bake and has closed. Leave the error on screen and let
+rem the player choose. Retry runs the whole bake again (a fresh copy of this script,
+rem which reopens the game itself when it ends). Skip reopens the game now: with
+rem rebake.result=failed it does not ask again for this tooling and the Driver 1
+rem cars are simply not offered (stock cars), so Skip never loops. No answer in
+rem 60 seconds is Skip, as the old 30 second wait was.
+:ask_retry
+echo.
+echo   [R] Retry the bake
+echo   [S] Skip: start the game without the custom cars ^(stock cars^)
+echo   Skip is chosen by itself in 60 seconds. The game will not ask to bake
+echo   again; use Mods - Bake or run this script when you want to try again.
+choice /c RS /n /t 60 /d S /m "  Retry or Skip? "
+if errorlevel 2 goto :reopen
+if "%PORTRAITS_ONLY%"=="1" call "%~f0" --from-game "%GAME_EXE%" --portraits-only
+if not "%PORTRAITS_ONLY%"=="1" call "%~f0" --from-game "%GAME_EXE%"
+exit /b
 
 rem Fallback when require_deps.py is not in this package: the same Pillow check
 rem and install (--user first, plain for a virtual environment), done inline.

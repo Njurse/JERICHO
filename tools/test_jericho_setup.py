@@ -5,6 +5,7 @@
 import hashlib
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -591,6 +592,26 @@ class T(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(r["LEV"], "MIAMI.LEV")))
         self.assertTrue(os.path.isfile(os.path.join(r["EURO43LEV"], "BETAMIAMI.LEV")))
 
+
+
+    @unittest.skipUnless(sys.platform == "win32", "BAKE_D1_CARS.bat is the Windows script")
+    def test_failed_game_bake_asks_retry_or_skip(self):
+        """A bake the game started that fails asks Retry or Skip: R reruns it, S
+        ends it (the game would reopen) and leaves rebake.result=failed so the game
+        does not ask again."""
+        repo = self._repo()
+        bat = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BAKE_D1_CARS.bat")
+        shutil.copy(bat, repo)      # no bake tools beside it: the bake always fails
+
+        def run(answers):
+            r = subprocess.run(["cmd", "/c", "BAKE_D1_CARS.bat", "--from-game", os.path.join(repo, "none.exe")], cwd=repo,
+                               input=answers, capture_output=True, text=True, timeout=60)
+            return r.returncode, r.stdout.count("BAKE_D1_CARS: FAILED")
+
+        self.assertEqual(run("S\n"), (0, 1))           # Skip: one failure, then the game reopens
+        self.assertEqual(run("R\nS\n"), (0, 2))       # Retry reran the bake, then Skip
+        with open(os.path.join(repo, "JERICHO", "CONFIG", "rebake.result")) as f:
+            self.assertIn("result=failed", f.read())
 
 
 if __name__ == "__main__":
