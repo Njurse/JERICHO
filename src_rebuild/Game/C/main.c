@@ -8,6 +8,13 @@
 #include "jer_texture.h"	// JERICHO-HOOK: custom texture injection (reload/free)
 #include "jer_car_palette.h"	// JERICHO-HOOK: per-instance car colour (inert table)
 #include "jer_joinmods.h"	// JERICHO-HOOK: a refused join's addon offer (-joinmods relaunch)
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include "JERICHO/src/jer_host.h"	// JERICHO: exe path and SETUP_JERICHO.bat/.sh for the missing-data box
+#ifdef __cplusplus
+}
+#endif
 #include "handling_probe.h"	// JERICHO: "my car is way too fast" measurement (env-gated, inert)
 #include <string.h>		// JERICHO-HOOK: strstr() for the log bridge
 
@@ -2731,6 +2738,28 @@ static int JerFontsAt(const char* prefix)
 	return JerFileOk(a) && JerFileOk(b);
 }
 
+/* The folder the missing-data box tells the player to use: the exe directory
+ * plus GAMES\DRIVER2, which JerGameFilesPresent checks after gDataFolder.
+ * Separators stay in the engine style; the caller runs FS_FixPathSlashes. */
+static int JerExpectedDataFolder(char* out, int max)
+{
+	char exe[512];
+	char* slash;
+
+	if (out == NULL || max <= 0)
+		return 0;
+	if (!jer_host_exe_path(exe, (int)sizeof(exe)))
+		return 0;
+	slash = strrchr(exe, '\\');
+	if (slash == NULL)
+		slash = strrchr(exe, '/');
+	if (slash == NULL)
+		return 0;
+	*slash = 0;
+	snprintf(out, (size_t)max, "%s\\GAMES\\DRIVER2", exe);
+	return 1;
+}
+
 static int JerGameFilesPresent(void)
 {
 	static const char* const kTry[] = {
@@ -2988,8 +3017,17 @@ int redriver2_main(int argc, char** argv)
 	// copies (including one extra wrapper folder from a nested ISO extract).
 	if (!JerGameFilesPresent())
 	{
-		char str[320];
-		sprintf(str, "Cannot initialize REDRIVER2\n\nGame files not found by folder '%s'\n", gDataFolder);
+		char str[1024];
+		char folder[512];
+
+		if (!JerExpectedDataFolder(folder, (int)sizeof(folder)))
+			snprintf(folder, sizeof(folder), "GAMES\\DRIVER2");
+		FS_FixPathSlashes(folder);
+		snprintf(str, sizeof(str),
+			"Driver 2 game files were not found.\n"
+			"Run SETUP_JERICHO.%s to import your Driver 2 discs, or place your Driver 2 game files in:\n"
+			"%s",
+			jer_host_script_ext(), folder);
 		printError("%s", str);
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ERROR!", str, NULL);
 		return -1;
