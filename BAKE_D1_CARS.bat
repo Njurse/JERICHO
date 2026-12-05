@@ -61,11 +61,14 @@ rem read-only, or the install path is non-ASCII.
 set "OUT=JERICHO\MODS\carhacks\D1CARS"
 set "CITIES=MIAMI,FRISCO,LA,NEWYORK,NEWCASTLE,IVIEW,TRAIN"
 set "BETA=0"
+set "VOICES="
+set "SBK="
 rem BAKE_VERSION: bump when the bake gains something the game reads (history at the
 rem version check below). The game reads the first BAKE_VERSION= in this file.
 set "BAKE_VERSION=14"
 rem JERICHO\CONFIG\rebake.result tells the game how this run ended (ok, failed,
-rem skipped-no-driver1), so a failed bake is not asked about again on relaunch.
+rem skipped-no-driver1), so a failed bake is not asked about again on relaunch
+rem (a failed bake started from the game asks Retry or Skip: see :ask_retry).
 set "RESULT=ok"
 set "STEP=a step of the bake - the lines just above this say which one"
 set "CAUSE=a game file the bake needs is missing or damaged or is not the retail version, or a file in JERICHO\MODS\carhacks\D1CARS is locked or read-only."
@@ -271,6 +274,9 @@ if "%BETA%"=="1" (
 	echo.
 )
 if "%BETA%"=="1" set "CITIES=%CITIES%,BETAMIAMI"
+rem Tell the bake tools where Beta Miami's level really is: GAMES\DRIVER\DRIVER\LEVELS and
+rem GAMES\EURO43\LEVELS are not "..\..\EURO43\LEVELS" of each other. (They also search for it.)
+if "%BETA%"=="1" if defined EURO43LEV set "JERICHO_EURO43_LEVELS=%EURO43LEV%"
 
 dir /b "%LEV%\*.LEV" >nul 2>nul
 if errorlevel 1 (
@@ -332,7 +338,7 @@ for %%C in (MIAMI FRISCO LA NEWYORK NEWCASTLE IVIEW TRAIN) do (
 )
 if "%BETA%"=="1" (
 	set "STEP=[2/5] baking Beta Miami"
-	set "CAUSE=EURO43\LEVELS\MIAMI.LEV is damaged or is not the Euro Demo 43 file."
+	set "CAUSE=the Euro Demo 43 MIAMI.LEV was not found where the line above names it, or it is damaged or is not the Euro Demo 43 file."
 	set "TODO=re-copy EURO43\LEVELS, or delete the EURO43 folder to skip Beta Miami."
 	%PY% "%T%\bake.py" --pool "%T%\out\pool.json" --levels "%LEV%" --city BETAMIAMI --out "%OUT%" || goto :fail
 )
@@ -352,21 +358,30 @@ echo [4/5] adding the car sounds ...
 set "STEP=[4/5] adding the car sounds"
 set "CAUSE=DRIVER\SOUND\VOICES.BLK or EURO43\SOUND\SOUND.SBK is damaged or is not the retail file."
 set "TODO=re-copy DRIVER\SOUND from your Driver 1 disc, or remove VOICES.BLK to bake without Driver 1 sounds."
-if exist "DRIVER\SOUND\VOICES.BLK" (
+rem VOICES and SBK come from tools\resolve_game_paths.py (the SOUND folder beside the LEVELS
+rem folder it found, at any nesting). Without it, look beside the LEVELS folder and then in
+rem the old root DRIVER\ and EURO43\ folders. Never assume DRIVER\SOUND under this folder.
+if not defined VOICES if exist "%LEV%\..\SOUND\VOICES.BLK" set "VOICES=%LEV%\..\SOUND\VOICES.BLK"
+if not defined VOICES if exist "DRIVER\SOUND\VOICES.BLK" set "VOICES=DRIVER\SOUND\VOICES.BLK"
+if not defined SBK if defined EURO43LEV if exist "%EURO43LEV%\..\SOUND\SOUND.SBK" set "SBK=%EURO43LEV%\..\SOUND\SOUND.SBK"
+if not defined SBK if exist "EURO43\SOUND\SOUND.SBK" set "SBK=EURO43\SOUND\SOUND.SBK"
+set "HORNS="
+if defined VOICES set "HORNS=--horns "%VOICES%""
+if defined VOICES (
 	for %%C in (MIAMI FRISCO LA NEWYORK NEWCASTLE IVIEW TRAIN) do (
-		%PY% "%T%\add_car_sounds.py" --lev "%OUT%\%%C.LEV" --voices "DRIVER\SOUND\VOICES.BLK" --city %%C || goto :fail
+		%PY% "%T%\add_car_sounds.py" --lev "%OUT%\%%C.LEV" --voices "%VOICES%" --city %%C || goto :fail
 	)
 ) else (
-	echo   ^(no DRIVER\SOUND\VOICES.BLK -- Driver 1 cars will use the host city's sounds^)
+	echo   ^(no Driver 1 VOICES.BLK found beside "%LEV%" or in DRIVER\SOUND -- Driver 1 cars will use the host city's sounds^)
 )
 
 if "%BETA%"=="1" (
-	if exist "EURO43\SOUND\SOUND.SBK" (
-		%PY% "%T%\add_car_sounds.py" --lev "%OUT%\BETAMIAMI.LEV" --voices "EURO43\SOUND\SOUND.SBK" --city BETAMIAMI || goto :fail
-	) else if exist "DRIVER\SOUND\VOICES.BLK" (
-		%PY% "%T%\add_car_sounds.py" --lev "%OUT%\BETAMIAMI.LEV" --voices "DRIVER\SOUND\VOICES.BLK" --city BETAMIAMI || goto :fail
+	if defined SBK (
+		%PY% "%T%\add_car_sounds.py" --lev "%OUT%\BETAMIAMI.LEV" --voices "%SBK%" %HORNS% --city BETAMIAMI || goto :fail
+	) else if defined VOICES (
+		%PY% "%T%\add_car_sounds.py" --lev "%OUT%\BETAMIAMI.LEV" --voices "%VOICES%" --city BETAMIAMI || goto :fail
 	) else (
-		echo   ^(no EURO43\SOUND\SOUND.SBK or DRIVER\SOUND\VOICES.BLK -- BETAMIAMI will use the host city's sounds^)
+		echo   ^(no Euro 43 SOUND.SBK or Driver 1 VOICES.BLK found -- BETAMIAMI will use the host city's sounds^)
 	)
 )
 
@@ -446,17 +461,27 @@ echo   Nothing was changed in a way you cannot re-run. Fix the problem above and
 echo   run this again. If you ask for help, include everything printed above.
 set "RESULT=failed"
 call :write_result
-if "%FROM_GAME%"=="1" (
-	rem Leave the error on screen: the game reopens after this and will not ask
-	rem again until the bake tooling changes (rebake.result says it failed).
-	echo.
-	echo   The game reopens in 30 seconds ^(any key now^). It will not ask to bake
-	echo   again; fix the error above, then use Mods - Bake or run this script.
-	timeout /t 30 >nul
-	goto :reopen
-)
+if "%FROM_GAME%"=="1" goto :ask_retry
 pause
 exit /b 1
+
+rem The game started this bake and has closed. Leave the error on screen and let
+rem the player choose. Retry runs the whole bake again (a fresh copy of this script,
+rem which reopens the game itself when it ends). Skip reopens the game now: with
+rem rebake.result=failed it does not ask again for this tooling and the Driver 1
+rem cars are simply not offered (stock cars), so Skip never loops. No answer in
+rem 60 seconds is Skip, as the old 30 second wait was.
+:ask_retry
+echo.
+echo   [R] Retry the bake
+echo   [S] Skip: start the game without the custom cars ^(stock cars^)
+echo   Skip is chosen by itself in 60 seconds. The game will not ask to bake
+echo   again; use Mods - Bake or run this script when you want to try again.
+choice /c RS /n /t 60 /d S /m "  Retry or Skip? "
+if errorlevel 2 goto :reopen
+if "%PORTRAITS_ONLY%"=="1" call "%~f0" --from-game "%GAME_EXE%" --portraits-only
+if not "%PORTRAITS_ONLY%"=="1" call "%~f0" --from-game "%GAME_EXE%"
+exit /b
 
 rem Fallback when require_deps.py is not in this package: the same Pillow check
 rem and install (--user first, plain for a virtual environment), done inline.
