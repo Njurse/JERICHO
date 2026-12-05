@@ -222,6 +222,81 @@ def game_root_dir(games_dir, game):
     return os.path.join(game_store_base(games_dir, game), *([p for p in rel.split("/") if p]))
 
 
+def script_cmd(script):
+    """Argv that runs a .bat or .sh, including when the path has spaces.
+
+    An unquoted `cmd /c` path is split at spaces; `call` plus list2cmdline quoting is not.
+    """
+    if sys.platform == "win32":
+        return ["cmd", "/c", "call", script]
+    return ["bash", script]
+
+
+def flatten_game_wrapper(games_dir, game):
+    """Move GAMES/<GAME>/<wrapper>/... up to GAMES/<GAME>/ when an older extract
+    kept the disc's DRIVER/ (or DRIVER2/) folder. Returns the (maybe updated) game.
+    Leaves a hand-copied external folder and a conflicting tree alone.
+    """
+    if not game or game.get("external_path"):
+        return game
+    from .paths import _looks_like  # late: paths imports this module
+    prof = BY_ID.get(game.get("profile") or game.get("id"))
+    if not prof:
+        return game
+    base = game_store_base(games_dir, game)
+    wrapper = game.get("game_root") or ""
+    if not wrapper:
+        cand = os.path.join(base, prof.folder)
+        if _looks_like(cand, prof) and not _looks_like(base, prof):
+            wrapper = prof.folder
+    if not wrapper:
+        return game
+    src = os.path.join(base, *wrapper.split("/"))
+    try:
+        if not os.path.isdir(src) or os.path.samefile(src, base):
+            return game
+    except OSError:
+        return game
+    if not _looks_like(src, prof):
+        return game
+    if _looks_like(base, prof):
+        if game.get("game_root"):
+            game["game_root"] = ""
+            save_game(games_dir, game)
+        return game
+    planned = []
+    for name in os.listdir(src):
+        s, d = os.path.join(src, name), os.path.join(base, name)
+        if not os.path.exists(d):
+            planned.append((s, d, "move"))
+        elif os.path.isfile(s) and os.path.isfile(d) and _sha1(s) == _sha1(d):
+            planned.append((s, d, "same"))
+        else:
+            return game      # a real conflict: leave the nested tree as it is
+    for s, d, how in planned:
+        if how == "move":
+            os.makedirs(os.path.dirname(d), exist_ok=True)
+            shutil.move(s, d)
+        else:
+            try:
+                os.remove(s)
+            except OSError:
+                pass
+    try:
+        os.rmdir(src)
+    except OSError:
+        pass
+    pre = wrapper.replace("\\", "/").rstrip("/") + "/"
+    files = {}
+    for rel, meta in game.get("files", {}).items():
+        key = rel[len(pre):] if rel.replace("\\", "/").upper().startswith(pre.upper()) else rel
+        files[key] = meta
+    game["files"] = files
+    game["game_root"] = ""
+    save_game(games_dir, game)
+    return game
+
+
 def _is_link(p):
     if os.path.islink(p):
         return True
@@ -261,6 +336,8 @@ def publish_game(games_dir, game, repo_root, mode="auto"):
         _enable_mod(repo_root, "pcdriver1cars")
     if not prof.legacy_dir:
         return "skipped"
+    if not game.get("external_path"):
+        game = flatten_game_wrapper(games_dir, game)
     src = game_root_dir(games_dir, game)
     dst = os.path.join(repo_root, prof.legacy_dir)
     if os.path.isdir(src) and os.path.isdir(dst):

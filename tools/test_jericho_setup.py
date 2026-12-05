@@ -114,7 +114,7 @@ def to_raw(sectors, f2=()):
 def d1_tree():
     t = {n: (n.encode() * 300) for n in ("LEVELS/MIAMI.LEV", "LEVELS/FRISCO.LEV", "LEVELS/NEWYORK.LEV", "LEVELS/LA.LEV",
                                           "SOUND/VOICES.BLK", "SOUND/BANK.VAB", "SOUND/BANK.VH")}
-    t["SYSTEM.CNF"] = b"BOOT = cdrom:\\SLUS_002.79;1\r\nTCB = 4\r\n"
+    t["SYSTEM.CNF"] = b"BOOT = cdrom:\\SLUS_008.42;1\r\nTCB = 4\r\n"
     t["MOVIES/INTRO.STR"] = os.urandom(5000)
     return t
 
@@ -180,12 +180,60 @@ class T(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.games, "DRIVER", "LEVELS", "MIAMI.LEV")))
         self.assertFalse(os.path.isdir(os.path.join(self.games, "DRIVER", "DRIVER")))
 
+    def test_driver1_serials_include_pal_and_japan(self):
+        for s in ("SLUS-00842", "SLES-01816", "SLES-01975", "SLES-01976",
+                  "SLES-01977", "SLES-01978", "SLPS-02613", "SLPS-03273"):
+            self.assertEqual(profile_for_serial(s)[0].id, "driver1", s)
+        self.assertIsNone(profile_for_serial("SLUS-00279")[0])
+
+    def test_extract_works_when_the_path_has_spaces(self):
+        folder = os.path.join(self.d, "Nuova cartella")
+        os.makedirs(folder)
+        cue, _ = write_disc(folder, d1_tree())
+        games = os.path.join(folder, "GAMES")
+        g = add_image(cue, games)
+        self.assertEqual(g["id"], "driver1")
+        self.assertTrue(os.path.isfile(os.path.join(games, "DRIVER", "LEVELS", "MIAMI.LEV")))
+
+    def test_script_cmd_runs_a_bat_in_a_folder_with_spaces(self):
+        folder = os.path.join(self.d, "Nuova cartella")
+        os.makedirs(folder)
+        bat = os.path.join(folder, "go.bat")
+        out = os.path.join(folder, "ok.txt")
+        open(bat, "w").write("@echo off\r\necho ok>ok.txt\r\n")
+        from jericho_setup.store import script_cmd
+        r = subprocess.run(script_cmd(bat), cwd=folder, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(os.path.isfile(out))
+
+    def test_flatten_existing_nested_games_folder(self):
+        from jericho_setup.store import flatten_game_wrapper, save_game
+        from jericho_setup.store import publish_game
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        nested = os.path.join(games, "DRIVER", "DRIVER", "LEVELS")
+        os.makedirs(nested)
+        for name in ("MIAMI.LEV", "FRISCO.LEV", "NEWYORK.LEV", "LA.LEV"):
+            open(os.path.join(nested, name), "wb").write(name.encode() * 20)
+        game = {"schema": 1, "id": "driver1", "title": "Driver 1", "profile": "driver1",
+                "audio": [], "game_root": "DRIVER",
+                "files": {"DRIVER/LEVELS/MIAMI.LEV": {"size": 9, "sha1": "x", "disc": 1}},
+                "discs": []}
+        save_game(games, game)
+        g = flatten_game_wrapper(games, load_game(games, "driver1"))
+        self.assertEqual(g["game_root"], "")
+        self.assertTrue(os.path.isfile(os.path.join(games, "DRIVER", "LEVELS", "MIAMI.LEV")))
+        self.assertFalse(os.path.isdir(os.path.join(games, "DRIVER", "DRIVER")))
+        self.assertIn("LEVELS/MIAMI.LEV", g["files"])
+        self.assertEqual(publish_game(games, g, repo), "link")
+        self.assertTrue(os.path.samefile(os.path.join(repo, "DRIVER"), os.path.join(games, "DRIVER")))
+
     def test_cue_bin_extract_files_audio_manifest(self):
         tree = d1_tree()
         cue, alen = write_disc(self.d, tree)
         info = inspect(cue)
         self.assertEqual(info["profile"], "driver1")
-        self.assertEqual(info["serial"], "SLUS-00279")
+        self.assertEqual(info["serial"], "SLUS-00842")
         g = add_image(cue, self.games)
         base = os.path.join(self.games, "DRIVER")
         for p, data in tree.items():

@@ -89,7 +89,10 @@ PROFILES = [
             note="the Beta Miami source", serials={"SCED-01153": 0}),
     Profile("driver1", "Driver 1", "DRIVER",
             required=["LEVELS/MIAMI.LEV", "LEVELS/FRISCO.LEV", "LEVELS/NEWYORK.LEV", "LEVELS/LA.LEV"],  # (repo)
-            serials={"SLUS-00842": 0}),
+            # SLUS-00842 NTSC-U; SLES-01816 PAL English, SLES-01975..01978 other PAL languages;
+            # SLPS-02613 Japan, SLPS-03273 Spike Library reprint. (SLUS-00279 is not a Driver disc.)
+            serials={"SLUS-00842": 0, "SLES-01816": 0, "SLES-01975": 0, "SLES-01976": 0,
+                     "SLES-01977": 0, "SLES-01978": 0, "SLPS-02613": 0, "SLPS-03273": 0}),
     Profile("driver2", "Driver 2", "DRIVER2",
             any_of=["LEVELS/HAVANA.LEV", "LEVELS/CHICAGO.LEV", "LEVELS/VEGAS.LEV", "LEVELS/RIO.LEV"],
             note="two discs; install both, they merge into one folder",

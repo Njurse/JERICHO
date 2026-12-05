@@ -26,7 +26,7 @@ from .iniedit import get_value, set_value
 from .install import add_image
 from .profiles import BY_ID, describe_release, release_of
 from .paths import register_existing
-from .store import _is_link, default_games_dir, find_repo_root, list_games, load_game, publish_game, verify_game
+from .store import _is_link, default_games_dir, find_repo_root, list_games, load_game, publish_game, script_cmd, verify_game
 
 SHOW_DRIVER_PC = True        # set False to hide the Driver (PC) card
 ORDER = ("driver2", "driver1", "driver1-euro43") + (("driverpc",) if SHOW_DRIVER_PC else ())
@@ -411,7 +411,7 @@ def make_app(repo_root, games_dir):
             self.progress.configure(mode="indeterminate")
             self.progress.start()
             self.log("> %s" % os.path.basename(script))
-            cmd = ["cmd", "/c", script] if sys.platform == "win32" else ["bash", script]
+            cmd = script_cmd(script)
             # Same user and the install folder as cwd. The bat also cds to
             # its own directory; the bake then resolves GAMES/<GAME> in
             # Python so it does not depend on a root junction or on `if exist`.
