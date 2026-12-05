@@ -15,8 +15,8 @@
       "name": "mp",
       "path": "JERICHO/MODS/mp",
       "repo": "https://github.com/Njurse/JERICHO-Mod-MP.git",
-      "ref": "59d1703da3e5cb3552251d4cea484320a4556a29",
-      "branch": "main",
+      "ref": "d6112a014e522ac0b5e34437424a48e57af976c1",
+      "branch": "0.14.4",
       "required": true,
       "release": true
     },
