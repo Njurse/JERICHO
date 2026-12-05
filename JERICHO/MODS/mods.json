@@ -42,8 +42,8 @@
       "name": "bake",
       "path": "JERICHO/MODS/bake",
       "repo": "https://github.com/Njurse/JERICHO-D1.git",
-      "ref": "2a262c3fa2f29afe7061bbf448097fc0027f9d34",
-      "branch": "main",
+      "ref": "31d1d5e8573eaed121f4487d4fa8073ec9f000b1",
+      "branch": "0.14.4",
       "required": true,
       "release": true,
       "_note": "Driver 1 bake toolkit. Its folder is excluded from the build mirror (JER_MIRROR_EXCLUDE); CI packages only its tools."
