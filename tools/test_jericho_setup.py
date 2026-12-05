@@ -752,6 +752,50 @@ class T(unittest.TestCase):
         with open(os.path.join(repo, "JERICHO", "CONFIG", "rebake.result")) as f:
             self.assertIn("result=failed", f.read())
 
+    @staticmethod
+    def _bash():
+        """A real bash for BAKE_D1_CARS.sh: Git for Windows' on Windows (System32's
+        bash.exe is WSL and would not see this temp folder), else the one on PATH."""
+        if sys.platform == "win32":
+            for p in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe"):
+                if os.path.isfile(p):
+                    return p
+            return None
+        return shutil.which("bash")
+
+    def test_failed_game_bake_sh_asks_retry_or_skip(self):
+        """BAKE_D1_CARS.sh matches the .bat: a failed bake the game started asks
+        Retry or Skip. R reruns it with the same arguments, S ends it (the game
+        would reopen), no answer on a closed or empty stdin is Skip, and
+        rebake.result stays result=failed."""
+        bash = self._bash()
+        if not bash:
+            self.skipTest("no bash for BAKE_D1_CARS.sh")
+        repo = self._repo()
+        sh = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BAKE_D1_CARS.sh")
+        shutil.copy(sh, repo)       # no bake tools beside it: the bake always fails
+
+        def run(answers):
+            r = subprocess.run([bash, "BAKE_D1_CARS.sh", "--from-game", os.path.join(repo, "none.exe")], cwd=repo,
+                               input=answers, stdin=None if answers is not None else subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=60)
+            return r.returncode, r.stdout.count("BAKE_D1_CARS: FAILED"), r.stdout
+
+        code, fails, out = run("S\n")             # Skip: one failure, then the game reopens
+        self.assertEqual((code, fails), (1, 1), out)
+        self.assertIn("Retry or Skip?", out)
+        code, fails, out = run("R\nS\n")         # Retry reran the bake, then Skip
+        self.assertEqual((code, fails), (1, 2), out)
+        code, fails, out = run(None)              # no terminal to answer on: Skip at once
+        self.assertEqual((code, fails), (1, 1), out)
+        with open(os.path.join(repo, "JERICHO", "CONFIG", "rebake.result")) as f:
+            self.assertIn("result=failed", f.read())
+
+        r = subprocess.run([bash, "BAKE_D1_CARS.sh"], cwd=repo, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=60)
+        self.assertNotIn("Retry or Skip?", r.stdout)   # a manual run just fails
+        self.assertEqual(r.returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
