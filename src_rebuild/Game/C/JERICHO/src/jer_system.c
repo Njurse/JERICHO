@@ -96,6 +96,7 @@ static int jerModuleForced(const char* id)
 }
 static JER_MODULE* gCurrentModule;	/* module whose entry is running */
 static void* gOverrideSlots[JER_OVERRIDE_SLOT_COUNT];
+static JER_MODULE* gOverrideOwner[JER_OVERRIDE_SLOT_COUNT];	/* who installed each slot (NULL = engine) */
 static JERICHO_CONTEXT gCtx;
 static int gCtxBuilt;
 static void (*gLogger)(const char* msg);
@@ -608,6 +609,69 @@ static void jerCtxOverride(JERICHO_CONTEXT* ctx, int slot, void* fn)
 		return;
 
 	gOverrideSlots[slot] = fn;
+	gOverrideOwner[slot] = gCurrentModule;
+}
+
+/* A module refused AFTER its entry ran (SDK mismatch, missing dependency,
+ * incompatibility) has its hooks skipped at dispatch, but override slots are
+ * read straight by the engine (jer_get_override), so they have to be taken
+ * back explicitly (#3). Clearing only the slots it still owns leaves an
+ * earlier module's value alone if a later valid module overwrote it. */
+static void jerDropRefusedOverrides(void)
+{
+	int s;
+
+	for (s = 0; s < JER_OVERRIDE_SLOT_COUNT; s++)
+	{
+		JER_MODULE* owner = gOverrideOwner[s];
+
+		if (owner == NULL || owner->valid)
+			continue;
+
+		jerLog("[jericho] override slot %d dropped: \"%s\" was refused\n", s, owner->id);
+		gOverrideSlots[s] = NULL;
+		gOverrideOwner[s] = NULL;
+	}
+}
+
+/* The manifest checks that need nothing from the module's own code, so they
+ * run BEFORE its entry (#3): a mod built for another interface or a newer host
+ * API table must not get to install hooks or override slots at all. */
+static int jerManifestRefused(JER_MODULE* m)
+{
+	if (m->interfaceVersion != 0 && m->interfaceVersion != JERICHO_SDK_VERSION)
+	{
+		snprintf(m->refusal, sizeof(m->refusal),
+			"%s was built for JERICHO interface v%d; this build is v%d. Reinstall or update the mod.",
+			m->name[0] != 0 ? m->name : m->id, m->interfaceVersion, JERICHO_SDK_VERSION);
+
+		jerLog("[jericho] module \"%s\" declares interface v%d but host is v%d - DISABLED\n",
+			m->id, m->interfaceVersion, JERICHO_SDK_VERSION);
+
+		jer_console_log("%s", m->refusal);
+		m->valid = 0;
+		return 1;
+	}
+
+	/* A runtime addon built against a newer host table must be refused
+	 * BEFORE its entry runs: the subtable-size check in jerHostApiGet()
+	 * then returns NULL instead of allowing a read past the host's table. */
+	if (m->hostApiVersion > (int)JER_HOST_API_GENERATION)
+	{
+		snprintf(m->refusal, sizeof(m->refusal),
+			"%s needs host API v%d; this build has v%d. Update JERICHO or install an older mod.",
+			m->name[0] != 0 ? m->name : m->id, m->hostApiVersion,
+			(int)JER_HOST_API_GENERATION);
+
+		jerLog("[jericho] module \"%s\" needs host API v%d but host is v%d - DISABLED\n",
+			m->id, m->hostApiVersion, (int)JER_HOST_API_GENERATION);
+
+		jer_console_log("%s", m->refusal);
+		m->valid = 0;
+		return 1;
+	}
+
+	return 0;
 }
 
 /* the global (non-context) logger: same body as jerCtxLog, used by legacy
@@ -877,6 +941,7 @@ static void jerActivateModules(const char* rootDir)
 	 * engine would keep calling a function whose module no longer runs. Every
 	 * enabled module re-installs its slots in its entry. */
 	memset(gOverrideSlots, 0, sizeof(gOverrideSlots));
+	memset(gOverrideOwner, 0, sizeof(gOverrideOwner));
 	jer_pause_menu_reset();
 	jer_frontend_reset();
 	jer_screen_reset();
@@ -1128,6 +1193,12 @@ static void jerActivateModules(const char* rootDir)
 			continue;
 		}
 
+		if (jerManifestRefused(m))
+		{
+			complaints++;
+			continue;
+		}
+
 		jerLog("[jericho] activating \"%s\"\n", order[i]);
 		gCurrentModule = m;
 		m->entry(&gCtx);
@@ -1198,46 +1269,8 @@ static void jerActivateModules(const char* rootDir)
 			continue;
 		}
 
-		/* The manifest's own declaration, checked before activation. This is what
-		 * catches a mod from ANOTHER BUILD: the sdkVersion check above only sees
-		 * modules that got as far as registering, and a bundled mod always
-		 * compiles against the header beside it -- so without this a mod built
-		 * for interface 2 in a core at 3 activates and misbehaves quietly. */
-		if (m->interfaceVersion != 0 && m->interfaceVersion != JERICHO_SDK_VERSION)
-		{
-			snprintf(m->refusal, sizeof(m->refusal),
-				"%s was built for JERICHO interface v%d; this build is v%d. Reinstall or update the mod.",
-				m->name[0] != 0 ? m->name : m->id, m->interfaceVersion, JERICHO_SDK_VERSION);
-
-			jerLog("[jericho] module \"%s\" declares interface v%d but host is v%d - DISABLED\n",
-				m->id, m->interfaceVersion, JERICHO_SDK_VERSION);
-
-			jer_console_log("%s", m->refusal);
-			complaints++;
-
-			m->valid = 0;
-			continue;
-		}
-
-		/* A runtime addon built against a newer host table must be refused
-		 * BEFORE its entry runs: the subtable-size check in jerHostApiGet()
-		 * then returns NULL instead of allowing a read past the host's table. */
-		if (m->hostApiVersion > (int)JER_HOST_API_GENERATION)
-		{
-			snprintf(m->refusal, sizeof(m->refusal),
-				"%s needs host API v%d; this build has v%d. Update JERICHO or install an older mod.",
-				m->name[0] != 0 ? m->name : m->id, m->hostApiVersion,
-				(int)JER_HOST_API_GENERATION);
-
-			jerLog("[jericho] module \"%s\" needs host API v%d but host is v%d - DISABLED\n",
-				m->id, m->hostApiVersion, (int)JER_HOST_API_GENERATION);
-
-			jer_console_log("%s", m->refusal);
-			complaints++;
-
-			m->valid = 0;
-			continue;
-		}
+		/* interface / host_api come from the manifest and are checked BEFORE
+		 * the entry runs (jerManifestRefused), so a refused mod never got here. */
 
 		if (m->deps[0] != 0)
 		{
@@ -1345,6 +1378,8 @@ static void jerActivateModules(const char* rootDir)
 			}
 		}
 	}
+
+	jerDropRefusedOverrides();
 
 	jerLog("[jericho] %d module(s) active (SDK v%d)\n", active, JERICHO_SDK_VERSION);
 
@@ -1546,6 +1581,7 @@ void jer_manager_reload(const char* rootDir)
 	gPendingCount = 0;
 	gHandlerOverflowLogged = 0;
 	memset(gOverrideSlots, 0, sizeof(gOverrideSlots));
+	memset(gOverrideOwner, 0, sizeof(gOverrideOwner));
 
 	jerSnapshotModules(rootDir);
 	jerActivateModules(rootDir);
