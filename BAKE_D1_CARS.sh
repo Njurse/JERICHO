@@ -334,10 +334,15 @@ pc_check() {
 	fi
 }
 
-if [ ! -f "$LEV/MIAMI.LEV" ]; then
-	if [ ! -d "$LEV" ]; then
-		echo "  No \"$LEV\" -- skipping the Driver 1 cars. Put your Driver 1 game data in"
-		echo "  DRIVER/ or GAMES/DRIVER/ (so LEVELS/MIAMI.LEV exists) and re-run to bake them."
+if [ -z "$LEV" ] || [ ! -f "$LEV/MIAMI.LEV" ]; then
+	if [ -z "$LEV" ] || [ ! -d "$LEV" ]; then
+		if [ -z "$LEV" ]; then
+			echo "  The Driver 1 path is not set (no Driver 1 game data found) -- skipping the Driver 1 cars."
+		else
+			echo "  No \"$LEV\" -- skipping the Driver 1 cars."
+		fi
+		echo "  Put your Driver 1 game data in DRIVER/ or GAMES/DRIVER/ (so LEVELS/MIAMI.LEV"
+		echo "  exists) and re-run to bake them."
 		pc_check
 		write_result skipped-no-driver1
 		reopen_game

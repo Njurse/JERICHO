@@ -241,6 +241,14 @@ if exist "%~dp0d1_pc_bake.py" (
 )
 echo.
 
+rem The path resolver leaves LEV empty when it finds no Driver 1 data at all.
+if not defined LEV (
+	echo   The Driver 1 path is not set ^(no Driver 1 game data found^) -- skipping the Driver 1 cars.
+	echo   Put your Driver 1 game data in DRIVER\ or GAMES\DRIVER\ ^(so LEVELS\MIAMI.LEV exists^)
+	echo   and re-run to bake them.
+	set "RESULT=skipped-no-driver1"
+	goto :finish
+)
 if not exist "%LEV%\MIAMI.LEV" (
 	if not exist "%LEV%" (
 		echo   No "%LEV%" -- skipping the Driver 1 cars. Put your Driver 1 game data
