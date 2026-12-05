@@ -24,7 +24,7 @@
 #include "ft_types.h"		/* local CAR_DATA/MAX_CARS view, no engine header */
 
 #define FT_MOD_ID          "fulltwist"
-#define FT_VERSION         "0.4.4"
+#define FT_VERSION         "0.4.6"
 
 /* FULL TWIST lets a car rest on its roof/side four times as long as the stock
  * rule before the engine forces the damage cap (mission.c: 180 frames). This

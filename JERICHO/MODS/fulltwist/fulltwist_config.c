@@ -54,7 +54,10 @@ static void ftCfgSetBool(const char* mod, const char* key, int value)
 #define FT_DEF_ROLLOVER_DAMPING	70
 #define FT_DEF_SPIN_RETENTION	0
 #define FT_DEF_FREE_SPIN		1
-#define FT_DEF_ANGULAR_DAMPING	6
+/* 48/4096 per 30 Hz step = 1.17 %/frame: half-life ~59 frames (2 s). The stock
+ * value is 128 (3.1 %/frame); the old 24 let an airborne spin run ~4 s per
+ * halving, which read as "never stops" for a car that stays in the air. */
+#define FT_DEF_ANGULAR_DAMPING	48
 #define FT_DEF_CANCEL_EXTRA		100
 #define FT_DEF_KEEP_SPIN		1
 #define FT_DEF_FREE_SPIN_WINDOW	120
@@ -197,7 +200,7 @@ void ftLoadConfig(void)
 		c->preset = FT_PRESET_FREE_PHYSICS;
 
 	/* Free Physics IS its numbers: re-apply them so a retune of the preset
-	 * (0.4.5: more rollover damping) reaches an ini saved by an older build.
+	 * (0.4.6: spin damping 24 -> 48) reaches an ini saved by an older build.
 	 * Custom keeps every saved value. */
 	if (c->preset == FT_PRESET_FREE_PHYSICS)
 		ftApplyPreset();
@@ -229,7 +232,7 @@ void ftApplyPreset(void)
 		c->rolloverDamping = 70;	/* was 50: cartwheels ran on too long */
 		c->spinRetention = 0;
 		c->freeSpin = 1;
-		c->angularDamping = 24;	/* was 16 */
+		c->angularDamping = FT_DEF_ANGULAR_DAMPING;	/* 0.4.6: was 24, was 16 */
 		c->cancelExtraDamping = 60;	/* was 100: keep some of the stock ground-contact damping */
 		c->keepSpinAtRest = 1;
 		c->freeSpinWindow = 120;

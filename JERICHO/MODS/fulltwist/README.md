@@ -114,7 +114,7 @@ impact the same frame top up only the difference. Weaker repeats are ignored.
 | `wall_snag` | 45 | tangential velocity removed on a wall hit, 0–100 % |
 | `wall_bounce` | 0 | wall restitution, 0–100 % (100 = stock bounce) |
 | `free_spin` | 0 | 1 = lower the stock damping for cars in the free-spin state |
-| `angular_damping` | 128 | 0–128, damping used for free-spin cars (stock 128) |
+| `angular_damping` | 48 | 0–128, damping used for free-spin cars, applied per 30 Hz step as `avel * k / 4096` (stock 128 = 3.1 %/frame, 48 = 1.2 %/frame, spin halves in ~2 s; the old 24 took ~4 s) |
 | `cancel_extra_damping` | 0 | 0–100 %, cancel the engine's lift `-avel/8` when it was applied (roll/pitch only) |
 | `keep_spin_at_rest` | 0 | 1 = keep `hd.speed` off zero while free-spinning |
 | `free_spin_window` | 90 | frames the free-spin state stays active |
@@ -146,7 +146,7 @@ impact the same frame top up only the difference. Weaker repeats are ignored.
 
 The defaults above are the **Free Physics** values. Free Physics is the only
 shipped preset and sets
-`free_spin=1`, `angular_damping=16`, `cancel_extra_damping=100`,
+`free_spin=1`, `angular_damping=48`, `cancel_extra_damping=100`,
 `keep_spin_at_rest=1`, `free_spin_window=120`, `hold_camera=1`,
 `camera_snap=75`, `camera_release=1`, `camera_release_av=800000`,
 `horn_roll=0`, `horn_roll_rate=3000000`, `horn_roll_launch=15000`,
@@ -162,6 +162,24 @@ Presets: **Free Physics**, **Off**. Free Physics is used when the ini has no
 `preset = 1` (Arcade) is folded into Free Physics on load, so every player gets
 the same tuning. Any hand adjustment switches the preset to **Custom**.
 
+## Menu
+
+`Options -> JERICHO -> FULL TWIST` (0.4.6 layout; ini keys unchanged):
+
+```
+FULL TWIST
+  Enabled / Preset / Intensity / Player only
+  Impacts          min impact, off-centre, max rate, ground kick, trip, scenery launch, wall snag
+  Spin & Damping   free spin, free-spin window, keep spin at rest, spin damping,
+                   cancel lift damping, tumble window, tumble damping, spin retention, rollover damping
+  Ground Contact   body spin damping, body hinge, body gravity, body kick
+  Scenery & Cars   scenery mode, 3D scenery, hull contact assist, hull footprint,
+                   wall bounce, car-car impulse / tumble / launch
+  Triggers         horn cannon roll (off by default), horn roll rate, horn launch
+  Camera           hold tumble camera, camera snap, camera release, camera release spin
+  Debug            debug log, rollover side, Test Kick/Crash/Smash/Rollover/Rest Flip/Horn
+  Reset to Defaults
+```
 ## Test levers
 
 `FULL TWIST -> Debug -> Test Kick / Test Crash / Test Smash / Test Rollover /

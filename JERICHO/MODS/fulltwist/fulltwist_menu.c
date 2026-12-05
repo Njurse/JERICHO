@@ -168,7 +168,7 @@ static int ftAdjWallSnag(void* ud, int dir)
 static void ftLabelDamping(void* ud, char* out, int max)
 {
 	(void)ud;
-	snprintf(out, max, "Damping: %d%%", gFullTwist.cfg.damping);
+	snprintf(out, max, "Tumble damping: %d%%", gFullTwist.cfg.damping);
 }
 
 static int ftAdjDamping(void* ud, int dir)
@@ -183,7 +183,7 @@ static int ftAdjDamping(void* ud, int dir)
 static void ftLabelWindow(void* ud, char* out, int max)
 {
 	(void)ud;
-	snprintf(out, max, "Window: %d frames", gFullTwist.cfg.window);
+	snprintf(out, max, "Tumble window: %d frames", gFullTwist.cfg.window);
 }
 
 static int ftAdjWindow(void* ud, int dir)
@@ -276,7 +276,7 @@ static int ftToggleFreeSpin(void* ud, int dir)
 static void ftLabelAngularDamping(void* ud, char* out, int max)
 {
 	(void)ud;
-	snprintf(out, max, "Angular damping: %d", gFullTwist.cfg.angularDamping);
+	snprintf(out, max, "Spin damping: %d/128", gFullTwist.cfg.angularDamping);
 }
 
 static int ftAdjAngularDamping(void* ud, int dir)
@@ -322,7 +322,7 @@ static int ftToggleKeepSpin(void* ud, int dir)
 static void ftLabelFreeSpinWindow(void* ud, char* out, int max)
 {
 	(void)ud;
-	snprintf(out, max, "Free spin window: %d", gFullTwist.cfg.freeSpinWindow);
+	snprintf(out, max, "Free-spin window: %d", gFullTwist.cfg.freeSpinWindow);
 }
 
 static int ftAdjFreeSpinWindow(void* ud, int dir)
@@ -384,7 +384,7 @@ static int ftToggleCameraRelease(void* ud, int dir)
 static void ftLabelCameraReleaseAv(void* ud, char* out, int max)
 {
 	(void)ud;
-	snprintf(out, max, "Release AV: %d", gFullTwist.cfg.cameraReleaseAv);
+	snprintf(out, max, "Camera release spin: %d", gFullTwist.cfg.cameraReleaseAv);
 }
 
 static int ftAdjCameraReleaseAv(void* ud, int dir)
@@ -568,7 +568,7 @@ static int ftAdjBodyKick(void* ud, int dir)
 static void ftLabelBodyFriction(void* ud, char* out, int max)
 {
 	(void)ud;
-	snprintf(out, max, "Body spin damp: %d%%", gFullTwist.cfg.bodyFriction);
+	snprintf(out, max, "Body spin damping: %d%%", gFullTwist.cfg.bodyFriction);
 }
 
 static int ftAdjBodyFriction(void* ud, int dir)
@@ -761,40 +761,144 @@ static int ftResetDefaults(void* ud, int dir)
 	return JER_PAUSE_QUIT_NONE;
 }
 
-static const JER_PAUSE_MENU_ITEM ftTuningItems[] =
+/* ------------------------------------------------------------------
+ * Menu layout (0.4.6). One level of submenus, grouped by what the player
+ * is trying to change, in the order they are likely to reach for it:
+ *
+ *   FULL TWIST
+ *     Enabled / Preset / Intensity / Player only     master switches
+ *     Impacts        how hard a hit tumbles the car
+ *     Spin & Damping how long a tumble lasts and how fast spin decays
+ *     Ground Contact roof/side contact while the body rests on the road
+ *     Scenery & Cars scenery and car-car collision response
+ *     Triggers       horn cannon roll (opt-in)
+ *     Camera         tumble camera hold and release
+ *     Debug          test actions and logging
+ *     Reset to Defaults
+ *
+ * Every row here existed before; only the grouping, order and a few
+ * labels changed. Persisted ini keys are untouched (fulltwist_config.c).
+ * ------------------------------------------------------------------ */
+
+static const JER_PAUSE_MENU_ITEM ftImpactItems[] =
 {
-	{ NULL, ftLabelIntensity,  ftAdjIntensity,  NULL, NULL, 1 },
 	{ NULL, ftLabelMinImpact,  ftAdjMinImpact,  NULL, NULL, 1 },
 	{ NULL, ftLabelOffCenter,  ftAdjOffCenter,  NULL, NULL, 1 },
 	{ NULL, ftLabelMaxRate,    ftAdjMaxRate,    NULL, NULL, 1 },
 	{ NULL, ftLabelGroundKick, ftAdjGroundKick, NULL, NULL, 1 },
-	{ NULL, ftLabelWallSnag, ftAdjWallSnag, NULL, NULL, 1 },
-	{ NULL, ftLabelDamping,    ftAdjDamping,    NULL, NULL, 1 },
-	{ NULL, ftLabelWindow,     ftAdjWindow,     NULL, NULL, 1 },
 	{ NULL, ftLabelTrip,       ftAdjTrip,       NULL, NULL, 1 },
 	{ NULL, ftLabelLaunch,     ftAdjLaunch,     NULL, NULL, 1 },
-	{ NULL, ftLabelRolloverDamping, ftAdjRolloverDamping, NULL, NULL, 1 },
-	{ NULL, ftLabelSpinRetention, ftAdjSpinRetention, NULL, NULL, 1 },
+	{ NULL, ftLabelWallSnag,   ftAdjWallSnag,   NULL, NULL, 1 },
 };
 
-static const JER_PAUSE_MENU ftTuningMenu =
+static const JER_PAUSE_MENU ftImpactMenu =
 {
-	"Tuning",
-	ftTuningItems,
-	(int)(sizeof(ftTuningItems) / sizeof(ftTuningItems[0])),
-	"fulltwist.tuning"
+	"Impacts",
+	ftImpactItems,
+	(int)(sizeof(ftImpactItems) / sizeof(ftImpactItems[0])),
+	"fulltwist.impacts"
+};
+
+/* Spin decay: the free-spin state (what is kept) first, then the damping that
+ * bleeds it off in the air, then the ground/rollover damping. */
+static const JER_PAUSE_MENU_ITEM ftSpinItems[] =
+{
+	{ NULL, ftLabelFreeSpin,        ftToggleFreeSpin,     NULL, NULL, 0 },
+	{ NULL, ftLabelFreeSpinWindow,  ftAdjFreeSpinWindow,  NULL, NULL, 1 },
+	{ NULL, ftLabelKeepSpin,        ftToggleKeepSpin,     NULL, NULL, 0 },
+	{ NULL, ftLabelAngularDamping,  ftAdjAngularDamping,  NULL, NULL, 1 },
+	{ NULL, ftLabelCancelExtra,     ftAdjCancelExtra,     NULL, NULL, 1 },
+	{ NULL, ftLabelWindow,          ftAdjWindow,          NULL, NULL, 1 },
+	{ NULL, ftLabelDamping,         ftAdjDamping,         NULL, NULL, 1 },
+	{ NULL, ftLabelSpinRetention,   ftAdjSpinRetention,   NULL, NULL, 1 },
+	{ NULL, ftLabelRolloverDamping, ftAdjRolloverDamping, NULL, NULL, 1 },
+};
+
+static const JER_PAUSE_MENU ftSpinMenu =
+{
+	"Spin & Damping",
+	ftSpinItems,
+	(int)(sizeof(ftSpinItems) / sizeof(ftSpinItems[0])),
+	"fulltwist.spin"
+};
+
+static const JER_PAUSE_MENU_ITEM ftGroundItems[] =
+{
+	{ NULL, ftLabelBodyFriction, ftAdjBodyFriction, NULL, NULL, 1 },
+	{ NULL, ftLabelBodyHinge,    ftAdjBodyHinge,    NULL, NULL, 1 },
+	{ NULL, ftLabelBodyGravity,  ftAdjBodyGravity,  NULL, NULL, 1 },
+	{ NULL, ftLabelBodyKick,     ftAdjBodyKick,     NULL, NULL, 1 },
+};
+
+static const JER_PAUSE_MENU ftGroundMenu =
+{
+	"Ground Contact",
+	ftGroundItems,
+	(int)(sizeof(ftGroundItems) / sizeof(ftGroundItems[0])),
+	"fulltwist.ground"
+};
+
+static const JER_PAUSE_MENU_ITEM ftCollisionItems[] =
+{
+	{ NULL, ftLabelSceneryMode,   ftToggleSceneryMode,   NULL, NULL, 0 },
+	{ NULL, ftLabelScenery3d,     ftToggleScenery3d,     NULL, NULL, 0 },
+	{ NULL, ftLabelHullContact,   ftToggleHullContact,   NULL, NULL, 0 },
+	{ NULL, ftLabelHullFootprint, ftToggleHullFootprint, NULL, NULL, 0 },
+	{ NULL, ftLabelWallBounce,    ftAdjWallBounce,       NULL, NULL, 1 },
+	{ NULL, ftLabelCarCarImpulse, ftAdjCarCarImpulse,    NULL, NULL, 1 },
+	{ NULL, ftLabelCarCarTumble,  ftAdjCarCarTumble,     NULL, NULL, 1 },
+	{ NULL, ftLabelCarCarLaunch,  ftAdjCarCarLaunch,     NULL, NULL, 1 },
+};
+
+static const JER_PAUSE_MENU ftCollisionMenu =
+{
+	"Scenery & Cars",
+	ftCollisionItems,
+	(int)(sizeof(ftCollisionItems) / sizeof(ftCollisionItems[0])),
+	"fulltwist.collisions"
+};
+
+static const JER_PAUSE_MENU_ITEM ftTriggerItems[] =
+{
+	{ NULL, ftLabelHornRoll,     ftToggleHornRoll,  NULL, NULL, 0 },
+	{ NULL, ftLabelHornRollRate, ftAdjHornRollRate, NULL, NULL, 1 },
+	{ NULL, ftLabelHornLaunch,   ftAdjHornLaunch,   NULL, NULL, 1 },
+};
+
+static const JER_PAUSE_MENU ftTriggerMenu =
+{
+	"Triggers",
+	ftTriggerItems,
+	(int)(sizeof(ftTriggerItems) / sizeof(ftTriggerItems[0])),
+	"fulltwist.triggers"
+};
+
+static const JER_PAUSE_MENU_ITEM ftCameraItems[] =
+{
+	{ NULL, ftLabelHoldCamera,      ftToggleHoldCamera,    NULL, NULL, 0 },
+	{ NULL, ftLabelCameraSnap,      ftAdjCameraSnap,       NULL, NULL, 1 },
+	{ NULL, ftLabelCameraRelease,   ftToggleCameraRelease, NULL, NULL, 0 },
+	{ NULL, ftLabelCameraReleaseAv, ftAdjCameraReleaseAv,  NULL, NULL, 1 },
+};
+
+static const JER_PAUSE_MENU ftCameraMenu =
+{
+	"Camera",
+	ftCameraItems,
+	(int)(sizeof(ftCameraItems) / sizeof(ftCameraItems[0])),
+	"fulltwist.camera"
 };
 
 static const JER_PAUSE_MENU_ITEM ftDebugItems[] =
 {
+	{ NULL, ftLabelDebug, ftToggleDebug, NULL, NULL, 0 },
+	{ NULL, ftLabelRolloverSide, ftToggleRolloverSide, NULL, NULL, 0 },
 	{ "Test Kick", NULL, ftTestKickAction, NULL, NULL, 0 },
 	{ "Test Crash", NULL, ftTestCrashAction, NULL, NULL, 0 },
 	{ "Test Smash", NULL, ftTestSmashAction, NULL, NULL, 0 },
 	{ "Test Rollover", NULL, ftTestRolloverAction, NULL, NULL, 0 },
 	{ "Test Rest Flip", NULL, ftTestRestFlipAction, NULL, NULL, 0 },
 	{ "Test Horn", NULL, ftTestHornAction, NULL, NULL, 0 },
-	{ NULL, ftLabelRolloverSide, ftToggleRolloverSide, NULL, NULL, 0 },
-	{ NULL, ftLabelDebug, ftToggleDebug, NULL, NULL, 0 },
 };
 
 static const JER_PAUSE_MENU ftDebugMenu =
@@ -805,68 +909,20 @@ static const JER_PAUSE_MENU ftDebugMenu =
 	"fulltwist.debug"
 };
 
-static const JER_PAUSE_MENU_ITEM ftPhysicsItems[] =
-{
-	{ NULL, ftLabelFreeSpin,        ftToggleFreeSpin,     NULL, NULL, 0 },
-	{ NULL, ftLabelAngularDamping,  ftAdjAngularDamping,  NULL, NULL, 1 },
-	{ NULL, ftLabelCancelExtra,     ftAdjCancelExtra,     NULL, NULL, 1 },
-	{ NULL, ftLabelKeepSpin,        ftToggleKeepSpin,     NULL, NULL, 0 },
-	{ NULL, ftLabelFreeSpinWindow,  ftAdjFreeSpinWindow,  NULL, NULL, 1 },
-	{ NULL, ftLabelHoldCamera,      ftToggleHoldCamera,   NULL, NULL, 0 },
-	{ NULL, ftLabelCameraSnap,      ftAdjCameraSnap,      NULL, NULL, 1 },
-	{ NULL, ftLabelCameraRelease,   ftToggleCameraRelease,NULL, NULL, 0 },
-	{ NULL, ftLabelCameraReleaseAv, ftAdjCameraReleaseAv, NULL, NULL, 1 },
-	{ NULL, ftLabelHornRoll,        ftToggleHornRoll,     NULL, NULL, 0 },
-	{ NULL, ftLabelHornRollRate,    ftAdjHornRollRate,    NULL, NULL, 1 },
-	{ NULL, ftLabelHornLaunch,      ftAdjHornLaunch,      NULL, NULL, 1 },
-	{ NULL, ftLabelHullContact,     ftToggleHullContact,  NULL, NULL, 0 },
-	{ NULL, ftLabelHullFootprint,   ftToggleHullFootprint,NULL, NULL, 0 },
-	{ NULL, ftLabelSceneryMode,     ftToggleSceneryMode,  NULL, NULL, 0 },
-	{ NULL, ftLabelWallBounce,      ftAdjWallBounce,      NULL, NULL, 1 },
-	{ NULL, ftLabelCarCarImpulse,   ftAdjCarCarImpulse,   NULL, NULL, 1 },
-	{ NULL, ftLabelCarCarLaunch,    ftAdjCarCarLaunch,    NULL, NULL, 1 },
-	{ NULL, ftLabelCarCarTumble,    ftAdjCarCarTumble,    NULL, NULL, 1 },
-	{ NULL, ftLabelBodyKick,        ftAdjBodyKick,        NULL, NULL, 1 },
-	{ NULL, ftLabelBodyFriction,    ftAdjBodyFriction,    NULL, NULL, 1 },
-	{ NULL, ftLabelBodyHinge,       ftAdjBodyHinge,       NULL, NULL, 1 },
-	{ NULL, ftLabelBodyGravity,     ftAdjBodyGravity,     NULL, NULL, 1 },
-};
-
-static const JER_PAUSE_MENU ftPhysicsMenu =
-{
-	"Physics",
-	ftPhysicsItems,
-	(int)(sizeof(ftPhysicsItems) / sizeof(ftPhysicsItems[0])),
-	"fulltwist.physics"
-};
-
-/* The expert pages, one level down: the main page keeps only what a player
- * actually changes. */
-static const JER_PAUSE_MENU_ITEM ftAdvancedItems[] =
-{
-	{ "Physics",              NULL,              NULL, NULL, &ftPhysicsMenu, 0 },
-	{ "Tuning",               NULL,              NULL, NULL, &ftTuningMenu, 0 },
-	{ NULL, ftLabelScenery3d, ftToggleScenery3d, NULL, NULL, 0 },
-	{ "Debug",                NULL,              NULL, NULL, &ftDebugMenu, 0 },
-};
-
-static const JER_PAUSE_MENU ftAdvancedMenu =
-{
-	"Advanced",
-	ftAdvancedItems,
-	(int)(sizeof(ftAdvancedItems) / sizeof(ftAdvancedItems[0])),
-	"fulltwist.advanced"
-};
-
 static const JER_PAUSE_MENU_ITEM ftMainItems[] =
 {
 	{ NULL, ftLabelEnabled,   ftToggleEnabled,   NULL, NULL, 0 },
 	{ NULL, ftLabelPreset,    ftCyclePreset,     NULL, NULL, 0 },
 	{ NULL, ftLabelIntensity, ftAdjIntensity,    NULL, NULL, 1 },
-	{ NULL, ftLabelRolloverDamping, ftAdjRolloverDamping, NULL, NULL, 1 },
 	{ NULL, ftLabelPlayerOnly, ftTogglePlayerOnly, NULL, NULL, 0 },
-	{ "Advanced",             NULL,              NULL, NULL, &ftAdvancedMenu, 0 },
-	{ "Reset to Defaults",    NULL,              ftResetDefaults, NULL, NULL, 0 },
+	{ "Impacts",              NULL, NULL, NULL, &ftImpactMenu,    0 },
+	{ "Spin & Damping",       NULL, NULL, NULL, &ftSpinMenu,      0 },
+	{ "Ground Contact",       NULL, NULL, NULL, &ftGroundMenu,    0 },
+	{ "Scenery & Cars",       NULL, NULL, NULL, &ftCollisionMenu, 0 },
+	{ "Triggers",             NULL, NULL, NULL, &ftTriggerMenu,   0 },
+	{ "Camera",               NULL, NULL, NULL, &ftCameraMenu,    0 },
+	{ "Debug",                NULL, NULL, NULL, &ftDebugMenu,     0 },
+	{ "Reset to Defaults",    NULL, ftResetDefaults, NULL, NULL, 0 },
 };
 
 static const JER_PAUSE_MENU ftMainMenu =
