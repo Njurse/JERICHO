@@ -106,6 +106,22 @@ def _detect_bare(path):
         "pick the .cue file that came with your disc dump, or the .iso. If you only have a .bin, pick that, and make sure it is the big data file (hundreds of MB), not a tiny extra track.")
 
 
+def _decode_cue(raw):
+    """Cue sheet text. Windows tools (Notepad's "Unicode", some rippers) save cues as
+    UTF-16, with or without a BOM; read as UTF-8 those are NUL-interleaved and no line
+    matched, so the cue looked empty."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", "replace")
+    if len(raw) >= 4 and raw[1:2] == b"\0" and raw[3:4] == b"\0" and raw[0:1] != b"\0":
+        return raw.decode("utf-16-le", "replace")
+    if len(raw) >= 4 and raw[0:1] == b"\0" and raw[2:3] == b"\0" and raw[1:2] != b"\0":
+        return raw.decode("utf-16-be", "replace")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
+
+
 def parse_cue(path):
     try:
         with open(path, "rb") as fh:
@@ -114,13 +130,12 @@ def parse_cue(path):
         raise SetupError("could not read \"%s\" (%s)." % (path, e.strerror or e),
                          "the file is open in another program or you do not have permission to read it.",
                          "close anything that is using it, or copy it to your Documents folder and pick it there.")
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1")
+    text = _decode_cue(raw)
     files, cur = [], None
     for line in text.splitlines():
-        m = re.match(r'^\s*FILE\s+(?:"([^"]+)"|(\S+))\s+(\w+)', line, re.I)
+        # the file name is quoted, or it is everything between FILE and the type word:
+        # some tools write FILE Driver 2 (Disc 1).bin BINARY with no quotes at all
+        m = re.match(r'^\s*FILE\s+(?:"([^"]+)"|(.+?))\s+(\w+)\s*$', line, re.I)
         if m:
             cur = {"ref": m.group(1) or m.group(2), "type": m.group(3).upper(), "tracks": []}
             files.append(cur)

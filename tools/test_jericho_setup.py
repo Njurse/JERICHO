@@ -335,6 +335,21 @@ class T(unittest.TestCase):
         open(cue, "w").write('FILE "C:\\Users\\other\\..\\GAME.BIN" BINARY\n TRACK 01 MODE2/2352\n  INDEX 01 00:00:00\n')
         self.assertEqual(inspect(cue)["profile"], "driver1")       # found game.bin beside it, any case
 
+    def test_cue_with_an_unquoted_name_that_has_spaces(self):
+        write_disc(self.d, d1_tree(), name="Driver 2 (Disc 1)", audio_secs=0, cue=False)
+        cue = os.path.join(self.d, "unquoted.cue")
+        open(cue, "w").write("FILE Driver 2 (Disc 1).bin BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n")
+        self.assertEqual(inspect(cue)["profile"], "driver1")
+
+    def test_cue_saved_as_utf16_with_and_without_bom(self):
+        write_disc(self.d, d1_tree(), audio_secs=0, cue=False)
+        txt = 'FILE "game.bin" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n'
+        for name, data in (("bom.cue", txt.encode("utf-16")), ("le.cue", txt.encode("utf-16-le")),
+                           ("be.cue", txt.encode("utf-16-be"))):
+            cue = os.path.join(self.d, name)
+            open(cue, "wb").write(data)
+            self.assertEqual(inspect(cue)["profile"], "driver1", name)
+
     def test_profiles(self):
         self.assertEqual(identify(["LEVELS/MIAMI.LEV"])[0].id, "driver1-euro43")
         self.assertEqual(identify(["DRIVER/LEVELS/MIAMI.LEV", "DRIVER/LEVELS/FRISCO.LEV", "DRIVER/LEVELS/NEWYORK.LEV",
