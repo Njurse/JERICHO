@@ -81,6 +81,8 @@ D2="DRIVER2/LEVELS"
 D2ROOT="DRIVER2"
 D2MISSIONS="DRIVER2/MISSIONS"
 EURO43LEV="EURO43/LEVELS"
+VOICES=""
+SBK=""
 HAVE_D2=0
 HAVE_D1=0
 # Paths are resolved in Python after Python itself is found (see below).
@@ -338,6 +340,9 @@ else
 fi
 if [ "$BETA" = 1 ]; then
 	CITIES="$CITIES,BETAMIAMI"
+	# Tell the bake tools where Beta Miami's level really is: GAMES/DRIVER/DRIVER/LEVELS and
+	# GAMES/EURO43/LEVELS are not "../../EURO43/LEVELS" of each other. (They also search for it.)
+	export JERICHO_EURO43_LEVELS="$EURO43LEV"
 fi
 
 # BAKE_VERSION: bump when the bake gains something the game reads. 8 moved the
@@ -378,7 +383,7 @@ for C in MIAMI FRISCO LA NEWYORK NEWCASTLE IVIEW TRAIN; do
 	"$PY" "$T/bake.py" --pool "$T/out/pool.json" --levels "$LEV" --city "$C" --out "$OUT" || step_fail "[2/5] baking the $C car blob" "DRIVER/LEVELS/$C.LEV is missing, damaged, or not the retail file; or Pillow is broken." "check that DRIVER/LEVELS/$C.LEV exists and re-copy it from your Driver 1 disc if unsure."
 done
 if [ "$BETA" = 1 ]; then
-	"$PY" "$T/bake.py" --pool "$T/out/pool.json" --levels "$LEV" --city BETAMIAMI --out "$OUT" || step_fail "[2/5] baking Beta Miami" "EURO43/LEVELS/MIAMI.LEV is damaged or is not the Euro Demo 43 file." "re-copy EURO43/LEVELS, or delete the EURO43 folder to skip Beta Miami."
+	"$PY" "$T/bake.py" --pool "$T/out/pool.json" --levels "$LEV" --city BETAMIAMI --out "$OUT" || step_fail "[2/5] baking Beta Miami" "the Euro Demo 43 MIAMI.LEV was not found where the line above names it, or it is damaged or is not the Euro Demo 43 file." "re-copy EURO43/LEVELS, or delete the EURO43 folder to skip Beta Miami."
 fi
 
 # The cosmetics: a .LCF per city, carrying the per-car wheel placement. Driver
@@ -390,20 +395,31 @@ echo "[3/5] writing the car cosmetics ..."
 # patched into each freshly baked city. BETAMIAMI uses the Euro-43 beta's own
 # SOUND.SBK when it is present (pitched-down traffic idle + acceleration loop).
 echo "[4/5] adding the car sounds ..."
-if [ -f "DRIVER/SOUND/VOICES.BLK" ]; then
+# VOICES and SBK come from tools/resolve_game_paths.py (the SOUND folder beside the LEVELS
+# folder it found, at any nesting). Without it, look beside the LEVELS folder and then in
+# the old root DRIVER/ and EURO43/ folders. Never assume DRIVER/SOUND under this folder.
+[ -z "$VOICES" ] && [ -f "$LEV/../SOUND/VOICES.BLK" ] && VOICES="$LEV/../SOUND/VOICES.BLK"
+[ -z "$VOICES" ] && [ -f "DRIVER/SOUND/VOICES.BLK" ] && VOICES="DRIVER/SOUND/VOICES.BLK"
+[ -z "$SBK" ] && [ -f "$EURO43LEV/../SOUND/SOUND.SBK" ] && SBK="$EURO43LEV/../SOUND/SOUND.SBK"
+[ -z "$SBK" ] && [ -f "EURO43/SOUND/SOUND.SBK" ] && SBK="EURO43/SOUND/SOUND.SBK"
+if [ -n "$VOICES" ]; then
 	for C in MIAMI FRISCO LA NEWYORK NEWCASTLE IVIEW TRAIN; do
-		"$PY" "$T/add_car_sounds.py" --lev "$OUT/$C.LEV" --voices "DRIVER/SOUND/VOICES.BLK" --city "$C" || step_fail "[4/5] adding the $C car sounds" "DRIVER/SOUND/VOICES.BLK is missing, damaged or not the retail file." "re-copy DRIVER/SOUND from your Driver 1 disc, or remove VOICES.BLK to bake without Driver 1 sounds."
+		"$PY" "$T/add_car_sounds.py" --lev "$OUT/$C.LEV" --voices "$VOICES" --city "$C" || step_fail "[4/5] adding the $C car sounds" "$VOICES is damaged or not the retail file." "re-copy DRIVER/SOUND from your Driver 1 disc, or remove VOICES.BLK to bake without Driver 1 sounds."
 	done
 else
-	echo "  (no DRIVER/SOUND/VOICES.BLK -- Driver 1 cars will use the host city's sounds)"
+	echo "  (no Driver 1 VOICES.BLK found beside $LEV or in DRIVER/SOUND -- Driver 1 cars will use the host city's sounds)"
 fi
 if [ "$BETA" = 1 ]; then
-	if [ -f "EURO43/SOUND/SOUND.SBK" ]; then
-		"$PY" "$T/add_car_sounds.py" --lev "$OUT/BETAMIAMI.LEV" --voices "EURO43/SOUND/SOUND.SBK" --city BETAMIAMI || step_fail "[4/5] adding the Beta Miami sounds" "EURO43/SOUND/SOUND.SBK (or DRIVER/SOUND/VOICES.BLK) is damaged." "re-copy EURO43/SOUND, or delete the EURO43 folder to skip Beta Miami."
-	elif [ -f "DRIVER/SOUND/VOICES.BLK" ]; then
-		"$PY" "$T/add_car_sounds.py" --lev "$OUT/BETAMIAMI.LEV" --voices "DRIVER/SOUND/VOICES.BLK" --city BETAMIAMI || step_fail "[4/5] adding the Beta Miami sounds" "EURO43/SOUND/SOUND.SBK (or DRIVER/SOUND/VOICES.BLK) is damaged." "re-copy EURO43/SOUND, or delete the EURO43 folder to skip Beta Miami."
+	if [ -n "$SBK" ]; then
+		if [ -n "$VOICES" ]; then
+			"$PY" "$T/add_car_sounds.py" --lev "$OUT/BETAMIAMI.LEV" --voices "$SBK" --horns "$VOICES" --city BETAMIAMI || step_fail "[4/5] adding the Beta Miami sounds" "$SBK (or $VOICES) is damaged." "re-copy EURO43/SOUND, or delete the EURO43 folder to skip Beta Miami."
+		else
+			"$PY" "$T/add_car_sounds.py" --lev "$OUT/BETAMIAMI.LEV" --voices "$SBK" --city BETAMIAMI || step_fail "[4/5] adding the Beta Miami sounds" "$SBK is damaged." "re-copy EURO43/SOUND, or delete the EURO43 folder to skip Beta Miami."
+		fi
+	elif [ -n "$VOICES" ]; then
+		"$PY" "$T/add_car_sounds.py" --lev "$OUT/BETAMIAMI.LEV" --voices "$VOICES" --city BETAMIAMI || step_fail "[4/5] adding the Beta Miami sounds" "$VOICES is damaged." "re-copy DRIVER/SOUND, or delete the EURO43 folder to skip Beta Miami."
 	else
-		echo "  (no EURO43/SOUND/SOUND.SBK or DRIVER/SOUND/VOICES.BLK -- BETAMIAMI will use the host city's sounds)"
+		echo "  (no Euro 43 SOUND.SBK or Driver 1 VOICES.BLK found -- BETAMIAMI will use the host city's sounds)"
 	fi
 fi
 

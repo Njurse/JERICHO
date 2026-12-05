@@ -591,6 +591,35 @@ class T(unittest.TestCase):
         self.assertEqual(r["BETA"], "1")
         self.assertTrue(os.path.isfile(os.path.join(r["LEV"], "MIAMI.LEV")))
         self.assertTrue(os.path.isfile(os.path.join(r["EURO43LEV"], "BETAMIAMI.LEV")))
+        # flat GAMES layout: the sound files are found beside LEVELS, with no root DRIVER/ or EURO43/
+        self.assertFalse(os.path.isdir(os.path.join(repo, "DRIVER")))
+        self.assertTrue(os.path.samefile(r["VOICES"], os.path.join(games, "DRIVER", "SOUND", "VOICES.BLK")))
+        self.assertEqual(r["SBK"], "")          # this Euro 43 has no SOUND.SBK
+
+    def test_resolve_sound_files_at_any_nesting(self):
+        # The playtester's wizard import: GAMES/DRIVER/DRIVER/LEVELS and a nested Euro 43.
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        self._d1_folder(os.path.join(games, "DRIVER", "DRIVER"))
+        euro = os.path.join(games, "EURO43", "EURO43")
+        os.makedirs(os.path.join(euro, "LEVELS"))
+        os.makedirs(os.path.join(euro, "SOUND"))
+        open(os.path.join(euro, "LEVELS", "MIAMI.LEV"), "wb").write(b"b" * 50)
+        open(os.path.join(euro, "SOUND", "SOUND.SBK"), "wb").write(b"s" * 50)
+        r = resolve(repo, games)
+        self.assertEqual((r["HAVE_D1"], r["BETA"]), ("1", "1"))
+        self.assertTrue(os.path.samefile(r["LEV"], os.path.join(games, "DRIVER", "DRIVER", "LEVELS")))
+        self.assertTrue(os.path.samefile(r["VOICES"], os.path.join(games, "DRIVER", "DRIVER", "SOUND", "VOICES.BLK")))
+        self.assertTrue(os.path.samefile(r["SBK"], os.path.join(euro, "SOUND", "SOUND.SBK")))
+        self.assertTrue(os.path.samefile(r["EURO43LEV"], os.path.join(euro, "LEVELS")))
+
+    def test_resolve_sound_files_missing_are_empty(self):
+        repo = self._repo()
+        games = os.path.join(repo, "GAMES")
+        self._d1_folder(os.path.join(games, "DRIVER"))
+        os.remove(os.path.join(games, "DRIVER", "SOUND", "VOICES.BLK"))
+        r = resolve(repo, games)
+        self.assertEqual((r["HAVE_D1"], r["VOICES"], r["SBK"]), ("1", "", ""))
 
 
 

@@ -154,6 +154,22 @@ def find_game(repo_root, games_dir, game_id):
     return None
 
 
+def _sound_file(base, levels, name):
+    """SOUND/<name> in the game folder that holds LEVELS, wherever that folder is nested.
+
+    base is the folder find_game() chose and levels its LEVELS folder. When the .LEV
+    files sit in base itself (a flat copy), SOUND is a sibling of base instead.
+    """
+    homes = [base]
+    if levels and os.path.normcase(os.path.abspath(levels)) == os.path.normcase(os.path.abspath(base)):
+        homes.append(os.path.dirname(os.path.abspath(base)))
+    for home in homes:
+        hit = _find_ci(home, "SOUND", name)
+        if hit and os.path.isfile(hit):
+            return os.path.abspath(hit)
+    return ""
+
+
 def resolve(repo_root, games_dir=None):
     """Absolute paths the bake scripts need. Missing games are omitted or empty."""
     repo_root = os.path.abspath(repo_root) if repo_root else None
@@ -172,6 +188,8 @@ def resolve(repo_root, games_dir=None):
         "HAVE_D2": "0",
         "HAVE_D1": "0",
         "BETA": "0",
+        "VOICES": "",
+        "SBK": "",
     }
 
     d2 = find_game(repo_root, games_dir, "driver2")
@@ -190,6 +208,7 @@ def resolve(repo_root, games_dir=None):
         out["LEV"] = os.path.abspath(levels or d1)
         if _has_any_lev(out["LEV"], ("MIAMI.LEV",)):
             out["HAVE_D1"] = "1"
+        out["VOICES"] = _sound_file(d1, levels, "VOICES.BLK")
 
     euro = find_game(repo_root, games_dir, "driver1-euro43")
     if euro:
@@ -198,6 +217,7 @@ def resolve(repo_root, games_dir=None):
         out["EURO43LEV"] = os.path.abspath(levels or euro)
         if _has_any_lev(out["EURO43LEV"], ("MIAMI.LEV", "BETAMIAMI.LEV")):
             out["BETA"] = "1"
+        out["SBK"] = _sound_file(euro, levels, "SOUND.SBK")
 
     return out
 
@@ -296,7 +316,7 @@ def register_existing(repo_root, games_dir):
 def format_env(vals, fmt):
     """Bake-launcher assignments for cmd.exe or sh."""
     keys = ("LEV", "D2", "D2ROOT", "D2MISSIONS", "EURO43", "EURO43LEV",
-            "HAVE_D2", "HAVE_D1", "BETA", "GAMES", "ROOT")
+            "HAVE_D2", "HAVE_D1", "BETA", "VOICES", "SBK", "GAMES", "ROOT")
     lines = []
     if fmt == "bat":
         for k in keys:
@@ -337,7 +357,7 @@ def main(argv=None):
     if a.format == "text":
         text = "".join("%s=%s\n" % (k, vals[k]) for k in (
             "LEV", "D2", "D2ROOT", "D2MISSIONS", "EURO43", "EURO43LEV",
-            "HAVE_D2", "HAVE_D1", "BETA", "GAMES", "ROOT"))
+            "HAVE_D2", "HAVE_D1", "BETA", "VOICES", "SBK", "GAMES", "ROOT"))
     else:
         text = format_env(vals, a.format)
     if a.out:
