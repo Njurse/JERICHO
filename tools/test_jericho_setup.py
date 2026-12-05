@@ -5,6 +5,7 @@
 import hashlib
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -333,6 +334,20 @@ class T(unittest.TestCase):
         with self.assertRaises(SetupError) as c:
             add_image(cue, os.path.join(blocker, "GAMES"))
         self.assertIn("could not create the games folder", c.exception.what)
+
+    def test_euro43_magazine_disc_with_the_demo_in_a_subfolder(self):
+        # Euro Demo 43 holds many demos; the Driver demo is in its own folder, maybe without LEVELS/
+        other = {"SYSTEM.CNF": b"BOOT = cdrom:\\SCED_011.53;1\r\n", "BUGSLIFE/BUG.EXE": b"x" * 3000}
+        for lev in ("MIAMI.LEV", "BETAMIAMI.LEV"):
+            d = tempfile.mkdtemp()
+            games = os.path.join(d, "GAMES")
+            cue, _ = write_disc(d, dict(other, **{"DRIVER/" + lev: b"m" * 5000, "DRIVER/DRIVER.EXE": b"e" * 3000, "DRIVER/SOUND.SBK": b"s" * 3000}))
+            g = add_image(cue, games)
+            self.assertEqual(g["id"], "driver1-euro43")
+            self.assertEqual(sorted(g["files"]), ["DRIVER.EXE", "LEVELS/" + lev, "SOUND/SOUND.SBK"])
+            self.assertEqual(g["audio"], [])
+            self.assertEqual(resolve(d, games)["BETA"], "1")
+            shutil.rmtree(d, ignore_errors=True)
 
     def test_euro43_folder_with_betamiami_and_driverpc_is_force_only(self):
         f = os.path.join(self.d, "EURO43"); os.makedirs(os.path.join(f, "LEVELS")); os.makedirs(os.path.join(f, "SOUND"))

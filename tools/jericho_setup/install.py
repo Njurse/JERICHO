@@ -9,7 +9,8 @@ from .discimage import open_image
 from .errors import SetupError
 from .extract import extract_audio, extract_files, plan_bytes, safe_join
 from .iso9660 import read_tree
-from .profiles import BY_ID, describe_release, identify, profile_for_serial, release_for_serial, release_of, serial_from_system_cnf
+from .iso9660 import Entry
+from .profiles import BY_ID, describe_release, euro43_layout, identify, profile_for_serial, release_for_serial, release_of, serial_from_system_cnf
 from .store import game_dir, load_game, merge_tree, save_game
 
 
@@ -61,9 +62,16 @@ def add_image(path, games_dir, force_game=None, want_audio=True, force=False, pr
             prof, root = identify([e.path for e in files], sprof.id)
         if not prof:
             seen = sorted({e.path.split("/")[0] for e in files})[:8]
+            if sprof:       # the product code names the disc, but the game's level files are not on it
+                seen = ["%s; no MIAMI.LEV found, .LEV files: %s" % (serial, ", ".join(e.path for e in files if e.path.upper().endswith(".LEV"))[:200] or "none")] + seen
             raise SetupError("this disc is not one JERICHO knows (it holds: %s)." % (", ".join(seen) or "nothing"),
                              "it is a different game, or a disc that only holds extras (a demo, a bonus disc).",
                              "pick your Driver 1 or Driver 2 game disc. If you are sure it is one of them, run again with --game driver1 (or driver2).")
+        if prof.id == "driver1-euro43":
+            # a magazine disc: take the Driver demo's folder only, and none of the disc's music
+            keep = euro43_layout([e.path for e in files], root)
+            files = [Entry(keep[e.path], e.extent, e.size) for e in files if e.path in keep]
+            want_audio = False
         game = load_game(games_dir, prof.id) or {
             "schema": SCHEMA, "id": prof.id, "title": prof.title, "profile": prof.id,
             "discs": [], "files": {}, "audio": []}

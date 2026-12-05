@@ -54,6 +54,8 @@ def read_tree(img, track):
             if nb in (b"\x00", b"\x01"):
                 continue
             name = re.sub(r";\d+$", "", nb.decode("latin-1"))
+            if not flags & 2 and name.endswith(".") and not name.endswith(".."):
+                name = name[:-1]          # ISO 9660 writes a file with no extension as "NAME."
             if _unsafe(name):
                 skipped.append(prefix + name)
                 continue

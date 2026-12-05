@@ -10,13 +10,25 @@ only used as "any of", so a wrong guess cannot reject a good disc.
 import re
 
 
+def leaf_root(upper_path, names):
+    """Game root for a path whose file name is in names: the folder that holds LEVELS/ when the
+    file sits in one, else the folder the file is in. None if the name does not match."""
+    folder, _, leaf = upper_path.rpartition("/")
+    if leaf not in names:
+        return None
+    if folder.rpartition("/")[2] == "LEVELS":
+        return folder.rpartition("/")[0]
+    return folder
+
+
 class Profile:
-    def __init__(self, id, title, legacy_dir, required=(), any_of=(), forbidden=(), note="", serials=None, force_only=False):
+    def __init__(self, id, title, legacy_dir, required=(), any_of=(), forbidden=(), note="", serials=None, force_only=False, leaf_any_of=()):
         self.id, self.title, self.legacy_dir = id, title, legacy_dir
         self.folder = legacy_dir or id.upper()       # its folder under GAMES/, capitalised like the game's own
         self.force_only = force_only          # never auto-detected; only when the user picks this game
         self.serials = serials or {}          # product code -> disc number (0 = single disc)
         self.required, self.any_of, self.forbidden, self.note = tuple(required), tuple(any_of), tuple(forbidden), note
+        self.leaf_any_of = tuple(leaf_any_of)  # file names accepted in ANY folder (a demo disc keeps its game in a subfolder)
 
     def match(self, paths):
         """game root (a folder prefix, maybe "") if the disc is this game, else None."""
@@ -37,6 +49,12 @@ class Profile:
             return None
         if self.any_of:
             hit = [find(f) for f in self.any_of if find(f) is not None]
+            if not hit:
+                return None
+            roots.append(hit[0])
+        if self.leaf_any_of:
+            hit = [leaf_root(u, self.leaf_any_of) for u in sorted(up)]
+            hit = [h for h in hit if h is not None]
             if not hit:
                 return None
             roots.append(hit[0])
@@ -63,8 +81,11 @@ D2_RELEASES = {
 # Order matters: the most specific profile first.
 PROFILES = [
     Profile("driver1-euro43", "Driver 1 Euro Demo 43", "EURO43",
-            any_of=["LEVELS/MIAMI.LEV", "LEVELS/BETAMIAMI.LEV"],     # MIAMI.LEV (repo, BAKE_D1_CARS); BETAMIAMI.LEV seen in a real folder
-            forbidden=["LEVELS/FRISCO.LEV"],
+            # MIAMI.LEV (repo, BAKE_D1_CARS); BETAMIAMI.LEV seen in a real folder. The real disc is a
+            # multi-demo magazine disc (Mode 2, 315 MB) whose Driver demo is NOT at the disc root, so the
+            # file is accepted in any folder, with or without a LEVELS/ folder around it.
+            leaf_any_of=["MIAMI.LEV", "BETAMIAMI.LEV"],
+            forbidden=["FRISCO.LEV"],
             note="the Beta Miami source", serials={"SCED-01153": 0}),
     Profile("driver1", "Driver 1", "DRIVER",
             required=["LEVELS/MIAMI.LEV", "LEVELS/FRISCO.LEV", "LEVELS/NEWYORK.LEV", "LEVELS/LA.LEV"],  # (repo)
@@ -134,3 +155,26 @@ def serial_from_system_cnf(data):
     """"SLUS-01161"-style product code from SYSTEM.CNF bytes, or ''."""
     m = re.search(rb"BOOT\s*=\s*cdrom:\\*/*([A-Za-z]{4})[_\-]?(\d{3})\.?(\d{2})", data, re.I)
     return ("%s-%s%s" % (m.group(1).decode().upper(), m.group(2).decode(), m.group(3).decode())) if m else ""
+
+
+def euro43_layout(paths, root):
+    """{disc path: stored path} for the Driver demo on a Euro Demo 43 disc.
+
+    The demo shares the disc with other demos (Soul Reaver, Rollcage, ...), so only the
+    folder `root` is taken, and its level and sound files are put where the bake looks:
+    LEVELS/<x>.LEV and SOUND/<x>.SBK. With root "" (the demo owns the disc root) every
+    file is kept as it is.
+    """
+    if not root:
+        return {p: p for p in paths}
+    pre = root.upper() + "/"
+    taken = {p[len(pre):]: p for p in paths if p.upper().startswith(pre)}
+    out = {}
+    for rel, p in taken.items():
+        folder, _, leaf = rel.rpartition("/")
+        want = {"LEV": "LEVELS", "SBK": "SOUND"}.get(leaf.rpartition(".")[2].upper())
+        dest = rel
+        if want and folder.rpartition("/")[2].upper() != want and (want + "/" + leaf) not in taken:
+            dest = want + "/" + leaf
+        out[p] = dest
+    return out
