@@ -157,6 +157,28 @@ def serial_from_system_cnf(data):
     return ("%s-%s%s" % (m.group(1).decode().upper(), m.group(2).decode(), m.group(3).decode())) if m else ""
 
 
+def paths_under_root(paths, root):
+    """{original: stored} with the disc's wrapper folder (DRIVER/, DRIVER2/) removed.
+
+    A retail or demo disc sometimes keeps its files in a folder of the same name as the
+    game. Extracting that as-is produced GAMES/DRIVER/DRIVER/LEVELS, which the bake then
+    used as the base for a relative EURO43/ path that pointed at the wrong place.
+    SYSTEM.CNF at the disc root is kept so the serial is still recorded. Other files
+    outside the wrapper are dropped when a wrapper is set.
+    """
+    if not root:
+        return {p: p for p in paths}
+    pre = root.upper() + "/"
+    out = {}
+    for p in paths:
+        u = p.upper()
+        if u.startswith(pre):
+            out[p] = p[len(root) + 1:]
+        elif u == "SYSTEM.CNF" or u.endswith("/SYSTEM.CNF"):
+            out[p] = "SYSTEM.CNF"
+    return out
+
+
 def euro43_layout(paths, root):
     """{disc path: stored path} for the Driver demo on a Euro Demo 43 disc.
 

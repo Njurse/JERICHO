@@ -10,7 +10,7 @@ from .errors import SetupError
 from .extract import extract_audio, extract_files, plan_bytes, safe_join
 from .iso9660 import read_tree
 from .iso9660 import Entry
-from .profiles import BY_ID, describe_release, euro43_layout, identify, profile_for_serial, release_for_serial, release_of, serial_from_system_cnf
+from .profiles import BY_ID, describe_release, euro43_layout, identify, paths_under_root, profile_for_serial, release_for_serial, release_of, serial_from_system_cnf
 from .store import game_dir, load_game, merge_tree, save_game
 
 
@@ -72,6 +72,12 @@ def add_image(path, games_dir, force_game=None, want_audio=True, force=False, pr
             keep = euro43_layout([e.path for e in files], root)
             files = [Entry(keep[e.path], e.extent, e.size) for e in files if e.path in keep]
             want_audio = False
+            root = ""
+        elif root:
+            # strip the DRIVER/ (or DRIVER2/) wrapper so files land in GAMES/<GAME>/LEVELS
+            keep = paths_under_root([e.path for e in files], root)
+            files = [Entry(keep[e.path], e.extent, e.size) for e in files if e.path in keep]
+            root = ""
         game = load_game(games_dir, prof.id) or {
             "schema": SCHEMA, "id": prof.id, "title": prof.title, "profile": prof.id,
             "discs": [], "files": {}, "audio": []}

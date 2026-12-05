@@ -2658,6 +2658,8 @@ void PrintCommandLineArguments()
 #endif
 		"  -nointro : disable intro screens\n"
 		"  -nofmv : disable all FMVs\n"
+		"  -skipsetup : (JERICHO) skip the 'not set up' and migrate dialogs and start\n"
+		"        with whatever game files are already present\n"
 		"  -nomods : (JERICHO) hard-disable every module for this boot, ignoring\n"
 		"        modlist.ini and mod.toml defaults (diagnostic; proves zero mods)\n"
 		"  -help : print this list to the terminal and exit\n"
@@ -2731,6 +2733,69 @@ static int JerFileOk(const char* path)
 #define JER_SETUP_SCRIPT "SETUP_JERICHO.sh"
 #endif
 
+#define JER_SETUP_SKIP "JERICHO/CONFIG/setup_skip.declined"
+
+/* The engine fonts live under gDataFolder (DRIVER2\). After setup, that folder
+ * may be a junction to GAMES/DRIVER2, or one wrapper folder too deep
+ * (GAMES/DRIVER2/DRIVER2). Try those before saying the game is not set up. */
+static int JerFontsAt(const char* prefix)
+{
+	char a[160], b[160];
+
+	snprintf(a, sizeof(a), "%sDATA\\FEFONT.BNK", prefix);
+	snprintf(b, sizeof(b), "%sGFX\\FONT2.FNT", prefix);
+	return JerFileOk(a) && JerFileOk(b);
+}
+
+static int JerGameFilesPresent(void)
+{
+	static const char* const kTry[] = {
+		"DRIVER2\\",
+		"GAMES\\DRIVER2\\",
+		"GAMES\\DRIVER2\\DRIVER2\\",
+		"DRIVER2\\DRIVER2\\",
+		"",
+	};
+	int i;
+
+	if (JerFontsAt(gDataFolder))
+		return 1;
+	for (i = 0; i < (int)(sizeof(kTry) / sizeof(kTry[0])); i++)
+	{
+		if (JerFontsAt(kTry[i]))
+		{
+			if (strlen(kTry[i]) < sizeof(gDataFolder))
+				strcpy(gDataFolder, kTry[i]);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static int JerWantSkipSetup(int argc, char** argv)
+{
+	int i;
+
+	if (JerFileOk(JER_SETUP_SKIP))
+		return 1;
+	for (i = 1; i < argc; i++)
+	{
+		if (!strcmp(argv[i], "-skipsetup") || !strcmp(argv[i], "--skipsetup"))
+			return 1;
+	}
+	return 0;
+}
+
+static void JerRememberSkipSetup(void)
+{
+	FILE* f;
+
+	/* CONFIG/ may already exist; ignore failure so Play anyway still continues. */
+	f = fopen(JER_SETUP_SKIP, "wb");
+	if (f != NULL)
+		fclose(f);
+}
+
 static void JerRunSetupWizard(void)
 {
 #if defined(_WIN32)
@@ -2765,28 +2830,43 @@ static int JerSetupAsk(const char* title, const char* msg, const char* yes, cons
 	return id;
 }
 
-/* Not set up (no game files where the game looks): explain the 0.14.2 GAMES/
- * layout and offer the wizard. Shown with or without the wizard script; without
- * it the box only explains. 1 = the wizard was started (exit now). */
+/* Not set up (no engine files where the game looks): explain the 0.14.2 GAMES/
+ * layout and offer the wizard. 1 = wizard started (exit), 2 = Close (exit),
+ * 3 = Play anyway (continue this boot, and do not ask again). */
 static int JerNotSetUpScreen(const char* folder)
 {
 	(void)folder;
-	char str[240];
+	char str[280];
 	int haveWizard = JerFileOk(JER_SETUP_SCRIPT);
+	int ans;
 
 	snprintf(str, sizeof(str),
 		"JERICHO 0.14.2 stores game files in a GAMES/ folder.\n\n"
-		"Run setup (%s), or move your existing game data into GAMES/ and run setup once.",
+		"Run setup (%s), or move your existing game data into GAMES/ and run setup once.\n\n"
+		"Play anyway starts the game with the files that are already here.",
 		JER_SETUP_SCRIPT);
 	if (!haveWizard)
 	{
-		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "JERICHO is not set up", str, NULL);
-		return 0;
+		ans = JerSetupAsk("JERICHO is not set up", str, "Play anyway", "Close", NULL);
+		if (ans == 1)
+		{
+			JerRememberSkipSetup();
+			return 3;
+		}
+		return 2;
 	}
-	if (JerSetupAsk("JERICHO is not set up", str, "Run setup", "Close", NULL) != 1)
-		return 0;
-	JerRunSetupWizard();
-	return 1;
+	ans = JerSetupAsk("JERICHO is not set up", str, "Run setup", "Close", "Play anyway");
+	if (ans == 1)
+	{
+		JerRunSetupWizard();
+		return 1;
+	}
+	if (ans == 3)
+	{
+		JerRememberSkipSetup();
+		return 3;
+	}
+	return 2;
 }
 
 /* Game data in the old hand-copied layout (DRIVER2/LEVELS and no GAMES/DRIVER2):
@@ -3051,18 +3131,19 @@ int redriver2_main(int argc, char** argv)
 #endif
 
 #if !defined(PSX) && !defined(__EMSCRIPTEN__)
-	// verify installation
-	if (!FileExists("DATA\\FEFONT.BNK") || !FileExists("GFX\\FONT2.FNT"))
+	// verify installation: engine fonts under gDataFolder, or the GAMES/DRIVER2
+	// copies (including one extra wrapper folder from a nested ISO extract).
+	if (!JerGameFilesPresent())
 	{
 		char str[320];
 		sprintf(str, "Cannot initialize REDRIVER2\n\nGame files not found by folder '%s'\n", gDataFolder);
 		printError("%s", str);
-		JerNotSetUpScreen(gDataFolder);	// JERICHO: explain the GAMES/ layout; may start the setup wizard
-		return -1;
+		if (!JerWantSkipSetup(argc, argv) && JerNotSetUpScreen(gDataFolder) != 3)
+			return -1;	// Close, or the wizard was started
 	}
 
 	// JERICHO: game data in the old hand-copied layout -> recommend the wizard
-	if (argc <= 1 && JerMigratePrompt())
+	if (argc <= 1 && !JerWantSkipSetup(argc, argv) && JerMigratePrompt())
 		return -1;
 
 	// init language
