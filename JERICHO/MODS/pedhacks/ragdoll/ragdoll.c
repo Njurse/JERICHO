@@ -68,7 +68,7 @@
 #define RD_ITERATIONS		12
 #define RD_GROUND_FRICTION	0.44f	/* tangential speed kept per grounded tick (low speed) */
 #define RD_SLIDE_DECEL		1.6f	/* a fast slide loses at most this much speed per grounded tick (units/tick) */
-#define RD_BAIL_CLAMP		90.0f	/* max joint speed after a bail-out (a car can be going much faster than a hit) */
+#define RD_BAIL_CLAMP		200.0f	/* max joint speed after a bail-out (a car can be going much faster than a hit) */
 #define RD_BAIL_KICK		0.10f	/* outward kick through the door, fraction of the car speed */
 #define RD_BAIL_TUMBLE		0.004f	/* forward pitch rate (rad/tick) per unit of car speed, capped */
 #define RD_LIMB_THICKNESS	6.0f	/* non-foot joints rest this far above the plane */
@@ -371,6 +371,7 @@ static int sPushHeld;	/* ticks a numpad push key has been held while idle */
 static int sBailCarId = -1, sBailCarUntil;	/* the car just left: no hull collision with it for a moment */
 static int sBailPending;	/* thrown from a car: seed from the seat with the car's velocity */
 static V3 sBailV, sBailCar, sBailOut;
+static int sBailFrame;	/* FrameCnt when the bail was requested */
 static float sBailCarY, sBailYaw, sBailHalfW;
 static int sHitPending;		/* a car hit started this ragdoll: apply sHitVel at capture */
 static V3 sHitVel;
@@ -390,6 +391,8 @@ static V3 sFwdRestW = { 0, 0, 1 };
 static int sSetTrafficIgnore = 0;	/* civilian traffic does not brake for the on-foot player */
 static int sSetVolume = 100;		/* impact sound volume, percent */
 static int sPadDown;
+static unsigned int sPadPrevWord;
+static int sPadUpTicks;	/* consecutive ticks R1 has been up */
 static int sPadFrame = -1000;
 static int sToneAge;
 static int sToggleLogs;
@@ -1993,6 +1996,7 @@ static int RagdollOnPedMove(void* userdata, void* args)
 
 		gJerBailRequest = 0;
 		sBailV = cv;
+		sBailFrame = FrameCnt;
 		sBailCar = v3((float)gJerBailPos[0], 0.0f, (float)gJerBailPos[2]);
 		sBailCarY = (float)gJerBailPos[1];
 		sBailOut = vnorm(away, v3(1, 0, 0));
@@ -2067,21 +2071,41 @@ static int RagdollOnPedInput(void* userdata, void* args)
 	 * take the current state as the baseline so a held or stale button can
 	 * never look like a fresh press */
 	if (FrameCnt - sPadFrame > 2)
+	{
 		sPadDown = down;
+		sPadPrevWord = raw;
+		sPadUpTicks = down ? 0 : 2;
+	}
 
 	sPadFrame = FrameCnt;
 
-	if (down && !sPadDown)
+	/* R1 is mapped bit 0x8: PsyX_pad.cpp puts R1 at raw 0x800 and MapPad byte-swaps the word,
+	 * so 0x800 -> 0x0008 (MPAD_R1). A press only counts when R1 was up for 2+ ticks and it is
+	 * the one bit that changed this tick (any other button changing alongside is not a toggle) */
 	{
-		if (sToggleLogs < 8)
+		unsigned int changed = raw ^ sPadPrevWord;
+
+		if (down && !sPadDown && sPadUpTicks >= 2 && (changed & ~(unsigned int)RD_TOGGLE_PAD) == 0u)
+		{
+			if (sToggleLogs < 24)
+			{
+				sToggleLogs++;
+				jer_log("ragdoll: start cause=toggle-pad word=%04x prev=%04x changed=%04x direct=%04x a->pad=%04x\n",
+					raw, sPadPrevWord, changed, (unsigned int)Pads[(int)pl->padid].direct, (unsigned int)a->pad);
+			}
+
+			sCause = "toggle-pad";
+			ragdoll_set_state(ragdoll_get_state() == RAGDOLL_NONE ? RAGDOLL_FULL : RAGDOLL_NONE);
+			sCause = NULL;
+		}
+		else if (down && !sPadDown && sToggleLogs < 24)
 		{
 			sToggleLogs++;
-			jer_log("ragdoll: pad toggle, raw mapped word=%04x pad=%04x\n", raw, (unsigned int)a->pad);
+			jer_log("ragdoll: pad toggle REJECTED word=%04x prev=%04x changed=%04x up=%d\n", raw, sPadPrevWord, changed, sPadUpTicks);
 		}
 
-		sCause = "toggle-pad";
-		ragdoll_set_state(ragdoll_get_state() == RAGDOLL_NONE ? RAGDOLL_FULL : RAGDOLL_NONE);
-		sCause = NULL;
+		sPadUpTicks = down ? 0 : sPadUpTicks + 1;
+		sPadPrevWord = raw;
 	}
 
 	sPadDown = down;
@@ -2336,6 +2360,33 @@ static void SeedBail(void)
 	V3 car = sBailCar;
 	float g0, cA, cB, cy, pelvisY, speed, wp, wr, kick, lift;
 	int i, side;
+
+	/* The capture happens a few ticks after the bail was requested (the skeleton hook has to
+	 * run first), and the car has kept going meanwhile: seat the body at the car's CURRENT
+	 * position and give it the car's measured average speed since the bail. Seeding from the
+	 * request-time position left the body (speed x delay) behind the car. */
+	{
+		int dt = FrameCnt - sBailFrame;
+
+		if (sBailCarId >= 0 && sBailCarId < MAX_CARS && dt > 0 && dt < 30 && car_data[sBailCarId].controlType != 0)
+		{
+			const CAR_DATA* bc = &car_data[sBailCarId];
+			V3 now = v3((float)bc->hd.where.t[0], 0.0f, (float)bc->hd.where.t[2]);
+			V3 avg = v3((now.x - sBailCar.x) / (float)dt, sBailV.y, (now.z - sBailCar.z) / (float)dt);
+
+			jer_log("ragdoll: bail catch-up: %d ticks since request, car moved (%d,%d), measured speed=%d vs handling speed=%d\n", dt,
+				(int)(now.x - sBailCar.x), (int)(now.z - sBailCar.z), (int)sqrtf(avg.x * avg.x + avg.z * avg.z),
+				(int)sqrtf(sBailV.x * sBailV.x + sBailV.z * sBailV.z));
+
+			car = now;
+			sBailV = avg;
+		}
+	}
+
+	sBailCarUntil = FrameCnt + 6;
+	sBailGraceUntil = FrameCnt + 45;
+	sBailTrackUntil = FrameCnt + 66;
+	sBailTrackPrevFrame = -1000;
 
 	fwd.y = 0.0f;
 	fwd = vnorm(fwd, v3(0, 0, 1));
