@@ -128,8 +128,8 @@ Python 3 on `PATH`.
   from the `-Wl,--export-dynamic` exe at `dlopen` time.
 
 Produces `myaddon\myaddon.dll` (Windows) or `myaddon/myaddon.so` (Linux).
-For distribution, copy `JERICHO/build.py` into this folder so the SDK stays
-self-contained.
+For distribution, copy `JERICHO/build.py` and the `JERICHO/jbuild/` package into
+this folder so the SDK stays self-contained.
 
 ## Installing
 

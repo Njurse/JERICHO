@@ -45,7 +45,7 @@ set "DRIVER=%~dp0build.py"
 if not exist "%DRIVER%" set "DRIVER=%~dp0..\build.py"
 if not exist "%DRIVER%" (
     echo JERICHO: build.py was not found next to build_mods.bat or one level up.
-    echo          For a standalone SDK, copy JERICHO\build.py into this folder.
+    echo          For a standalone SDK, copy JERICHO\build.py and JERICHO\jbuild into this folder.
     exit /b 4
 )
 
