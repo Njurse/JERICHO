@@ -344,6 +344,7 @@ static int sSetBouncePct = 30;		/* restitution, percent (RD_BOUNCE) */
 static int sSetTone = 1;
 static int sSetCars = 1;
 static int sSetSounds = 1;
+static int sSetCoast = 1;	/* the car you bailed out of keeps rolling */
 static int sSetOverlay = 0;	/* debug: draw the player ped's bones */
 static int sOvKeyDown;
 static V3 sOvPose[RD_NB];	/* the pose being drawn, world, captured in the skeleton hook */
@@ -1710,7 +1711,7 @@ static int RagdollOnPedMove(void* userdata, void* args)
 		sBailHalfW = (float)gJerBailHalfW;
 		sBailPending = 1;
 		sBailCarId = gJerBailCarId;
-		sBailCarUntil = FrameCnt + 50;
+		sBailCarUntil = FrameCnt + 6;
 		sHitPending = 0;
 		sHitJoint = -1;
 		sHitTriggered = 1;
@@ -2042,9 +2043,9 @@ static void SeedBail(void)
 	lat.y = 0.0f;
 	lat = vnorm(lat, v3(1, 0, 0));
 
-	/* seat: from the car centre towards the door, 40% of the half width */
+	/* seat: at the door, just outside the hull (the car keeps full collision) */
 	{
-		float t = 0.40f * sBailHalfW;
+		float t = 1.10f * sBailHalfW + 14.0f;	/* just outside the door, so the car hull is not around the body */
 
 		seat = vadd(car, vmul(sBailOut, t));
 	}
@@ -2358,8 +2359,8 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 
 #define RD_CFG_MOD "pedhacks"
 
-enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COUNT };
-static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT };
+enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_COUNT };
+static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST };
 
 static int RmStep(int value, int dir, int step, int lo, int hi)
 {
@@ -2383,6 +2384,7 @@ static void RmSave(void)
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_auto_getup", sSetAutoGetUp);
 	jer_config_set_int(RD_CFG_MOD, "ragdoll_car_force_pct", sSetCarForce);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_bail_out", sSetBail);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_coast", sSetCoast);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_blood", sSetBlood);
 	jer_config_set_int(RD_CFG_MOD, "ragdoll_blood_pct", sSetBloodPct);
 }
@@ -2414,6 +2416,7 @@ static void RmLabel(void* ud, char* out, int max)
 	case RM_BLOOD:	snprintf(out, (size_t)max, "Blood effects: %s", sSetBlood ? "On" : "Off"); break;
 	case RM_BLOODAMT:	snprintf(out, (size_t)max, "Blood amount: %d%%", sSetBloodPct); break;
 	case RM_BAIL:	snprintf(out, (size_t)max, "Bail out at speed: %s", sSetBail ? "On" : "Off"); break;
+	case RM_COAST:	snprintf(out, (size_t)max, "Abandoned car coasts: %s", sSetCoast ? "On" : "Off"); break;
 	case RM_GETUP:	snprintf(out, (size_t)max, "Auto get up after hit: %s", sSetAutoGetUp ? "On" : "Off"); break;
 	case RM_OVERLAY:	snprintf(out, (size_t)max, "Bone overlay (F10): %s", sSetOverlay ? "On" : "Off"); break;
 	case RM_TRAFFIC:	snprintf(out, (size_t)max, "Traffic ignores ped: %s", sSetTrafficIgnore ? "On" : "Off"); break;
@@ -2447,6 +2450,7 @@ static int RmActivate(void* ud, int dir)
 	case RM_BLOOD:	sSetBlood = !sSetBlood; break;
 	case RM_BLOODAMT:	sSetBloodPct = RmStep(sSetBloodPct, dir ? dir : 1, 25, 25, 200); break;
 	case RM_BAIL:	sSetBail = !sSetBail; gJerBailOutAtSpeed = sSetBail && sSetEnabled; break;
+	case RM_COAST:	sSetCoast = !sSetCoast; gJerBailCoast = sSetCoast; break;
 	case RM_TRAFFIC:	sSetTrafficIgnore = !sSetTrafficIgnore; jer_civ_ignore_ped(sSetTrafficIgnore); break;
 	default:		return JER_PAUSE_QUIT_NONE;
 	}
@@ -2472,6 +2476,7 @@ static const JER_PAUSE_MENU_ITEM kRmCarItems[] =
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_FORCE], NULL, 1 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_GETUP], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_BAIL], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_COAST], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_TRAFFIC], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_CARS], NULL, 0 },
 };
@@ -2528,6 +2533,8 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sSetAutoGetUp = jer_config_get_bool(RD_CFG_MOD, "ragdoll_auto_getup", 1);
 	sSetCarForce = jer_config_get_int(RD_CFG_MOD, "ragdoll_car_force_pct", 100);
 	sSetBail = jer_config_get_bool(RD_CFG_MOD, "ragdoll_bail_out", 0);
+	sSetCoast = jer_config_get_bool(RD_CFG_MOD, "ragdoll_coast", 1);
+	gJerBailCoast = sSetCoast;
 	sSetBlood = jer_config_get_bool(RD_CFG_MOD, "ragdoll_blood", 0);
 	sSetBloodPct = jer_config_get_int(RD_CFG_MOD, "ragdoll_blood_pct", 100);
 	gJerBailOutAtSpeed = sSetBail && sSetEnabled;

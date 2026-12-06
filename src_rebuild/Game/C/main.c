@@ -1156,7 +1156,20 @@ void StepSim(void)
 				break;
 			}
 			case CONTROL_TYPE_CIV_AI:
-				CivControl(cp);
+				/* JERICHO: a car the player bailed out of coasts (no brake, no handbrake, steering as
+				 * left) until it is nearly stopped or 12 s pass, then the normal civilian AI takes it */
+				if (gJerCoastCarId == cp->id && FrameCnt < gJerCoastUntil && ABS(FIXEDH(cp->hd.wheel_speed)) > 3)
+				{
+					cp->thrust = 0;
+					cp->handbrake = 0;
+				}
+				else
+				{
+					if (gJerCoastCarId == cp->id)
+						gJerCoastCarId = -1;
+
+					CivControl(cp);
+				}
 				break;
 			case CONTROL_TYPE_PURSUER_AI:
 				CopControl(cp);

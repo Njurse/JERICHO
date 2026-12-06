@@ -301,6 +301,9 @@ int gJerBailDir;	/* car heading at the bail */
 int gJerBailYawRate;
 int gJerBailHalfW;	/* car colBox half width */
 int gJerBailCarId = -1;
+int gJerBailCoast = 1;	/* option: the abandoned car coasts (no brake / handbrake) */
+int gJerCoastCarId = -1;
+int gJerCoastUntil;
 int gJerBailHalfL;	/* car colBox half length */
 
 int ghost_mode = 0;
@@ -1315,6 +1318,17 @@ void ProcessCarPad(CAR_DATA* cp, u_int pad, char PadSteer, char use_analogue)
 							gJerBailPos[2] = cp->hd.where.t[2];
 							gJerBailDir = cp->hd.direction;
 							gJerBailCarId = cp->id;
+
+							/* the car just lost its driver: ChangeCarPlayerToPed made it civilian AI with
+							 * thrust STOP (that brakes it to a halt). Keep it coasting instead; main.c skips
+							 * CivControl for it until it has nearly stopped or a timeout. */
+							if (gJerBailCoast)
+							{
+								gJerCoastCarId = cp->id;
+								gJerCoastUntil = FrameCnt + 360;
+								cp->thrust = 0;
+								cp->handbrake = 0;
+							}
 							gJerBailYawRate = gJerCarYawRate;
 							gJerBailHalfW = car_cosmetics[cp->ap.model].colBox.vx;
 							gJerBailHalfL = car_cosmetics[cp->ap.model].colBox.vz;

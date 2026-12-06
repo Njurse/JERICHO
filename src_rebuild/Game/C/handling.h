@@ -18,6 +18,9 @@ extern int gJerBailYawRate;
 extern int gJerBailHalfW;
 extern int gJerBailHalfL;
 extern int gJerBailCarId;
+extern int gJerBailCoast;
+extern int gJerCoastCarId;
+extern int gJerCoastUntil;
 
 extern int ghost_mode;
 extern int playerghost;
