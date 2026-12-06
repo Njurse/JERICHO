@@ -7,7 +7,8 @@ knows how to generate project files and call the compiler. The in-game
 the build logic lives in exactly one place.
 
 ```
-JERICHO/build.py                        the driver (Python 3, stdlib only)
+JERICHO/build.py                        the driver entry point (Python 3, stdlib only)
+JERICHO/jbuild/                         the driver's implementation (paths, backends, commands)
 JERICHO/build_game.bat / build_game.sh  shims: build / rebuild a deep mod, or the game
 JERICHO/build_mods.bat / build_mods.sh  shims: build every runtime addon (DLL / .so)
 JERICHO/build_restart.bat / .sh         the detached rebuild used by Compile Mods
@@ -63,7 +64,7 @@ in the repo (`JERICHO/`) or beside the exe (`bin/<cfg>/JERICHO/`).
 
 ## Backends — and porting to a new platform
 
-`build.py` picks a backend from `os.name` / `sys.platform`. Two ship today:
+`build.py` picks a backend from `os.name` / `sys.platform` (the `Backend` classes live in `jbuild/backends.py`). Two ship today:
 
 | OS | Project files | Compiler | Addon binary | Symbol export |
 |---|---|---|---|---|

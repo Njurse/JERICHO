@@ -7,7 +7,7 @@ places:
 | Concern | Where | What a port does |
 |---|---|---|
 | **Runtime host layer** — load a module binary, scan a folder, run a child process, find the exe | `src_rebuild/Game/C/JERICHO/src/jer_host.{h,c}` | add one back-end block |
-| **Build back-end** — generate project files, invoke the compiler, name the addon artifact | `JERICHO/build.py` | add one `Backend` subclass |
+| **Build back-end** — generate project files, invoke the compiler, name the addon artifact | `JERICHO/jbuild/backends.py` | add one `Backend` subclass |
 | **Who may compile in-game** — the Mods-menu row and the mod-store rebuild prompt | `jer_build_can_compile()` (`jer_compile.c`) + `jer_mods_compile_available()` (`FEmain.c`) | ship a source tree + build shim; the runtime check decides |
 
 Everything on the **module loading and Compile Mods path** — the loader, the
@@ -83,10 +83,10 @@ A new OS is a new `#elif` plus a block implementing the functions above. The
 `stub` block is the template: every call fails cleanly (no runtime module
 loading), which is correct for platforms with no dynamic linker.
 
-## 2. The build back-end: `build.py`
+## 2. The build back-end: `jbuild/backends.py`
 
-`JERICHO/build.py` generates project files and drives the compiler. Porting the
-build is a `Backend` subclass — see
+`JERICHO/build.py` is the entry point; the `Backend` classes live in
+`JERICHO/jbuild/backends.py`. Porting the build is a `Backend` subclass — see
 [build.md](build.md#backends--and-porting-to-a-new-platform) for the exact
 methods. The driver exits with that template when the OS is unknown, so a port
 cannot be silently skipped.

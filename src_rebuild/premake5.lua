@@ -905,6 +905,8 @@ project "JERICHO"
             -- the runtime JERICHO so the in-game Compile Mods flow finds them
             -- next to the exe (build_game.bat forwards to build.py).
             "copy /Y \"..\\..\\JERICHO\\build.py\" \"%{cfg.buildtarget.directory}JERICHO\\build.py\"",
+            "if exist \"%{cfg.buildtarget.directory}JERICHO\\jbuild\" rmdir /S /Q \"%{cfg.buildtarget.directory}JERICHO\\jbuild\"",
+            "xcopy /E /I /Y \"..\\..\\JERICHO\\jbuild\" \"%{cfg.buildtarget.directory}JERICHO\\jbuild\"",
             "copy /Y \"..\\..\\JERICHO\\build_game.sh\" \"%{cfg.buildtarget.directory}JERICHO\\build_game.sh\"",
             "copy /Y \"..\\..\\JERICHO\\build_mods.sh\" \"%{cfg.buildtarget.directory}JERICHO\\build_mods.sh\"",
             -- the Driver 1 car/ped bake launchers at the build root, as CI packs them;
@@ -1084,6 +1086,7 @@ project "JERICHO"
             -- build_game.sh -> build.py). Both spellings are carried, so a
             -- folder copied to Windows works there too.
             "cp -f ../../JERICHO/build.py ../../JERICHO/build_game.sh ../../JERICHO/build_mods.sh ../../JERICHO/build_restart.sh \"%{cfg.buildtarget.directory}/JERICHO/\"",
+            "rm -rf \"%{cfg.buildtarget.directory}/JERICHO/jbuild\" && cp -R ../../JERICHO/jbuild \"%{cfg.buildtarget.directory}/JERICHO/jbuild\"",
             "cp -f ../../JERICHO/build_game.bat ../../JERICHO/build_mods.bat ../../JERICHO/build_restart.bat \"%{cfg.buildtarget.directory}/JERICHO/\"",
             "chmod +x \"%{cfg.buildtarget.directory}/JERICHO/build_game.sh\" \"%{cfg.buildtarget.directory}/JERICHO/build_mods.sh\" \"%{cfg.buildtarget.directory}/JERICHO/build_restart.sh\"",
         }

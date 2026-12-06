@@ -33,7 +33,7 @@ if [ ! -f "$driver" ]; then
 fi
 if [ ! -f "$driver" ]; then
     echo "JERICHO: build.py was not found next to build_mods.sh or one level up."
-    echo "         For a standalone SDK, copy JERICHO/build.py into this folder."
+    echo "         For a standalone SDK, copy JERICHO/build.py and JERICHO/jbuild into this folder."
     exit 4
 fi
 
