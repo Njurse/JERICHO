@@ -148,6 +148,10 @@
 #define RD_SND_HARD_MIN		8.0f
 #define RD_SND_EXTREME_MIN	14.0f
 #define RD_SND_COOLDOWN		8	/* ticks between impact sounds */
+#define RD_CAR_SND_MIN		4.0f	/* closing speed against a car that makes a car-impact sound */
+#define RD_CAR_SND_HARD		12.0f
+#define RD_CAR_SND_EXTREME	24.0f
+#define RD_CAR_SND_COOLDOWN	10	/* ticks between car-impact sounds (its own cooldown) */
 #define RD_SND_LIMB_SCALE	0.75f	/* limbs count a little quieter than the trunk */
 
 #define RD_NB			23
@@ -377,6 +381,7 @@ static int sStartSpeed;		/* ped speed when the ragdoll was switched on */
 static int sStartDir;		/* ... and its heading */
 static int sTouchPrev[RD_NB];
 static int sSndNextFrame;
+static int sCarSndNext;
 static unsigned int sSndRng = 12345u;
 
 static V3 sP[RD_NB];		/* current joint positions (world) */
@@ -664,6 +669,39 @@ static void PlayImpact(float speed)
 	jer_sound_mod_wav_play_ex(RD_SND_MOD_ID, rel, RD_SND_RATE, gain * sSetVolume / 100, 94 + (int)(RdRand() % 13u));
 }
 
+/* car-on-body impacts (impact_car_*.wav): bonnet thumps for light hits, body hits for
+ * medium ones, crunch / hard-vehicle / gore for the hardest */
+static const char* const kCarSoft[] = { "car_hood_01", "car_hood_02", "car_body_01" };
+static const char* const kCarHard[] = { "car_body_01", "car_body_02", "car_body_03", "car_hard_01" };
+static const char* const kCarExtreme[] = { "car_crunch_01", "car_hard_01", "car_gore_01", "car_body_03" };
+
+static void PlayCarImpact(float speed)
+{
+	const char* const* set;
+	int n, gain;
+	char rel[96];
+
+	if (!sSetSounds || sSetVolume <= 0 || speed < RD_CAR_SND_MIN || FrameCnt < sCarSndNext)
+		return;
+
+	if (speed >= RD_CAR_SND_EXTREME)
+	{
+		set = kCarExtreme; n = (int)(sizeof(kCarExtreme) / sizeof(kCarExtreme[0])); gain = 100;
+	}
+	else if (speed >= RD_CAR_SND_HARD)
+	{
+		set = kCarHard; n = (int)(sizeof(kCarHard) / sizeof(kCarHard[0])); gain = 95;
+	}
+	else
+	{
+		set = kCarSoft; n = (int)(sizeof(kCarSoft) / sizeof(kCarSoft[0])); gain = 80;
+	}
+
+	snprintf(rel, sizeof(rel), RD_SND_DIR "impact_%s", set[RdRand() % (unsigned int)n]);
+	jer_sound_mod_wav_play_ex(RD_SND_MOD_ID, rel, RD_SND_RATE, gain * sSetVolume / 100, 94 + (int)(RdRand() % 13u));
+	sCarSndNext = FrameCnt + RD_CAR_SND_COOLDOWN;
+}
+
 /* ------------------------------------------------------------------ */
 /* Car collision (one-way: cars push the ragdoll, never the reverse)    */
 /* ------------------------------------------------------------------ */
@@ -868,6 +906,7 @@ static void Step(void)
 	int touching[RD_NJ];
 	float impact[RD_NJ];
 	float loudest = 0.0f;
+	float carLoud = 0.0f;
 	V3 fwd, down, latL;
 	V3 velPre[RD_NJ];
 	float tone;
@@ -1010,8 +1049,8 @@ static void Step(void)
 		{
 			rel = vsub(rel, vmul(hitN[i], rn));	/* remove the part going into the car */
 
-			if (-rn > loudest)
-				loudest = -rn;
+			if (-rn > carLoud)
+				carLoud = -rn;
 
 			if (-rn > RD_BOUNCE_MIN)
 				rel = vadd(rel, vmul(hitN[i], -rn * ((float)sSetBouncePct / 100.0f)));
@@ -1058,6 +1097,8 @@ static void Step(void)
 			sQ[j] = vsub(sP[j], vadd(cv, vmul(vsub(hitV[i], cv), f)));
 		}
 	}
+
+	PlayCarImpact(carLoud);
 
 	/* impact sound: a joint that newly reached the ground while moving fast */
 	for (i = 0; i < RD_NJ; i++)
@@ -1446,6 +1487,7 @@ static int CheckCarHit(LPPEDESTRIAN ped)
 				if (vlen(v) > RD_VEL_CLAMP)
 					v = vmul(vnorm(v, v3(0, 0, 0)), RD_VEL_CLAMP);
 
+				PlayCarImpact(sp * 1.5f);
 				sHitVel = v;
 				sHitJoint = ids[k];
 				sHitPending = 1;
