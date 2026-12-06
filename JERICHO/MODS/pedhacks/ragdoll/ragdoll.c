@@ -33,6 +33,7 @@
 #include "players.h"
 #include "main.h"
 #include "pad.h"
+#include "cars.h"
 #include "dr2math.h"
 #include "dr2roads.h"	/* MapHeight */
 #include "pedest.h"
@@ -62,7 +63,14 @@
 #define RD_BIAS_CLAMP		30.0f	/* max trusted lowest-joint-to-ground offset */
 #define RD_SHOVE_FWD		2.2f	/* initial upper-body shove, units / tick */
 #define RD_SHOVE_SIDE		0.5f
-#define RD_MOVE_TIMEOUT		20	/* ticks without a PED_MOVE = ped is gone */
+#define RD_MOVE_TIMEOUT		120	/* ticks with no move/input/draw at all = ped is gone */
+
+/* car collision: oriented boxes from the engine's own car data */
+#define RD_CAR_NEAR		700.0f	/* only cars this close (x/z) to the pelvis are tested */
+#define RD_CAR_MAX		6	/* at most this many cars per tick */
+#define RD_CAR_FRICTION		0.3f	/* tangential speed lost against a car surface */
+#define RD_CAR_TRANSFER		1.0f	/* share of the car's velocity given to a hit joint */
+#define RD_VEL_CLAMP		40.0f	/* max joint speed after a hit, units / tick */
 
 /* impact sounds: speeds are the joint's downward speed (units / tick) on the
  * tick it first reaches the ground */
@@ -436,6 +444,104 @@ static void PlayImpact(float speed)
 }
 
 /* ------------------------------------------------------------------ */
+/* Car collision (one-way: cars push the ragdoll, never the reverse)    */
+/* ------------------------------------------------------------------ */
+
+typedef struct CarBox
+{
+	V3 c;		/* centre, ragdoll frame (y down) */
+	V3 ax[3];	/* unit body axes in the ragdoll frame */
+	V3 half;	/* half extents */
+	V3 vel;		/* centre displacement per tick */
+} CarBox;
+
+static CarBox sBoxes[RD_CAR_MAX];
+static int sNumBoxes;
+static float sCarPrev[MAX_CARS + 2][3];
+static int sCarPrevFrame[MAX_CARS + 2];
+
+/* gather the cars near the pelvis. Car positions are y-UP in the engine, the
+ * ragdoll frame is y-down, so y is negated. A car's per-tick velocity comes
+ * from how far its position moved since the last tick it was gathered. */
+static void GatherCars(void)
+{
+	int c;
+
+	sNumBoxes = 0;
+
+	for (c = 0; c < MAX_CARS && sNumBoxes < RD_CAR_MAX; c++)
+	{
+		CAR_DATA* cp = &car_data[c];
+		CarBox* b;
+		V3 pos;
+		int k;
+
+		if (cp->controlType == 0 || cp->ap.carCos == NULL)
+			continue;
+
+		pos = v3((float)cp->hd.where.t[0], -(float)cp->hd.where.t[1], (float)cp->hd.where.t[2]);
+
+		if (fabsf(pos.x - sP[J_ROOT].x) > RD_CAR_NEAR || fabsf(pos.z - sP[J_ROOT].z) > RD_CAR_NEAR)
+			continue;
+
+		b = &sBoxes[sNumBoxes++];
+		b->c = pos;
+
+		for (k = 0; k < 3; k++)
+			b->ax[k] = vnorm(v3((float)cp->hd.where.m[0][k], -(float)cp->hd.where.m[1][k],
+					    (float)cp->hd.where.m[2][k]), v3(k == 0, k == 1, k == 2));
+
+		b->half = v3((float)cp->ap.carCos->colBox.vx, (float)cp->ap.carCos->colBox.vy,
+			     (float)cp->ap.carCos->colBox.vz);
+
+		if (sCarPrevFrame[c] == FrameCnt - 1)
+			b->vel = v3(pos.x - sCarPrev[c][0], pos.y - sCarPrev[c][1], pos.z - sCarPrev[c][2]);
+		else
+			b->vel = v3(0, 0, 0);
+
+		sCarPrev[c][0] = pos.x;
+		sCarPrev[c][1] = pos.y;
+		sCarPrev[c][2] = pos.z;
+		sCarPrevFrame[c] = FrameCnt;
+	}
+}
+
+/* push p (a sphere of radius r) out of box b along the axis of least
+ * penetration. Returns 1 and the outward unit normal when it was inside. */
+static int PushOutOfBox(V3* p, float r, const CarBox* b, V3* normal)
+{
+	V3 d = vsub(*p, b->c);
+	float l[3], pen, best = 1e9f;
+	int k, bestK = -1;
+	float h[3];
+
+	h[0] = b->half.x + r; h[1] = b->half.y + r; h[2] = b->half.z + r;
+
+	for (k = 0; k < 3; k++)
+	{
+		l[k] = vdot(d, b->ax[k]);
+
+		if (fabsf(l[k]) >= h[k])
+			return 0;	/* separated on this axis */
+	}
+
+	for (k = 0; k < 3; k++)
+	{
+		pen = h[k] - fabsf(l[k]);
+
+		if (pen < best)
+		{
+			best = pen;
+			bestK = k;
+		}
+	}
+
+	*normal = vmul(b->ax[bestK], l[bestK] >= 0.0f ? 1.0f : -1.0f);
+	*p = vadd(*p, vmul(*normal, best));
+	return 1;
+}
+
+/* ------------------------------------------------------------------ */
 /* Simulation step                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -456,6 +562,9 @@ static void Step(void)
 	float impact[RD_NJ];
 	float loudest = 0.0f;
 	V3 fwd, down, latL;
+	V3 velPre[RD_NJ];
+	V3 hitN[RD_NJ];
+	int hitBox[RD_NJ];
 
 	for (i = 0; i < RD_NJ; i++)
 	{
@@ -466,7 +575,11 @@ static void Step(void)
 		sP[i].y += RD_GRAVITY;
 		touching[i] = 0;
 		impact[i] = sP[i].y - sQ[i].y;	/* downward speed this tick */
+		velPre[i] = vsub(sP[i], sQ[i]);
+		hitBox[i] = -1;
 	}
+
+	GatherCars();
 
 	for (i = 0; i < RD_NJ; i++)
 		ground[i] = GroundY(&sP[i]);
@@ -493,6 +606,53 @@ static void Step(void)
 				touching[i] = 1;
 			}
 		}
+
+		/* cars: push joints out of the nearby boxes */
+		for (i = 0; i < RD_NJ; i++)
+		{
+			int b;
+
+			for (b = 0; b < sNumBoxes; b++)
+			{
+				V3 n;
+
+				if (PushOutOfBox(&sP[i], RD_LIMB_THICKNESS, &sBoxes[b], &n))
+				{
+					hitBox[i] = b;
+					hitN[i] = n;
+				}
+			}
+		}
+	}
+
+	/* cars: a hit joint takes the car's velocity (plus its own sliding, with
+	 * friction, and no motion into the car) */
+	for (i = 0; i < RD_NJ; i++)
+	{
+		V3 rel, nv;
+		float rn;
+
+		if (hitBox[i] < 0)
+			continue;
+
+		rel = vsub(velPre[i], sBoxes[hitBox[i]].vel);
+		rn = vdot(rel, hitN[i]);
+
+		if (rn < 0.0f)
+		{
+			rel = vsub(rel, vmul(hitN[i], rn));	/* remove the part going into the car */
+
+			if (-rn > loudest)
+				loudest = -rn;
+		}
+
+		rel = vmul(rel, 1.0f - RD_CAR_FRICTION);
+		nv = vadd(vmul(sBoxes[hitBox[i]].vel, RD_CAR_TRANSFER), rel);
+
+		if (vlen(nv) > RD_VEL_CLAMP)
+			nv = vmul(vnorm(nv, v3(0, 0, 0)), RD_VEL_CLAMP);
+
+		sQ[i] = vsub(sP[i], nv);
 	}
 
 	/* impact sound: a joint that newly reached the ground while moving fast */
@@ -746,6 +906,7 @@ static int RagdollOnPedInput(void* userdata, void* args)
 	{
 		a->pad = 0;
 		a->stickX = 0;
+		sLastMoveFrame = FrameCnt;	/* the ped is still in play */
 	}
 
 	return JER_RESULT_CONTINUE;
@@ -773,6 +934,8 @@ static int RagdollOnPedPose(void* userdata, void* args)
 		Stop("ped gone");
 		return JER_RESULT_CONTINUE;
 	}
+
+	sLastMoveFrame = FrameCnt;	/* the ped was drawn this frame: it still exists */
 
 	if (sState == RD_WANT_OFFSETS)
 	{
