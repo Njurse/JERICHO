@@ -311,6 +311,7 @@ static int sSetBouncePct = 25;		/* restitution, percent (RD_BOUNCE) */
 static int sSetTone = 1;
 static int sSetCars = 1;
 static int sSetSounds = 1;
+static int sSetTrafficIgnore = 0;	/* civilian traffic does not brake for the on-foot player */
 static int sSetVolume = 100;		/* impact sound volume, percent */
 static int sPadDown;
 static int sPadFrame = -1000;
@@ -1138,10 +1139,9 @@ static int RagdollOnPedInput(void* userdata, void* args)
 
 	/* The toggle reads the pad's own mapped word (Pads[].mapped), not a->pad,
 	 * which other modules and the engine may already have rewritten. It needs
-	 * exactly the R1 bit with no face button held at the same time. */
+	 * exactly the R1 bit; no other button or movement state matters. */
 	raw = (pl->padid >= 0 && pl->padid < 2) ? (unsigned int)Pads[(int)pl->padid].mapped : (unsigned int)a->pad;
-	down = (raw & RD_TOGGLE_PAD) != 0
-		&& (raw & (MPAD_TRIANGLE | MPAD_CIRCLE | MPAD_CROSS | MPAD_SQUARE)) == 0;
+	down = (raw & RD_TOGGLE_PAD) != 0;
 
 	/* the hook does not run every tick (in a car, in a cutscene): after a gap
 	 * take the current state as the baseline so a held or stale button can
@@ -1435,8 +1435,8 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 
 #define RD_CFG_MOD "pedhacks"
 
-enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_COUNT };
-static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME };
+enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_COUNT };
+static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC };
 
 static int RmStep(int value, int dir, int step, int lo, int hi)
 {
@@ -1453,10 +1453,19 @@ static void RmSave(void)
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_cars", sSetCars);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_sounds", sSetSounds);
 	jer_config_set_int(RD_CFG_MOD, "ragdoll_volume_pct", sSetVolume);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_traffic_ignore", sSetTrafficIgnore);
 }
 
 static void RmLabel(void* ud, char* out, int max)
 {
+	static int logged;
+
+	if (!logged)
+	{
+		logged = 1;
+		jer_log("[pedhacks/ragdoll] pause page built (JERICHO Addons -> Ragdoll)\n");
+	}
+
 	switch (*(int*)ud)
 	{
 	case RM_ENABLED:	snprintf(out, (size_t)max, "Ragdoll: %s", sSetEnabled ? "On" : "Off"); break;
@@ -1467,6 +1476,7 @@ static void RmLabel(void* ud, char* out, int max)
 	case RM_CARS:		snprintf(out, (size_t)max, "Car collision: %s", sSetCars ? "On" : "Off"); break;
 	case RM_SOUNDS:		snprintf(out, (size_t)max, "Impact sounds: %s", sSetSounds ? "On" : "Off"); break;
 	case RM_VOLUME:		snprintf(out, (size_t)max, "Impact volume: %d%%", sSetVolume); break;
+	case RM_TRAFFIC:	snprintf(out, (size_t)max, "Traffic ignores ped: %s", sSetTrafficIgnore ? "On" : "Off"); break;
 	default:		out[0] = 0; break;
 	}
 }
@@ -1487,6 +1497,7 @@ static int RmActivate(void* ud, int dir)
 	case RM_CARS:		sSetCars = !sSetCars; break;
 	case RM_SOUNDS:		sSetSounds = !sSetSounds; break;
 	case RM_VOLUME:		sSetVolume = RmStep(sSetVolume, dir ? dir : 1, 10, 0, 100); break;
+	case RM_TRAFFIC:	sSetTrafficIgnore = !sSetTrafficIgnore; jer_civ_ignore_ped(sSetTrafficIgnore); break;
 	default:		return JER_PAUSE_QUIT_NONE;
 	}
 
@@ -1504,6 +1515,7 @@ static const JER_PAUSE_MENU_ITEM kRmItems[RM_COUNT] =
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_CARS], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_SOUNDS], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_VOLUME], NULL, 1 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_TRAFFIC], NULL, 0 },
 };
 
 static const JER_PAUSE_MENU kRmMenu = { "Ragdoll", kRmItems, RM_COUNT, "pedhacks.ragdoll" };
@@ -1517,6 +1529,8 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sSetCars = jer_config_get_bool(RD_CFG_MOD, "ragdoll_cars", 1);
 	sSetSounds = jer_config_get_bool(RD_CFG_MOD, "ragdoll_sounds", 1);
 	sSetVolume = jer_config_get_int(RD_CFG_MOD, "ragdoll_volume_pct", 100);
+	sSetTrafficIgnore = jer_config_get_bool(RD_CFG_MOD, "ragdoll_traffic_ignore", 0);
+	jer_civ_ignore_ped(sSetTrafficIgnore);
 	jer_pause_menu_register(&kRmMenu);
 
 	Stop("register");

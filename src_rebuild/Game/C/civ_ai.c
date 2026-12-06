@@ -1,4 +1,5 @@
 #include "driver2.h"
+#include "jer_anim.h"	// JERICHO-HOOK: jer_civ_ignore_ped
 #include "civ_ai.h"
 
 #include "system.h"
@@ -26,6 +27,13 @@
 #include "cutrecorder.h"
 #include "draw.h"
 #include "job_fx.h"
+
+
+/* JERICHO: when set, civilian AI does not see the on-foot player as an obstacle (no brake,
+ * no stop); physical collision is untouched, so the player can still be hit. */
+int gJerCivIgnorePed = 0;
+
+void jer_civ_ignore_ped(int on) { gJerCivIgnorePed = on != 0; }
 
 /* JERICHO-DIAG: the PingInCivCar census (slot / cookie / free slots) was added
  * while chasing the mp "first civ ping" crash. It fires on EVERY ping - five or
@@ -2951,7 +2959,7 @@ void SetUpCivCollFlags(void)
 			isTanner = 0;
 			if (CAR_INDEX(cp1) == TANNER_COLLIDER_CARID)
 			{
-				if (MainPlayer.playerType != PLAYER_TYPE_PEDESTRIAN)
+				if (MainPlayer.playerType != PLAYER_TYPE_PEDESTRIAN || gJerCivIgnorePed)
 				{
 					continue;
 				}

@@ -151,6 +151,9 @@ void jer_anim_rotate_offset(int* px, int* pz, int heading);
  * alignment. */
 int jer_anim_aim_diff(int bodyHeading, int aimYaw);
 
+/* Civilian AI ignores the on-foot player ped (no braking/stopping for it). Default 0. */
+void jer_civ_ignore_ped(int on);
+
 #ifdef __cplusplus
 }
 #endif
