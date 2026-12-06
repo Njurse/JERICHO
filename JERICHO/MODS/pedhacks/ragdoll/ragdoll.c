@@ -65,7 +65,7 @@
 					 * ticks at 30 Hz: 980 cm/s^2 / 900 = 1.09 per tick^2 */
 #define RD_DAMPING		0.998f	/* velocity kept per tick */
 #define RD_ITERATIONS		12
-#define RD_GROUND_FRICTION	0.55f	/* tangential speed kept per grounded tick */
+#define RD_GROUND_FRICTION	0.44f	/* tangential speed kept per grounded tick */
 #define RD_LIMB_THICKNESS	6.0f	/* non-foot joints rest this far above the plane */
 #define RD_BIAS_CLAMP		30.0f	/* max trusted lowest-joint-to-ground offset */
 #define RD_SHOVE_FWD		0.8f	/* initial upper-body shove, units / tick */
@@ -75,7 +75,7 @@
 /* car collision: oriented boxes from the engine's own car data */
 #define RD_CAR_NEAR		700.0f	/* only cars this close (x/z) to the pelvis are tested */
 #define RD_CAR_MAX		6	/* at most this many cars per tick */
-#define RD_CAR_FRICTION		0.3f	/* tangential speed lost against a car surface */
+#define RD_CAR_FRICTION		0.37f	/* tangential speed lost against a car surface */
 #define RD_CAR_TRANSFER		1.0f	/* share of the car's velocity given to a hit joint */
 /* car hits (idle ped struck by a moving car) and getting up afterwards */
 #define RD_HIT_MIN_SPEED	6.0f	/* car units / tick to count as a hit (~6 km/h) */
@@ -335,7 +335,7 @@ static int sKeyDown;
 /* runtime settings (pause menu, saved in the JERICHO config under "pedhacks") */
 static int sSetEnabled = 1;
 static int sSetGravityPct = 100;	/* percent of RD_GRAVITY */
-static int sSetBouncePct = 25;		/* restitution, percent (RD_BOUNCE) */
+static int sSetBouncePct = 30;		/* restitution, percent (RD_BOUNCE) */
 static int sSetTone = 1;
 static int sSetCars = 1;
 static int sSetSounds = 1;
@@ -2326,7 +2326,7 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 {
 	sSetEnabled = jer_config_get_bool(RD_CFG_MOD, "ragdoll_enabled", 1);
 	sSetGravityPct = jer_config_get_int(RD_CFG_MOD, "ragdoll_gravity_pct", 100);
-	sSetBouncePct = jer_config_get_int(RD_CFG_MOD, "ragdoll_bounce_pct", 25);
+	sSetBouncePct = jer_config_get_int(RD_CFG_MOD, "ragdoll_bounce_pct", 30);
 	sSetTone = jer_config_get_bool(RD_CFG_MOD, "ragdoll_tone", 1);
 	sSetCars = jer_config_get_bool(RD_CFG_MOD, "ragdoll_cars", 1);
 	sSetSounds = jer_config_get_bool(RD_CFG_MOD, "ragdoll_sounds", 1);
