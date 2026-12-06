@@ -40,6 +40,7 @@
 #include "dr2roads.h"	/* MapHeight */
 #include "pedest.h"
 #include "camera.h"
+#include "handling.h"
 
 #include "ragdoll.h"
 
@@ -74,17 +75,17 @@
 #define RD_CAR_NEAR		700.0f	/* only cars this close (x/z) to the pelvis are tested */
 #define RD_CAR_MAX		6	/* at most this many cars per tick */
 #define RD_CAR_FRICTION		0.3f	/* tangential speed lost against a car surface */
-#define RD_CAR_TRANSFER		1.25f	/* share of the car's velocity given to a hit joint */
+#define RD_CAR_TRANSFER		1.0f	/* share of the car's velocity given to a hit joint */
 /* car hits (idle ped struck by a moving car) and getting up afterwards */
 #define RD_HIT_MIN_SPEED	6.0f	/* car units / tick to count as a hit (~6 km/h) */
 #define RD_HIT_RADIUS		16.0f	/* body sphere radius used for the hit test */
-#define RD_HIT_GAIN		1.35f	/* ped speed / car speed (80 kg vs ~1500 kg, mostly inelastic) */
+#define RD_CAR_IMPACT_GAIN	1.6f	/* x car speed: a car (~1500 kg) hitting an 80 kg body, e ~0.3, plus the push that follows */	/* ped speed / car speed (80 kg vs ~1500 kg, mostly inelastic) */
 #define RD_HIT_UP		0.35f	/* extra upward speed as a share of the car speed */
 #define RD_SETTLE_SPEED		0.7f	/* every joint slower than this (units / tick) counts as settled */
 #define RD_SETTLE_TICKS		40	/* ~1.3 s settled, then get up */
 #define RD_GETUP_MIN_TICKS	45	/* never get up sooner than this after going down */
 #define RD_HIT_COOLDOWN		45	/* ticks after getting up before another hit counts */
-#define RD_VEL_CLAMP		40.0f	/* max joint speed after a hit, units / tick */
+#define RD_VEL_CLAMP		60.0f	/* max joint speed after a hit, units / tick */
 
 /* car hull (local fractions of the engine's colBox half extents) */
 #define RD_HULL_BELT		0.1f	/* where the cabin starts, as a fraction of half height above centre */
@@ -110,14 +111,25 @@
 #define RD_ANG_DAMP		0.03f
 #define RD_ANG_DAMP_DISTAL	0.05f
 
-/* relative masses (trunk heavy, extremities light): the solver moves light
- * joints more, so limbs follow the trunk instead of the trunk following them */
-#define RD_MASS_PELVIS		5.0f	/* root, lower back, hips, upper back */
-#define RD_MASS_HEAD		3.0f
-#define RD_MASS_SHOULDER	3.0f	/* shoulders, hip joints, neck */
-#define RD_MASS_MID		1.8f	/* elbows, knees */
-#define RD_MASS_END		1.0f	/* hands, feet */
-#define RD_MASS_TIP		0.5f	/* fingers, toes */
+/* Segment masses, % of body mass (Dempster / Winter), spread over the joint points
+ * each segment connects (a segment's mass splits half and half onto its two ends):
+ *   trunk 50 (pelvis + torso, 4 points)   head 5 + neck 3
+ *   upper arm 2.8, forearm 1.6, hand 0.6 (each side)
+ *   thigh 10, shank 4.6, foot 1.4 (each side)
+ * The impulse and momentum-transfer code uses these directly; the constraint solver
+ * uses their square root (RD_MASS_MIN floors it) so a 40:1 ratio cannot blow it up. */
+#define RD_MASS_TRUNK_PCT	12.5f	/* each of root, lower back, upper back, hips */
+#define RD_MASS_HEAD_PCT	5.0f
+#define RD_MASS_NECK_PCT	3.0f
+#define RD_MASS_SHOULDER_PCT	1.4f	/* half the upper arm */
+#define RD_MASS_ELBOW_PCT	2.2f	/* half upper arm + half forearm */
+#define RD_MASS_HAND_PCT	1.1f	/* half forearm + half hand */
+#define RD_MASS_FINGERS_PCT	0.3f	/* half hand */
+#define RD_MASS_HIPJOINT_PCT	5.0f	/* half thigh */
+#define RD_MASS_KNEE_PCT	7.3f	/* half thigh + half shank */
+#define RD_MASS_FOOT_PCT	3.0f	/* half shank + half foot */
+#define RD_MASS_TOE_PCT		0.7f	/* half foot */
+#define RD_MASS_MIN		0.6f	/* floor of the solver weight */
 
 /* muscle tone: a weak pull of knees and elbows toward a relaxed, slightly
  * flexed pose that fades out after switching on (and part-way back after a
@@ -329,6 +341,9 @@ static int sOvFrame = -1000;
 static V3 sTravel;		/* the ped's real travel velocity (position delta per tick), idle only */
 static V3 sPedPrev;
 static int sPedPrevFrame = -1000;
+static int sSetCarForce = 100;	/* car impact force, percent of RD_CAR_IMPACT_GAIN */
+static int sSetBail = 0;	/* leave a moving car by being thrown out of it */
+static int sHitJoint = -1;	/* the joint a car hit made contact with */
 static int sSetPush = 10;	/* test push strength, units / tick */
 static int sSetCarHit = 1;	/* a car that hits the on-foot player ragdolls them */
 static int sSetAutoGetUp = 1;	/* after a car hit: get up once settled */
@@ -396,23 +411,73 @@ static M3 BodyFrame(const V3* p)
 
 static float sInvMass[RD_NB];
 
-static float JointMass(int i)
+static float JointMassPct(int i)
 {
 	switch (i)
 	{
-	case J_ROOT: case J_LOWERBACK: case J_JOINT_1: case J_HIPS:
-		return RD_MASS_PELVIS;
-	case J_HEAD:
-		return RD_MASS_HEAD;
-	case J_NECK: case J_LSHOULDER: case J_RSHOULDER: case J_LHIP: case J_RHIP:
-		return RD_MASS_SHOULDER;
-	case J_LELBOW: case J_RELBOW: case J_LKNEE: case J_RKNEE:
-		return RD_MASS_MID;
-	case J_LFINGERS: case J_RFINGERS: case J_LTOE: case J_RTOE:
-		return RD_MASS_TIP;
-	default:
-		return RD_MASS_END;
+	case J_ROOT: case J_LOWERBACK: case J_JOINT_1: case J_HIPS: return RD_MASS_TRUNK_PCT;
+	case J_HEAD: return RD_MASS_HEAD_PCT;
+	case J_NECK: return RD_MASS_NECK_PCT;
+	case J_LSHOULDER: case J_RSHOULDER: return RD_MASS_SHOULDER_PCT;
+	case J_LELBOW: case J_RELBOW: return RD_MASS_ELBOW_PCT;
+	case J_LHAND: case J_RHAND: return RD_MASS_HAND_PCT;
+	case J_LFINGERS: case J_RFINGERS: return RD_MASS_FINGERS_PCT;
+	case J_LHIP: case J_RHIP: return RD_MASS_HIPJOINT_PCT;
+	case J_LKNEE: case J_RKNEE: return RD_MASS_KNEE_PCT;
+	case J_LFOOT: case J_RFOOT: return RD_MASS_FOOT_PCT;
+	case J_LTOE: case J_RTOE: return RD_MASS_TOE_PCT;
+	default: return 1.0f;
 	}
+}
+
+/* the solver's (compressed) weight */
+static float JointMass(int i)
+{
+	float m = sqrtf(JointMassPct(i));
+
+	return m < RD_MASS_MIN ? RD_MASS_MIN : m;
+}
+
+/* number of bones between two joints along the skeleton tree */
+static int BoneDist(int a, int b)
+{
+	int da[RD_NB], i, d;
+
+	for (i = 0; i < RD_NB; i++)
+		da[i] = -1;
+
+	for (i = a, d = 0; i >= 0 && i < RD_NB; i = kPrev[i], d++)
+		da[i] = d;
+
+	for (i = b, d = 0; i >= 0 && i < RD_NB; i = kPrev[i], d++)
+		if (da[i] >= 0)
+			return da[i] + d;
+
+	return 99;
+}
+
+/* how much of a hit's velocity change joint j takes, given the contacted joint c:
+ * the contact point takes it all, neighbours within 1-2 bones most of it (so a hit
+ * on the legs whips the legs and the lagging torso flips over), the far body less;
+ * lighter segments take a bit more than heavy ones */
+static float HitShare(int c, int j)
+{
+	float w, mf;
+
+	if (c < 0)
+		w = (j == J_HEAD || j == J_NECK) ? 0.85f : 1.0f;
+	else
+	{
+		int d = BoneDist(c, j);
+
+		w = d == 0 ? 1.0f : d == 1 ? 0.8f : d == 2 ? 0.62f : 0.42f;
+	}
+
+	mf = powf(5.0f / JointMassPct(j), 0.25f);
+
+	if (mf < 0.8f) mf = 0.8f;
+	if (mf > 1.25f) mf = 1.25f;
+	return w * mf;
 }
 
 static void SolveDistance(int a, int b, float rest)
@@ -810,6 +875,8 @@ static void Step(void)
 	int fresh[RD_NJ];
 	V3 hitN[RD_NJ];
 	int hitBox[RD_NJ];
+	V3 hitV[RD_NJ];
+	int hitSet[RD_NJ];
 
 	/* angular damping: bleed each joint's velocity relative to its parent */
 	for (i = 0; i < RD_NJ; i++)
@@ -834,6 +901,7 @@ static void Step(void)
 		impact[i] = sP[i].y - sQ[i].y;	/* downward speed this tick */
 		velPre[i] = vsub(sP[i], sQ[i]);
 		hitBox[i] = -1;
+		hitSet[i] = 0;
 		fresh[i] = 0;
 	}
 
@@ -950,12 +1018,45 @@ static void Step(void)
 		}
 
 		rel = vmul(rel, 1.0f - RD_CAR_FRICTION);
-		nv = vadd(vmul(sBoxes[hitBox[i]].vel, RD_CAR_TRANSFER), rel);
+		nv = vadd(vmul(sBoxes[hitBox[i]].vel, RD_CAR_TRANSFER * RD_CAR_IMPACT_GAIN * (float)sSetCarForce / 100.0f), rel);
 
 		if (vlen(nv) > RD_VEL_CLAMP)
 			nv = vmul(vnorm(nv, v3(0, 0, 0)), RD_VEL_CLAMP);
 
 		sQ[i] = vsub(sP[i], nv);
+		hitV[i] = nv;
+		hitSet[i] = 1;
+	}
+
+	/* the contact joints whip their neighbours: 1 bone away takes half of the change, 2 bones a quarter
+	 * (scaled up for lighter segments) */
+	for (i = 0; i < RD_NJ; i++)
+	{
+		if (!hitSet[i])
+			continue;
+
+		for (j = 0; j < RD_NJ; j++)
+		{
+			int d;
+			float f;
+			V3 cv;
+
+			if (hitSet[j])
+				continue;
+
+			d = BoneDist(i, j);
+
+			if (d != 1 && d != 2)
+				continue;
+
+			f = (d == 1 ? 0.5f : 0.25f) * powf(5.0f / JointMassPct(j), 0.25f);
+
+			if (f > 0.6f)
+				f = 0.6f;
+
+			cv = vsub(sP[j], sQ[j]);
+			sQ[j] = vsub(sP[j], vadd(cv, vmul(vsub(hitV[i], cv), f)));
+		}
 	}
 
 	/* impact sound: a joint that newly reached the ground while moving fast */
@@ -1292,6 +1393,7 @@ static void PollPushKeys(LPPEDESTRIAN ped)
 static int CheckCarHit(LPPEDESTRIAN ped)
 {
 	V3 pts[4];
+	int ids[4];
 	int c = 0, b, k;
 	V3 centre;
 
@@ -1300,18 +1402,18 @@ static int CheckCarHit(LPPEDESTRIAN ped)
 
 	if (FrameCnt - sAnimCurFrame <= 3)
 	{
-		pts[c++] = sAnimCur[J_ROOT];
-		pts[c++] = sAnimCur[J_HEAD];
-		pts[c++] = sAnimCur[J_LFOOT];
-		pts[c++] = sAnimCur[J_RFOOT];
+		ids[c] = J_ROOT; pts[c++] = sAnimCur[J_ROOT];
+		ids[c] = J_HEAD; pts[c++] = sAnimCur[J_HEAD];
+		ids[c] = J_LFOOT; pts[c++] = sAnimCur[J_LFOOT];
+		ids[c] = J_RFOOT; pts[c++] = sAnimCur[J_RFOOT];
 	}
 	else
 	{
 		V3 pp = v3((float)ped->position.vx, (float)ped->position.vy, (float)ped->position.vz);
 
-		pts[c++] = pp;
-		pts[c++] = vadd(pp, v3(0, -60, 0));
-		pts[c++] = vadd(pp, v3(0, 60, 0));
+		ids[c] = J_ROOT; pts[c++] = pp;
+		ids[c] = J_HEAD; pts[c++] = vadd(pp, v3(0, -60, 0));
+		ids[c] = J_LFOOT; pts[c++] = vadd(pp, v3(0, 60, 0));
 	}
 
 	centre = pts[0];
@@ -1337,18 +1439,19 @@ static int CheckCarHit(LPPEDESTRIAN ped)
 
 			if (PushOutOfCar(&p, RD_HIT_RADIUS, &sBoxes[b], &n))
 			{
-				V3 v = v3(sBoxes[b].vel.x * RD_HIT_GAIN, 0.0f, sBoxes[b].vel.z * RD_HIT_GAIN);
+				V3 v = v3(sBoxes[b].vel.x * RD_CAR_IMPACT_GAIN * (float)sSetCarForce / 100.0f, 0.0f, sBoxes[b].vel.z * RD_CAR_IMPACT_GAIN * (float)sSetCarForce / 100.0f);
 
-				v.y = -sp * RD_HIT_UP;
+				v.y = -sp * RD_HIT_UP * (float)sSetCarForce / 100.0f;
 
 				if (vlen(v) > RD_VEL_CLAMP)
 					v = vmul(vnorm(v, v3(0, 0, 0)), RD_VEL_CLAMP);
 
 				sHitVel = v;
+				sHitJoint = ids[k];
 				sHitPending = 1;
 				sHitTriggered = 1;
-				jer_log("ragdoll: car hit! car speed=%d units/tick -> ped velocity (%d,%d,%d)\n",
-					(int)sp, (int)v.x, (int)v.y, (int)v.z);
+				jer_log("ragdoll: car hit! contact joint=%d car speed=%d units/tick -> impulse dv=(%d,%d,%d) |dv|=%d (force %d%%)\n",
+					ids[k], (int)sp, (int)v.x, (int)v.y, (int)v.z, (int)vlen(v), sSetCarForce);
 				return 1;
 			}
 		}
@@ -1447,6 +1550,31 @@ static int RagdollOnPedMove(void* userdata, void* args)
 	}
 
 	PollPushKeys(ped);
+
+	/* thrown out of a moving car (handling.c): ragdoll with the car's velocity, a kick
+	 * away from the car and a little lift */
+	if (gJerBailRequest && sState == RD_IDLE && PlayerOnFoot())
+	{
+		V3 cv = v3((float)gJerBailVel[0], -(float)gJerBailVel[1], (float)gJerBailVel[2]);
+		V3 away = v3((float)(ped->position.vx - gJerBailPos[0]), 0.0f, (float)(ped->position.vz - gJerBailPos[2]));
+		float sp = sqrtf(cv.x * cv.x + cv.z * cv.z);
+
+		gJerBailRequest = 0;
+		away = vnorm(away, v3(0, 0, 1));
+		cv = vadd(cv, vmul(away, sp * 0.3f));
+		cv.y = -sp * 0.2f;
+
+		if (vlen(cv) > RD_VEL_CLAMP)
+			cv = vmul(vnorm(cv, v3(0, 0, 0)), RD_VEL_CLAMP);
+
+		sHitVel = cv;
+		sHitJoint = -1;
+		sHitPending = 1;
+		sHitTriggered = 1;
+		sCooldownUntil = FrameCnt + 20;
+		jer_log("ragdoll: bail out! car speed=%d -> ped velocity (%d,%d,%d)\n", (int)sp, (int)cv.x, (int)cv.y, (int)cv.z);
+		ragdoll_set_state(RAGDOLL_FULL);
+	}
 
 	if (sState == RD_IDLE && CheckCarHit(ped))
 		ragdoll_set_state(RAGDOLL_FULL);
@@ -1930,12 +2058,7 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 		if (sHitPending)
 		{
 			for (i = 0; i < RD_NJ; i++)
-			{
-				float w = (i == J_HEAD || i == J_NECK || i == J_LSHOULDER || i == J_RSHOULDER || i == J_JOINT_1) ? 0.8f
-					: (i == J_LKNEE || i == J_RKNEE || i == J_LFOOT || i == J_RFOOT || i == J_LHIP || i == J_RHIP) ? 1.2f : 1.0f;
-
-				sQ[i] = vsub(sQ[i], vmul(sHitVel, w));
-			}
+				sQ[i] = vsub(sQ[i], vmul(sHitVel, HitShare(sHitJoint, i)));
 
 			sHitPending = 0;
 		}
@@ -1972,8 +2095,8 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 
 #define RD_CFG_MOD "pedhacks"
 
-enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_COUNT };
-static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP };
+enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_COUNT };
+static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL };
 
 static int RmStep(int value, int dir, int step, int lo, int hi)
 {
@@ -1995,6 +2118,8 @@ static void RmSave(void)
 	jer_config_set_int(RD_CFG_MOD, "ragdoll_push", sSetPush);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_car_hit", sSetCarHit);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_auto_getup", sSetAutoGetUp);
+	jer_config_set_int(RD_CFG_MOD, "ragdoll_car_force_pct", sSetCarForce);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_bail_out", sSetBail);
 }
 
 static void RmLabel(void* ud, char* out, int max)
@@ -2020,6 +2145,8 @@ static void RmLabel(void* ud, char* out, int max)
 	case RM_PUSH:	snprintf(out, (size_t)max, "Push strength: %d", sSetPush); break;
 	case RM_LAUNCH:	snprintf(out, (size_t)max, "Launch up (numpad 8/2/4/6/5/0 push)"); break;
 	case RM_CARHIT:	snprintf(out, (size_t)max, "Cars ragdoll player: %s", sSetCarHit ? "On" : "Off"); break;
+	case RM_FORCE:	snprintf(out, (size_t)max, "Car impact force: %d%%", sSetCarForce); break;
+	case RM_BAIL:	snprintf(out, (size_t)max, "Bail out at speed: %s", sSetBail ? "On" : "Off"); break;
 	case RM_GETUP:	snprintf(out, (size_t)max, "Auto get up after hit: %s", sSetAutoGetUp ? "On" : "Off"); break;
 	case RM_OVERLAY:	snprintf(out, (size_t)max, "Bone overlay (F10): %s", sSetOverlay ? "On" : "Off"); break;
 	case RM_TRAFFIC:	snprintf(out, (size_t)max, "Traffic ignores ped: %s", sSetTrafficIgnore ? "On" : "Off"); break;
@@ -2033,6 +2160,7 @@ static int RmActivate(void* ud, int dir)
 	{
 	case RM_ENABLED:
 		sSetEnabled = !sSetEnabled;
+		gJerBailOutAtSpeed = sSetBail && sSetEnabled;
 
 		if (!sSetEnabled)
 			ragdoll_set_state(RAGDOLL_NONE);
@@ -2048,6 +2176,8 @@ static int RmActivate(void* ud, int dir)
 	case RM_LAUNCH:	QueuePush(v3(0.0f, -(float)sSetPush * 1.4f, 0.0f), 0.0f); break;
 	case RM_CARHIT:	sSetCarHit = !sSetCarHit; break;
 	case RM_GETUP:	sSetAutoGetUp = !sSetAutoGetUp; break;
+	case RM_FORCE:	sSetCarForce = RmStep(sSetCarForce, dir ? dir : 1, 10, 50, 300); break;
+	case RM_BAIL:	sSetBail = !sSetBail; gJerBailOutAtSpeed = sSetBail && sSetEnabled; break;
 	case RM_TRAFFIC:	sSetTrafficIgnore = !sSetTrafficIgnore; jer_civ_ignore_ped(sSetTrafficIgnore); break;
 	default:		return JER_PAUSE_QUIT_NONE;
 	}
@@ -2072,6 +2202,8 @@ static const JER_PAUSE_MENU_ITEM kRmItems[RM_COUNT] =
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_LAUNCH], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_CARHIT], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_GETUP], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_FORCE], NULL, 1 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_BAIL], NULL, 0 },
 };
 
 static const JER_PAUSE_MENU kRmMenu = { "Ragdoll", kRmItems, RM_COUNT, "pedhacks.ragdoll" };
@@ -2091,6 +2223,9 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sSetPush = jer_config_get_int(RD_CFG_MOD, "ragdoll_push", 10);
 	sSetCarHit = jer_config_get_bool(RD_CFG_MOD, "ragdoll_car_hit", 1);
 	sSetAutoGetUp = jer_config_get_bool(RD_CFG_MOD, "ragdoll_auto_getup", 1);
+	sSetCarForce = jer_config_get_int(RD_CFG_MOD, "ragdoll_car_force_pct", 100);
+	sSetBail = jer_config_get_bool(RD_CFG_MOD, "ragdoll_bail_out", 0);
+	gJerBailOutAtSpeed = sSetBail && sSetEnabled;
 	jer_pause_menu_register(&kRmMenu);
 	jer_log("[pedhacks/ragdoll] pause page registered as menu #%d (id pedhacks.ragdoll, same API as crumple/fulltwist)\n", jer_pause_menu_count());
 

@@ -6,6 +6,12 @@
  * only: a forced exit, a cutscene or a level spawn still goes through, which is why it
  * gates the caller rather than ActivatePlayerPedestrian itself. */
 extern int gBlockPlayerExit;
+/* JERICHO: bail out of a moving car (see handling.c) */
+extern int gJerBailOutAtSpeed;
+extern int gJerBailRequest;
+extern int gJerBailVel[3];
+extern int gJerBailPos[3];
+extern int gJerCarVel[3];
 
 extern int ghost_mode;
 extern int playerghost;

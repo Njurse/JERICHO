@@ -289,6 +289,14 @@ void FixCarCos(CAR_COSMETICS* carCos, int externalModelNumber)
 /* see handling.h: a module's leave-the-car switch */
 int gBlockPlayerExit = 0;
 
+// JERICHO: bail out of a moving car (pedhacks ragdoll). The module sets the option; the
+// exit path raises the request and the car's travel for it to pick up.
+int gJerBailOutAtSpeed = 0;
+int gJerBailRequest = 0;
+int gJerBailVel[3];
+int gJerBailPos[3];
+int gJerCarVel[3];
+
 int ghost_mode = 0;
 int playerghost = 0;
 int playerhitcopsanyway = 0;
@@ -1241,17 +1249,64 @@ void ProcessCarPad(CAR_DATA* cp, u_int pad, char PadSteer, char use_analogue)
 	// Handle player car controls...
 	if (cp->controlType == CONTROL_TYPE_PLAYER)
 	{
+		// JERICHO: remember the player car's real per-tick travel (for a bail-out)
+		if (player_id == 0)
+		{
+			static int velFrame = -1000;
+			static int prevPos[3];
+
+			if (FrameCnt == velFrame + 1)
+			{
+				gJerCarVel[0] = cp->hd.where.t[0] - prevPos[0];
+				gJerCarVel[1] = cp->hd.where.t[1] - prevPos[1];
+				gJerCarVel[2] = cp->hd.where.t[2] - prevPos[2];
+			}
+
+			prevPos[0] = cp->hd.where.t[0];
+			prevPos[1] = cp->hd.where.t[1];
+			prevPos[2] = cp->hd.where.t[2];
+			velFrame = FrameCnt;
+		}
+
 		// handle car leaving
 		if ((pad & CAR_PAD_LEAVECAR) == CAR_PAD_LEAVECAR && player_id > -1 && gBlockPlayerExit == 0)
 		{
-			if (!TannerStuckInCar(1, player_id))
+			// JERICHO: BAIL OUT AT SPEED (pedhacks ragdoll option). The stock exit refuses
+			// to leave a moving car (TannerStuckInCar's speed check); with the option on,
+			// the player is thrown out at once instead -- no door animation -- and the
+			// module ragdolls them with the car's velocity.
+			int bail = gJerBailOutAtSpeed && player_id == 0 && ABS(FIXEDH(cp->hd.wheel_speed)) > 6;
+
+			if (bail || !TannerStuckInCar(1, player_id))
 			{
 				if (player[player_id].dying == 0)
 				{
 					if (ActiveCheats.cheat12 && (GameLevel == 1 || GameLevel == 2))		// [A] play as Jericho cheat
 						whoExit = OTHER_MODEL;
 
-					ActivatePlayerPedestrian(cp, NULL, 0, NULL, whoExit);
+					if (ActivatePlayerPedestrian(cp, NULL, 0, NULL, whoExit) && bail)
+					{
+						LPPEDESTRIAN pp = player[player_id].pPed;
+
+						if (pp != NULL)
+						{
+							pp->frame1 = 15;
+							ChangeCarPlayerToPed(player_id);
+							pp->speed = 0;
+							pp->fpAgitatedState = NULL;
+							pp->flags &= ~0x10;
+							pp->dir.vy = (cp->hd.direction - 2048) & 0xfff;
+							bReverseYRotation = 0;
+
+							gJerBailVel[0] = gJerCarVel[0];
+							gJerBailVel[1] = gJerCarVel[1];
+							gJerBailVel[2] = gJerCarVel[2];
+							gJerBailPos[0] = cp->hd.where.t[0];
+							gJerBailPos[1] = cp->hd.where.t[1];
+							gJerBailPos[2] = cp->hd.where.t[2];
+							gJerBailRequest = 1;
+						}
+					}
 				}
 			}
 			else if (lockAllTheDoors != 0)
