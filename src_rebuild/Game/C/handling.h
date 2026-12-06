@@ -12,6 +12,12 @@ extern int gJerBailRequest;
 extern int gJerBailVel[3];
 extern int gJerBailPos[3];
 extern int gJerCarVel[3];
+extern int gJerCarYawRate;
+extern int gJerBailDir;
+extern int gJerBailYawRate;
+extern int gJerBailHalfW;
+extern int gJerBailHalfL;
+extern int gJerBailCarId;
 
 extern int ghost_mode;
 extern int playerghost;

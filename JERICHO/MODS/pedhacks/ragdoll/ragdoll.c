@@ -66,7 +66,11 @@
 					 * ticks at 30 Hz: 980 cm/s^2 / 900 = 1.09 per tick^2 */
 #define RD_DAMPING		0.998f	/* velocity kept per tick */
 #define RD_ITERATIONS		12
-#define RD_GROUND_FRICTION	0.44f	/* tangential speed kept per grounded tick */
+#define RD_GROUND_FRICTION	0.44f	/* tangential speed kept per grounded tick (low speed) */
+#define RD_SLIDE_DECEL		1.6f	/* a fast slide loses at most this much speed per grounded tick (units/tick) */
+#define RD_BAIL_CLAMP		90.0f	/* max joint speed after a bail-out (a car can be going much faster than a hit) */
+#define RD_BAIL_KICK		0.10f	/* outward kick through the door, fraction of the car speed */
+#define RD_BAIL_TUMBLE		0.004f	/* forward pitch rate (rad/tick) per unit of car speed, capped */
 #define RD_LIMB_THICKNESS	6.0f	/* non-foot joints rest this far above the plane */
 #define RD_BIAS_CLAMP		30.0f	/* max trusted lowest-joint-to-ground offset */
 #define RD_SHOVE_FWD		0.8f	/* initial upper-body shove, units / tick */
@@ -356,6 +360,10 @@ static int sSetAutoGetUp = 1;	/* after a car hit: get up once settled */
 static V3 sPendPush;		/* queued push (world velocity change), applied in the next Step */
 static float sPendSpin;
 static int sPendOn;
+static int sBailCarId = -1, sBailCarUntil;	/* the car just left: no hull collision with it for a moment */
+static int sBailPending;	/* thrown from a car: seed from the seat with the car's velocity */
+static V3 sBailV, sBailCar, sBailOut;
+static float sBailCarY, sBailYaw, sBailHalfW;
 static int sHitPending;		/* a car hit started this ragdoll: apply sHitVel at capture */
 static V3 sHitVel;
 static int sHitTriggered;	/* this ragdoll was started by a car (it auto gets up) */
@@ -807,6 +815,9 @@ static void GatherCarsAt(V3 centre)
 		if (cp->controlType == 0 || cp->ap.carCos == NULL)
 			continue;
 
+		if (c == sBailCarId && FrameCnt < sBailCarUntil)
+			continue;
+
 		pos = v3((float)cp->hd.where.t[0], -(float)cp->hd.where.t[1], (float)cp->hd.where.t[2]);
 
 		if (fabsf(pos.x - centre.x) > RD_CAR_NEAR || fabsf(pos.z - centre.z) > RD_CAR_NEAR)
@@ -1166,8 +1177,22 @@ static void Step(void)
 		if (!touching[i])
 			continue;
 
-		sQ[i].x = sP[i].x - (sP[i].x - sQ[i].x) * RD_GROUND_FRICTION;
-		sQ[i].z = sP[i].z - (sP[i].z - sQ[i].z) * RD_GROUND_FRICTION;
+		{
+			/* slow: strong grip; fast: a Coulomb-style slide that sheds a fixed amount per tick,
+			 * so a body thrown at car speed skids and rolls instead of stopping dead */
+			float tx = sP[i].x - sQ[i].x, tz = sP[i].z - sQ[i].z;
+			float sp = sqrtf(tx * tx + tz * tz);
+
+			if (sp > 1e-4f)
+			{
+				float k = sp * RD_GROUND_FRICTION;
+				float k2 = sp - RD_SLIDE_DECEL;
+
+				k = (k2 > k) ? k2 : k;
+				sQ[i].x = sP[i].x - tx * (k / sp);
+				sQ[i].z = sP[i].z - tz * (k / sp);
+			}
+		}
 		if (fresh[i] && impact[i] > RD_BOUNCE_MIN)
 			sQ[i].y = sP[i].y + ((float)sSetBouncePct / 100.0f) * impact[i];	/* leaves upwards at e * impact speed */
 		else
@@ -1675,22 +1700,23 @@ static int RagdollOnPedMove(void* userdata, void* args)
 	{
 		V3 cv = v3((float)gJerBailVel[0], -(float)gJerBailVel[1], (float)gJerBailVel[2]);
 		V3 away = v3((float)(ped->position.vx - gJerBailPos[0]), 0.0f, (float)(ped->position.vz - gJerBailPos[2]));
-		float sp = sqrtf(cv.x * cv.x + cv.z * cv.z);
 
 		gJerBailRequest = 0;
-		away = vnorm(away, v3(0, 0, 1));
-		cv = vadd(cv, vmul(away, sp * 0.3f));
-		cv.y = -sp * 0.2f;
-
-		if (vlen(cv) > RD_VEL_CLAMP)
-			cv = vmul(vnorm(cv, v3(0, 0, 0)), RD_VEL_CLAMP);
-
-		sHitVel = cv;
+		sBailV = cv;
+		sBailCar = v3((float)gJerBailPos[0], 0.0f, (float)gJerBailPos[2]);
+		sBailCarY = (float)gJerBailPos[1];
+		sBailOut = vnorm(away, v3(1, 0, 0));
+		sBailYaw = (float)gJerBailYawRate * 6.2831853f / 4096.0f;
+		sBailHalfW = (float)gJerBailHalfW;
+		sBailPending = 1;
+		sBailCarId = gJerBailCarId;
+		sBailCarUntil = FrameCnt + 50;
+		sHitPending = 0;
 		sHitJoint = -1;
-		sHitPending = 1;
 		sHitTriggered = 1;
 		sCooldownUntil = FrameCnt + 20;
-		jer_log("ragdoll: bail out! car speed=%d -> ped velocity (%d,%d,%d)\n", (int)sp, (int)cv.x, (int)cv.y, (int)cv.z);
+		jer_log("ragdoll: bail out! car velocity=(%d,%d,%d) speed=%d yaw=%.3f rad/tick halfW=%d\n", (int)cv.x, (int)cv.y, (int)cv.z,
+			(int)sqrtf(cv.x * cv.x + cv.z * cv.z), (double)sBailYaw, gJerBailHalfW);
 		ragdoll_set_state(RAGDOLL_FULL);
 	}
 
@@ -1998,6 +2024,116 @@ static void TrackAnimPose(const VECTOR* pp, const SVECTOR* jp)
 	sAnimCurFrame = FrameCnt;
 }
 
+/* Thrown out of a moving car. The ragdoll starts at the seat (not on the road beside the
+ * door), in a tucked pose, with the car's own velocity at that point (translation + yaw rate
+ * x offset), a kick out of the door, a forward tumble and trailing limbs. */
+static void SeedBail(void)
+{
+	M3 F = BodyFrame(sP);
+	V3 fwd = m3_apply(&F, sFwdC);
+	V3 lat = vsub(sP[J_LHIP], sP[J_RHIP]);
+	V3 seat, shift, up = v3(0, -1, 0), dn = v3(0, 1, 0), dirT, v[RD_NJ];
+	V3 car = sBailCar;
+	float g0, cA, cB, cy, pelvisY, speed, wp, wr, kick, lift;
+	int i, side;
+
+	fwd.y = 0.0f;
+	fwd = vnorm(fwd, v3(0, 0, 1));
+	lat.y = 0.0f;
+	lat = vnorm(lat, v3(1, 0, 0));
+
+	/* seat: from the car centre towards the door, 40% of the half width */
+	{
+		float t = 0.40f * sBailHalfW;
+
+		seat = vadd(car, vmul(sBailOut, t));
+	}
+
+	/* height: the car's centre above the road (y is down; car y is up in handling.c, but pick
+	 * whichever sign puts the centre above the ground) */
+	g0 = GroundY(&seat) - sBias;
+	cA = -sBailCarY;
+	cB = sBailCarY;
+	cy = (g0 - cA >= 0.0f && g0 - cA <= 160.0f) ? cA : ((g0 - cB >= 0.0f && g0 - cB <= 160.0f) ? cB : g0 - 45.0f);
+	pelvisY = cy - 10.0f;
+
+	if (pelvisY > g0 - 60.0f) pelvisY = g0 - 60.0f;
+	if (pelvisY < g0 - 130.0f) pelvisY = g0 - 130.0f;
+
+	shift = v3(seat.x - sP[J_ROOT].x, pelvisY - sP[J_ROOT].y, seat.z - sP[J_ROOT].z);
+
+	for (i = 0; i < RD_NJ; i++)
+		sP[i] = vadd(sP[i], shift);
+
+	/* tucked pose from the captured bone lengths: thighs forward, shins down, forearms up
+	 * to the head (brace) */
+	for (side = 0; side < 2; side++)
+	{
+		int hip = side ? J_RHIP : J_LHIP, kn = side ? J_RKNEE : J_LKNEE, ft = side ? J_RFOOT : J_LFOOT, to = side ? J_RTOE : J_LTOE;
+		int sh = side ? J_RSHOULDER : J_LSHOULDER, el = side ? J_RELBOW : J_LELBOW, ha = side ? J_RHAND : J_LHAND, fi = side ? J_RFINGERS : J_LFINGERS;
+		float sg = side ? -1.0f : 1.0f;
+		V3 d;
+
+		d = vnorm(vadd(vadd(vmul(fwd, 0.9f), vmul(dn, 0.28f)), vmul(lat, 0.12f * sg)), fwd);
+		sP[kn] = vadd(sP[hip], vmul(d, vlen(sDcap[kn])));
+		d = vnorm(vadd(vadd(vmul(dn, 1.0f), vmul(fwd, 0.18f)), vmul(lat, 0.05f * sg)), dn);
+		sP[ft] = vadd(sP[kn], vmul(d, vlen(sDcap[ft])));
+		d = vnorm(vadd(vmul(fwd, 1.0f), vmul(dn, 0.35f)), fwd);
+		sP[to] = vadd(sP[ft], vmul(d, vlen(sDcap[to])));
+
+		d = vnorm(vadd(vadd(vmul(dn, 0.75f), vmul(fwd, 0.55f)), vmul(lat, 0.15f * sg)), dn);
+		sP[el] = vadd(sP[sh], vmul(d, vlen(sDcap[el])));
+		d = vnorm(vadd(vadd(vmul(up, 0.85f), vmul(fwd, 0.45f)), vmul(lat, -0.2f * sg)), up);
+		sP[ha] = vadd(sP[el], vmul(d, vlen(sDcap[ha])));
+		sP[fi] = vadd(sP[ha], vmul(d, vlen(sDcap[fi])));
+	}
+
+	speed = sqrtf(sBailV.x * sBailV.x + sBailV.z * sBailV.z);
+	dirT = vnorm(v3(sBailV.x, 0.0f, sBailV.z), fwd);
+	wp = speed * RD_BAIL_TUMBLE;
+	if (wp > 0.10f) wp = 0.10f;
+	wr = wp * 0.6f;
+	kick = speed * RD_BAIL_KICK;
+	if (kick > 7.0f) kick = 7.0f;
+	lift = speed * 0.10f;
+	if (lift > 5.0f) lift = 5.0f;
+
+	for (i = 0; i < RD_NJ; i++)
+	{
+		V3 r = vsub(sP[i], sP[J_ROOT]);
+		float a = vdot(r, dirT), h = -r.y, ao = vdot(r, sBailOut);
+		V3 rc = vsub(sP[i], v3(car.x, 0.0f, car.z));
+		V3 w;
+		float lag = 1.0f;
+
+		/* the car's velocity at this point: translation + yaw rate x offset from its centre */
+		w = v3(sBailV.x + sBailYaw * rc.z, sBailV.y, sBailV.z - sBailYaw * rc.x);
+		/* kick out of the door and a little lift */
+		w = vadd(w, vadd(vmul(sBailOut, kick), v3(0.0f, -lift, 0.0f)));
+		/* forward pitch about the pelvis (head goes forward, feet trail) and a roll out of the door */
+		w = vadd(w, vadd(vmul(dirT, wp * h), v3(0.0f, wp * a, 0.0f)));
+		w = vadd(w, vadd(vmul(sBailOut, wr * h), v3(0.0f, wr * ao, 0.0f)));
+
+		if (i == J_LHAND || i == J_RHAND || i == J_LFINGERS || i == J_RFINGERS || i == J_LFOOT || i == J_RFOOT || i == J_LTOE || i == J_RTOE)
+			lag = 0.72f;
+		else if (i == J_LKNEE || i == J_RKNEE || i == J_LELBOW || i == J_RELBOW)
+			lag = 0.86f;
+
+		w.x = sBailV.x + (w.x - sBailV.x) * lag;
+		w.z = sBailV.z + (w.z - sBailV.z) * lag;
+
+		if (vlen(w) > RD_BAIL_CLAMP)
+			w = vmul(vnorm(w, v3(0, 0, 0)), RD_BAIL_CLAMP);
+
+		v[i] = w;
+		sQ[i] = vsub(sP[i], w);
+	}
+
+	jer_log("ragdoll: bail seed: car speed=%d seat=(%d,%d,%d) road y=%d car centre y=%d pelvis y=%d  pelvis v=(%d,%d,%d) pitch=%.3f roll=%.3f kick=%d\n",
+		(int)speed, (int)seat.x, (int)sP[J_ROOT].y, (int)seat.z, (int)g0, (int)cy, (int)pelvisY,
+		(int)v[J_ROOT].x, (int)v[J_ROOT].y, (int)v[J_ROOT].z, (double)wp, (double)wr, (int)kick);
+}
+
 static int RagdollOnPedSkeleton(void* userdata, void* args)
 {
 	JER_ARGS_PED_SKELETON* a = (JER_ARGS_PED_SKELETON*)args;
@@ -2181,6 +2317,13 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 				sQ[i] = vsub(sQ[i], vmul(sHitVel, HitShare(sHitJoint, i)));
 
 			sHitPending = 0;
+		}
+
+		/* thrown out of a car: replace the whole seed (seat position, tucked pose, car velocity) */
+		if (sBailPending)
+		{
+			SeedBail();
+			sBailPending = 0;
 		}
 
 		for (i = 0; i < RD_NB; i++)

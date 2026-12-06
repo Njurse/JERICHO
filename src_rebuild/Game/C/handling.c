@@ -296,6 +296,12 @@ int gJerBailRequest = 0;
 int gJerBailVel[3];
 int gJerBailPos[3];
 int gJerCarVel[3];
+int gJerCarYawRate;	/* player car: change of hd.direction per tick (4096 = a turn) */
+int gJerBailDir;	/* car heading at the bail */
+int gJerBailYawRate;
+int gJerBailHalfW;	/* car colBox half width */
+int gJerBailCarId = -1;
+int gJerBailHalfL;	/* car colBox half length */
 
 int ghost_mode = 0;
 int playerghost = 0;
@@ -1254,9 +1260,11 @@ void ProcessCarPad(CAR_DATA* cp, u_int pad, char PadSteer, char use_analogue)
 		{
 			static int velFrame = -1000;
 			static int prevPos[3];
+			static int prevDir;
 
 			if (FrameCnt == velFrame + 1)
 			{
+				gJerCarYawRate = ((cp->hd.direction - prevDir + 2048) & 0xfff) - 2048;
 				gJerCarVel[0] = cp->hd.where.t[0] - prevPos[0];
 				gJerCarVel[1] = cp->hd.where.t[1] - prevPos[1];
 				gJerCarVel[2] = cp->hd.where.t[2] - prevPos[2];
@@ -1265,6 +1273,7 @@ void ProcessCarPad(CAR_DATA* cp, u_int pad, char PadSteer, char use_analogue)
 			prevPos[0] = cp->hd.where.t[0];
 			prevPos[1] = cp->hd.where.t[1];
 			prevPos[2] = cp->hd.where.t[2];
+			prevDir = cp->hd.direction;
 			velFrame = FrameCnt;
 		}
 
@@ -1304,6 +1313,11 @@ void ProcessCarPad(CAR_DATA* cp, u_int pad, char PadSteer, char use_analogue)
 							gJerBailPos[0] = cp->hd.where.t[0];
 							gJerBailPos[1] = cp->hd.where.t[1];
 							gJerBailPos[2] = cp->hd.where.t[2];
+							gJerBailDir = cp->hd.direction;
+							gJerBailCarId = cp->id;
+							gJerBailYawRate = gJerCarYawRate;
+							gJerBailHalfW = car_cosmetics[cp->ap.model].colBox.vx;
+							gJerBailHalfL = car_cosmetics[cp->ap.model].colBox.vz;
 							gJerBailRequest = 1;
 						}
 					}
