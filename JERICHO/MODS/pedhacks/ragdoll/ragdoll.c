@@ -52,7 +52,7 @@
 /* ------------------------------------------------------------------ */
 
 #define RD_TOGGLE_KEY		SDL_SCANCODE_F8
-#define RD_TOGGLE_PAD		MPAD_SELECT	/* controller: Select / Back (free on foot) */
+#define RD_TOGGLE_PAD		MPAD_R1		/* controller: right bumper (unused by the stock on-foot controls) */
 #define RD_MOMENTUM_MAX		25.0f	/* clamp on the carried-over speed, units / tick */
 #define RD_GRAVITY		1.3f	/* units / tick^2, +y is down */
 #define RD_DAMPING		0.992f	/* velocity kept per tick */
@@ -654,6 +654,12 @@ static int RagdollOnPedMove(void* userdata, void* args)
 	if (ped == NULL || a->padId < 0)
 		return JER_RESULT_CONTINUE;
 
+	/* identify the player's ped by its pad, NOT by pointer: with a custom
+	 * (pedhacks / mp) character the ped the engine moves and the one it draws
+	 * can be different objects, and pPed need not equal either */
+	if (a->padId != 0)
+		return JER_RESULT_CONTINUE;
+
 #ifndef PSX
 	{
 		const Uint8* keys = SDL_GetKeyboardState(NULL);
@@ -667,8 +673,8 @@ static int RagdollOnPedMove(void* userdata, void* args)
 
 	sKeyDown = down;
 
-	if (sState != RD_IDLE && (sPed != (void*)ped || !PlayerOnFoot()))
-		Stop("ped changed");
+	if (sState != RD_IDLE && !PlayerOnFoot())
+		Stop("left foot");
 
 	if (sState != RD_IDLE)
 	{
@@ -697,7 +703,7 @@ static int RagdollOnPedInput(void* userdata, void* args)
 	if (a->player != (void*)&player[0])
 		return JER_RESULT_CONTINUE;
 
-	/* raw pad, read before it is zeroed: Select toggles, edge-triggered */
+	/* raw pad, read before it is zeroed: R1 toggles, edge-triggered */
 	selectDown = (a->pad & RD_TOGGLE_PAD) != 0;
 
 	if (selectDown && !sPadDown)
@@ -726,8 +732,10 @@ static int RagdollOnPedPose(void* userdata, void* args)
 
 	(void)userdata;
 
-	if (sState == RD_IDLE || (void*)ped != sPed)
+	if (sState == RD_IDLE || ped == NULL || ped->padId != 0)
 		return JER_RESULT_CONTINUE;
+
+	sPed = ped;	/* the DRAWN player ped */
 
 	if (FrameCnt - sLastMoveFrame > RD_MOVE_TIMEOUT)
 	{
@@ -813,7 +821,7 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 
 	(void)userdata;
 
-	if (sState == RD_IDLE || (void*)a->ped != sPed || pp == NULL || jp == NULL)
+	if (sState == RD_IDLE || a->ped == NULL || ((LPPEDESTRIAN)a->ped)->padId != 0 || pp == NULL || jp == NULL)
 		return JER_RESULT_CONTINUE;
 
 	if (a->phase == 1 && !a->shadow && sState == RD_WANT_CAPTURE)
@@ -897,8 +905,8 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sKeyDown = 0;
 
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_MOVE, RagdollOnPedMove, NULL, 0);
-	ctx->jer_register_hook(ctx, JER_EVENT_PED_INPUT, RagdollOnPedInput, NULL, 0);
+	ctx->jer_register_hook(ctx, JER_EVENT_PED_INPUT, RagdollOnPedInput, NULL, -10000);
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_POSE, RagdollOnPedPose, NULL, 0);
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_SKELETON, RagdollOnPedSkeleton, NULL, 0);
-	ctx->jer_log(ctx, "[pedhacks/ragdoll] registered (F8 / pad Select: none <-> full ragdoll on foot)\n");
+	ctx->jer_log(ctx, "[pedhacks/ragdoll] registered (F8 / pad R1: none <-> full ragdoll on foot)\n");
 }
