@@ -55,6 +55,7 @@
 /* ------------------------------------------------------------------ */
 
 #define RD_TOGGLE_KEY		SDL_SCANCODE_F8
+#define RD_OVERLAY_KEY		SDL_SCANCODE_F10	/* bone overlay (F9 is AntFarm's) */
 #define RD_TOGGLE_PAD		MPAD_R1		/* controller: right bumper (unused by the stock on-foot controls) */
 #define RD_MOMENTUM_MAX		25.0f	/* clamp on the carried-over speed, units / tick */
 #define RD_GRAVITY		1.1f	/* units / tick^2, +y is down. ~1 unit = 1 cm, game logic
@@ -311,6 +312,10 @@ static int sSetBouncePct = 25;		/* restitution, percent (RD_BOUNCE) */
 static int sSetTone = 1;
 static int sSetCars = 1;
 static int sSetSounds = 1;
+static int sSetOverlay = 0;	/* debug: draw the player ped's bones */
+static int sOvKeyDown;
+static V3 sOvPose[RD_NB];	/* the pose being drawn, world, captured in the skeleton hook */
+static int sOvFrame = -1000;
 static int sSetTrafficIgnore = 0;	/* civilian traffic does not brake for the on-foot player */
 static int sSetVolume = 100;		/* impact sound volume, percent */
 static int sPadDown;
@@ -1294,6 +1299,77 @@ static int RagdollOnPedPose(void* userdata, void* args)
 	return JER_RESULT_CONTINUE;
 }
 
+/* ---- debug bone overlay ---------------------------------------------
+ * Lines for the player ped's skeleton, drawn with the engine's world-space debug
+ * line (Debug_AddLine, no depth test, so always visible). Cyan = the pose the
+ * engine is drawing (animation when the ragdoll is off, the solved pose when on);
+ * orange = the ragdoll's own simulation points (only while it runs), so a gap
+ * between the two shows the pose-conversion error. */
+static void RmSave(void);
+
+extern void Debug_AddLine(VECTOR& pointA, VECTOR& pointB, CVECTOR& color);
+
+static void OvSeg(const V3* a, const V3* b, CVECTOR& col)
+{
+	VECTOR va, vb;
+
+	va.vx = (int)a->x; va.vy = (int)a->y; va.vz = (int)a->z;
+	vb.vx = (int)b->x; vb.vy = (int)b->y; vb.vz = (int)b->z;
+	Debug_AddLine(va, vb, col);
+}
+
+static void OvSkeleton(const V3* pts, CVECTOR& col, CVECTOR& mark)
+{
+	int i;
+	const float r = 7.0f;
+
+	for (i = 0; i < RD_NJ; i++)
+	{
+		V3 a = pts[i], b;
+
+		if (kPrev[i] >= 0)
+			OvSeg(&pts[kPrev[i]], &a, col);
+
+		b = v3(a.x - r, a.y, a.z); a.x += r; OvSeg(&b, &a, mark); a.x -= r;
+		b = v3(a.x, a.y - r, a.z); a.y += r; OvSeg(&b, &a, mark); a.y -= r;
+		b = v3(a.x, a.y, a.z - r); a.z += r; OvSeg(&b, &a, mark); a.z -= r;
+	}
+}
+
+static int RagdollOnDrawWorld(void* userdata, void* args)
+{
+#ifndef PSX
+	const Uint8* keys = SDL_GetKeyboardState(NULL);
+	int down = (keys != NULL) && keys[RD_OVERLAY_KEY];
+
+	if (down && !sOvKeyDown)
+	{
+		sSetOverlay = !sSetOverlay;
+		RmSave();
+	}
+
+	sOvKeyDown = down;
+#endif
+	(void)userdata; (void)args;
+
+	if (!sSetOverlay || FrameCnt - sOvFrame > 3)
+		return JER_RESULT_CONTINUE;
+
+	{
+		CVECTOR cPose = { 40, 230, 250 };
+		CVECTOR cPoseMark = { 250, 250, 250 };
+		CVECTOR cSim = { 250, 140, 30 };
+		CVECTOR cSimMark = { 250, 250, 60 };
+
+		OvSkeleton(sOvPose, cPose, cPoseMark);
+
+		if (sState == RD_ACTIVE)
+			OvSkeleton(sP, cSim, cSimMark);
+	}
+
+	return JER_RESULT_CONTINUE;
+}
+
 /* skeleton pass: capture the animated pose (phase 1) and place the pelvis (phase 0) */
 /* remember the animated pose (world joint positions) once per tick while the
  * ragdoll is off, so switching on can seed every point with its real velocity */
@@ -1317,6 +1393,17 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 	VECTOR* pp = (VECTOR*)a->playerPos;
 
 	(void)userdata;
+
+	if (sSetOverlay && a->phase == 1 && !a->shadow && pp != NULL && jp != NULL && a->ped != NULL
+		&& (a->ped == sPed || IsPlayerPedNow((LPPEDESTRIAN)a->ped)))
+	{
+		int k;
+
+		for (k = 0; k < RD_NJ; k++)
+			sOvPose[k] = v3((float)(pp->vx + jp[k].vx), (float)(pp->vy + jp[k].vy), (float)(pp->vz + jp[k].vz));
+
+		sOvFrame = FrameCnt;
+	}
 
 	if (a->phase == 1 && !a->shadow && pp != NULL && jp != NULL && a->ped != NULL
 		&& (sState == RD_IDLE || sState == RD_WANT_OFFSETS) && IsPlayerPedNow((LPPEDESTRIAN)a->ped))
@@ -1435,8 +1522,8 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 
 #define RD_CFG_MOD "pedhacks"
 
-enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_COUNT };
-static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC };
+enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_COUNT };
+static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY };
 
 static int RmStep(int value, int dir, int step, int lo, int hi)
 {
@@ -1454,6 +1541,7 @@ static void RmSave(void)
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_sounds", sSetSounds);
 	jer_config_set_int(RD_CFG_MOD, "ragdoll_volume_pct", sSetVolume);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_traffic_ignore", sSetTrafficIgnore);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_bone_overlay", sSetOverlay);
 }
 
 static void RmLabel(void* ud, char* out, int max)
@@ -1476,6 +1564,7 @@ static void RmLabel(void* ud, char* out, int max)
 	case RM_CARS:		snprintf(out, (size_t)max, "Car collision: %s", sSetCars ? "On" : "Off"); break;
 	case RM_SOUNDS:		snprintf(out, (size_t)max, "Impact sounds: %s", sSetSounds ? "On" : "Off"); break;
 	case RM_VOLUME:		snprintf(out, (size_t)max, "Impact volume: %d%%", sSetVolume); break;
+	case RM_OVERLAY:	snprintf(out, (size_t)max, "Bone overlay (F10): %s", sSetOverlay ? "On" : "Off"); break;
 	case RM_TRAFFIC:	snprintf(out, (size_t)max, "Traffic ignores ped: %s", sSetTrafficIgnore ? "On" : "Off"); break;
 	default:		out[0] = 0; break;
 	}
@@ -1497,6 +1586,7 @@ static int RmActivate(void* ud, int dir)
 	case RM_CARS:		sSetCars = !sSetCars; break;
 	case RM_SOUNDS:		sSetSounds = !sSetSounds; break;
 	case RM_VOLUME:		sSetVolume = RmStep(sSetVolume, dir ? dir : 1, 10, 0, 100); break;
+	case RM_OVERLAY:	sSetOverlay = !sSetOverlay; break;
 	case RM_TRAFFIC:	sSetTrafficIgnore = !sSetTrafficIgnore; jer_civ_ignore_ped(sSetTrafficIgnore); break;
 	default:		return JER_PAUSE_QUIT_NONE;
 	}
@@ -1516,6 +1606,7 @@ static const JER_PAUSE_MENU_ITEM kRmItems[RM_COUNT] =
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_SOUNDS], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_VOLUME], NULL, 1 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_TRAFFIC], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_OVERLAY], NULL, 0 },
 };
 
 static const JER_PAUSE_MENU kRmMenu = { "Ragdoll", kRmItems, RM_COUNT, "pedhacks.ragdoll" };
@@ -1531,6 +1622,7 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sSetVolume = jer_config_get_int(RD_CFG_MOD, "ragdoll_volume_pct", 100);
 	sSetTrafficIgnore = jer_config_get_bool(RD_CFG_MOD, "ragdoll_traffic_ignore", 0);
 	jer_civ_ignore_ped(sSetTrafficIgnore);
+	sSetOverlay = jer_config_get_bool(RD_CFG_MOD, "ragdoll_bone_overlay", 0);
 	jer_pause_menu_register(&kRmMenu);
 	jer_log("[pedhacks/ragdoll] pause page registered as menu #%d (id pedhacks.ragdoll, same API as crumple/fulltwist)\n", jer_pause_menu_count());
 
@@ -1541,5 +1633,6 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_INPUT, RagdollOnPedInput, NULL, -10000);
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_POSE, RagdollOnPedPose, NULL, 0);
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_SKELETON, RagdollOnPedSkeleton, NULL, 0);
+	ctx->jer_register_hook(ctx, JER_EVENT_DRAW_WORLD, RagdollOnDrawWorld, NULL, 0);
 	ctx->jer_log(ctx, "[pedhacks/ragdoll] registered (F8 / pad R1: none <-> full ragdoll on foot)\n");
 }
