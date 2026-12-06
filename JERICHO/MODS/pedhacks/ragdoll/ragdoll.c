@@ -247,7 +247,8 @@ enum
 };
 
 static int sState = RD_IDLE;
-static void* sPed = NULL;
+static void* sPed = NULL;		/* the DRAWN player ped (latched in the pose hook) */
+static void* sMovePed = NULL;		/* the MOVED player ped (latched in the move hook) */
 static int sLastMoveFrame;
 static int sLastStepFrame = -1;
 static int sKeyDown;
@@ -578,11 +579,29 @@ static void Stop(const char* why)
 
 	sState = RD_IDLE;
 	sPed = NULL;
+	sMovePed = NULL;
 	sLastStepFrame = -1;
 	jer_anim_clear_bone_matrices();
 }
 
 static int PlayerOnFoot(void);
+
+/* Is this the player's own ped? padId alone is NOT enough (ambient peds have
+ * padId 0 too), and the player's moved/drawn ped is not always player[0].pPed
+ * for a custom character. The player's ped is a model ped whose position is
+ * exactly the one the engine copied into player[0].pos, or pPed itself. Only
+ * used to LATCH the pointers when the ragdoll switches on; after that the
+ * latched pointer is compared. */
+static int IsPlayerPedNow(LPPEDESTRIAN p)
+{
+	if (p == NULL || p->padId != 0 || p->pedType > OTHER_MODEL)
+		return 0;
+
+	if ((void*)p == (void*)player[0].pPed)
+		return 1;
+
+	return p->position.vx == player[0].pos[0] && p->position.vz == player[0].pos[2];
+}
 
 RagdollState ragdoll_get_state(void)
 {
@@ -596,9 +615,10 @@ void ragdoll_set_state(RagdollState want)
 	case RAGDOLL_FULL:
 		if (sState == RD_IDLE && PlayerOnFoot())
 		{
-			sPed = player[0].pPed;
-			sStartSpeed = ((LPPEDESTRIAN)sPed)->speed;
-			sStartDir = ((LPPEDESTRIAN)sPed)->dir.vy;
+			sPed = NULL;
+			sMovePed = NULL;
+			sStartSpeed = player[0].pPed->speed;
+			sStartDir = player[0].pPed->dir.vy;
 			sState = RD_WANT_OFFSETS;
 			sLastMoveFrame = FrameCnt;
 			jer_log("ragdoll: FULL (F8 again to stop)\n");
@@ -660,6 +680,11 @@ static int RagdollOnPedMove(void* userdata, void* args)
 	if (a->padId != 0)
 		return JER_RESULT_CONTINUE;
 
+	/* only the player's own ped: the latched one, or (until latched) the one
+	 * that matches the player's position */
+	if (sMovePed != NULL ? (void*)ped != sMovePed : !IsPlayerPedNow(ped))
+		return JER_RESULT_CONTINUE;
+
 #ifndef PSX
 	{
 		const Uint8* keys = SDL_GetKeyboardState(NULL);
@@ -672,6 +697,9 @@ static int RagdollOnPedMove(void* userdata, void* args)
 		ragdoll_set_state(ragdoll_get_state() == RAGDOLL_NONE ? RAGDOLL_FULL : RAGDOLL_NONE);
 
 	sKeyDown = down;
+
+	if (sState != RD_IDLE && sMovePed == NULL)
+		sMovePed = ped;
 
 	if (sState != RD_IDLE && !PlayerOnFoot())
 		Stop("left foot");
@@ -732,10 +760,13 @@ static int RagdollOnPedPose(void* userdata, void* args)
 
 	(void)userdata;
 
-	if (sState == RD_IDLE || ped == NULL || ped->padId != 0)
+	if (sState == RD_IDLE || ped == NULL)
 		return JER_RESULT_CONTINUE;
 
-	sPed = ped;	/* the DRAWN player ped */
+	if (sPed != NULL ? (void*)ped != sPed : !IsPlayerPedNow(ped))
+		return JER_RESULT_CONTINUE;
+
+	sPed = ped;	/* latch the DRAWN player ped */
 
 	if (FrameCnt - sLastMoveFrame > RD_MOVE_TIMEOUT)
 	{
@@ -821,7 +852,7 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 
 	(void)userdata;
 
-	if (sState == RD_IDLE || a->ped == NULL || ((LPPEDESTRIAN)a->ped)->padId != 0 || pp == NULL || jp == NULL)
+	if (sState == RD_IDLE || a->ped == NULL || a->ped != sPed || pp == NULL || jp == NULL)
 		return JER_RESULT_CONTINUE;
 
 	if (a->phase == 1 && !a->shadow && sState == RD_WANT_CAPTURE)
