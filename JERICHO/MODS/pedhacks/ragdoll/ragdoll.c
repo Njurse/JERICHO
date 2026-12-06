@@ -28,6 +28,8 @@
 #include "jer_events.h"
 #include "jer_anim.h"
 #include "jer_sound.h"
+#include "jer_pause_menu.h"
+#include "jer_config.h"
 
 #include "driver2.h"
 #include "players.h"
@@ -302,6 +304,14 @@ static void* sMovePed = NULL;		/* the MOVED player ped (latched in the move hook
 static int sLastMoveFrame;
 static int sLastStepFrame = -1;
 static int sKeyDown;
+/* runtime settings (pause menu, saved in the JERICHO config under "pedhacks") */
+static int sSetEnabled = 1;
+static int sSetGravityPct = 100;	/* percent of RD_GRAVITY */
+static int sSetBouncePct = 25;		/* restitution, percent (RD_BOUNCE) */
+static int sSetTone = 1;
+static int sSetCars = 1;
+static int sSetSounds = 1;
+static int sSetVolume = 100;		/* impact sound volume, percent */
 static int sPadDown;
 static int sPadFrame = -1000;
 static int sToneAge;
@@ -320,6 +330,7 @@ static V3 sOff[RD_NB];		/* rest offset to kPrev[i], ped-local */
 static float sLen[RD_NB];	/* its length */
 static M3 sRdir;		/* ped-local -> world at capture */
 static M3 sFrestWorld;		/* rest body frame in world (Rdir * local frame) */
+static V3 sFwdLocal = { 0, 0, -1 };	/* the model's forward in ped-local space (from the toe offsets) */
 static V3 sFwdC;		/* ped forward, in rest-frame coordinates */
 static float sBias;		/* lowest-joint-to-ground offset at capture */
 static float sClusterD[RD_NCLUSTER][RD_NCLUSTER];
@@ -413,7 +424,17 @@ static void SolveCone(int pi, int ci, V3 axis, float cosMax)
 	perp = vsub(d, vmul(axis, vdot(d, axis)));
 	perp = vnorm(perp, perp_to(axis));
 	sinMax = sqrtf(fmaxf(0.0f, 1.0f - cosMax * cosMax));
-	sP[ci] = vadd(sP[pi], vmul(vadd(vmul(axis, cosMax), vmul(perp, sinMax)), l));
+	{
+		/* move the segment's far end to the cone, but share the correction by
+		 * mass (opposite on the near end): a one-sided push would add net
+		 * momentum every iteration and make the whole body drift */
+		V3 target = vadd(sP[pi], vmul(vadd(vmul(axis, cosMax), vmul(perp, sinMax)), l));
+		V3 delta = vsub(target, sP[ci]);
+		float wc = sInvMass[ci], wp = sInvMass[pi];
+
+		sP[ci] = vadd(sP[ci], vmul(delta, wc / (wc + wp)));
+		sP[pi] = vsub(sP[pi], vmul(delta, wp / (wc + wp)));
+	}
 }
 
 /* knee / elbow: the joint must sit on the anatomical side of the line
@@ -424,7 +445,19 @@ static void SolveHinge(int joint, int a, int b, V3 fwd, float side)
 	float off = vdot(vsub(sP[joint], mid), fwd) * side;
 
 	if (off < 0.0f)
-		sP[joint] = vsub(sP[joint], vmul(fwd, off * side));
+	{
+		/* shift the joint by delta along fwd and its two neighbours the other
+		 * way, mass-weighted so total momentum is unchanged */
+		float delta = -off * side;
+		float mj = 1.0f / sInvMass[joint], ma = 1.0f / sInvMass[a], mb = 1.0f / sInvMass[b];
+		float tot = mj + ma + mb;
+		V3 dj = vmul(fwd, delta * (ma + mb) / tot);
+		V3 ds = vmul(fwd, -delta * mj / tot);
+
+		sP[joint] = vadd(sP[joint], dj);
+		sP[a] = vadd(sP[a], ds);
+		sP[b] = vadd(sP[b], ds);
+	}
 }
 
 static void SolveJoints(V3 fwd, V3 down, V3 latL)
@@ -523,7 +556,7 @@ static void PlayImpact(float speed)
 	snprintf(rel, sizeof(rel), RD_SND_DIR "impact_%s", set[RdRand() % (unsigned int)n]);
 
 	/* a little pitch variation so repeats do not sound identical */
-	jer_sound_mod_wav_play_ex(RD_SND_MOD_ID, rel, RD_SND_RATE, gain, 94 + (int)(RdRand() % 13u));
+	jer_sound_mod_wav_play_ex(RD_SND_MOD_ID, rel, RD_SND_RATE, gain * sSetVolume / 100, 94 + (int)(RdRand() % 13u));
 }
 
 /* ------------------------------------------------------------------ */
@@ -615,6 +648,9 @@ static void GatherCars(void)
 	int c;
 
 	sNumBoxes = 0;
+
+	if (!sSetCars)
+		return;
 
 	for (c = 0; c < MAX_CARS && sNumBoxes < RD_CAR_MAX; c++)
 	{
@@ -748,7 +784,7 @@ static void Step(void)
 
 		sQ[i] = sP[i];
 		sP[i] = vadd(sP[i], v);
-		sP[i].y += RD_GRAVITY;
+		sP[i].y += RD_GRAVITY * (float)sSetGravityPct / 100.0f;
 		touching[i] = 0;
 		impact[i] = sP[i].y - sQ[i].y;	/* downward speed this tick */
 		velPre[i] = vsub(sP[i], sQ[i]);
@@ -758,7 +794,7 @@ static void Step(void)
 
 	GatherCars();
 
-	tone = 1.0f - (float)sToneAge / (float)RD_TONE_TICKS;
+	tone = sSetTone ? 1.0f - (float)sToneAge / (float)RD_TONE_TICKS : 0.0f;
 
 	if (tone < 0.0f)
 		tone = 0.0f;
@@ -843,7 +879,7 @@ static void Step(void)
 				loudest = -rn;
 
 			if (-rn > RD_BOUNCE_MIN)
-				rel = vadd(rel, vmul(hitN[i], -rn * RD_BOUNCE));
+				rel = vadd(rel, vmul(hitN[i], -rn * ((float)sSetBouncePct / 100.0f)));
 		}
 
 		rel = vmul(rel, 1.0f - RD_CAR_FRICTION);
@@ -877,7 +913,7 @@ static void Step(void)
 	if (loudest >= RD_SND_EXTREME_MIN && sToneAge > RD_TONE_TICKS / 2)
 		sToneAge = RD_TONE_TICKS / 2;	/* a hard knock: muscles tense up again */
 
-	if (loudest >= RD_SND_SOFT_MIN && FrameCnt >= sSndNextFrame)
+	if (sSetSounds && sSetVolume > 0 && loudest >= RD_SND_SOFT_MIN && FrameCnt >= sSndNextFrame)
 	{
 		PlayImpact(loudest);
 		sSndNextFrame = FrameCnt + RD_SND_COOLDOWN;
@@ -893,7 +929,7 @@ static void Step(void)
 		sQ[i].x = sP[i].x - (sP[i].x - sQ[i].x) * RD_GROUND_FRICTION;
 		sQ[i].z = sP[i].z - (sP[i].z - sQ[i].z) * RD_GROUND_FRICTION;
 		if (fresh[i] && impact[i] > RD_BOUNCE_MIN)
-			sQ[i].y = sP[i].y + RD_BOUNCE * impact[i];	/* leaves upwards at e * impact speed */
+			sQ[i].y = sP[i].y + ((float)sSetBouncePct / 100.0f) * impact[i];	/* leaves upwards at e * impact speed */
 		else
 			sQ[i].y = sP[i].y;
 	}
@@ -980,7 +1016,7 @@ void ragdoll_set_state(RagdollState want)
 	switch (want)
 	{
 	case RAGDOLL_FULL:
-		if (sState == RD_IDLE && PlayerOnFoot())
+		if (sState == RD_IDLE && sSetEnabled && PlayerOnFoot())
 		{
 			sPed = NULL;
 			sMovePed = NULL;
@@ -1209,8 +1245,18 @@ static int RagdollOnPedPose(void* userdata, void* args)
 
 		/* ped forward in rest-frame coordinates. Forward is the direction
 		 * AnimatePed walks: (RSIN, RCOS)(dir - 2048). */
-		fwdRest = v3((float)RSIN((ped->dir.vy - 2048) & 0xfff) / 4096.0f, 0.0f,
-			     (float)RCOS((ped->dir.vy - 2048) & 0xfff) / 4096.0f);
+		{
+			/* the model's forward is where its toes point from the ankles
+			 * (z of the rest offsets), not assumed from the walk heading */
+			float tz = sOff[J_LTOE].z + sOff[J_RTOE].z;
+
+			sFwdLocal = v3(0.0f, 0.0f, tz >= 0.0f ? 1.0f : -1.0f);
+			fwdRest = vnorm(m3_apply(&sRdir, sFwdLocal), v3(0, 0, 1));
+
+			jer_log("ragdoll: heading dir=%d toeZ=%d modelFwd=(%d,%d) walkDir=(%d,%d)\n", (int)ped->dir.vy, (int)tz,
+				(int)(fwdRest.x * 100.0f), (int)(fwdRest.z * 100.0f),
+				RSIN((ped->dir.vy - 2048) & 0xfff) / 41, RCOS((ped->dir.vy - 2048) & 0xfff) / 41);
+		}
 		{
 			M3 t = m3_transpose(&sFrestWorld);
 
@@ -1232,6 +1278,19 @@ static int RagdollOnPedPose(void* userdata, void* args)
 
 	PublishPose();
 	FollowCamera(ped);
+
+	{
+		static int logged;
+
+		if (sState == RD_ACTIVE && sLastStepFrame == FrameCnt && logged < 8)
+		{
+			logged++;
+			jer_log("ragdoll: tick pelvis=(%d,%d,%d) vel=(%d,%d,%d) ped=(%d,%d) dir=%d\n",
+				(int)sP[J_ROOT].x, (int)sP[J_ROOT].y, (int)sP[J_ROOT].z,
+				(int)(sP[J_ROOT].x - sQ[J_ROOT].x), (int)(sP[J_ROOT].y - sQ[J_ROOT].y), (int)(sP[J_ROOT].z - sQ[J_ROOT].z),
+				(int)ped->position.vx, (int)ped->position.vz, (int)ped->dir.vy);
+		}
+	}
 	return JER_RESULT_CONTINUE;
 }
 
@@ -1274,7 +1333,7 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 		LPPEDESTRIAN ped = (LPPEDESTRIAN)a->ped;
 		float lowest = -1e9f;
 		float groundHere;
-		V3 shove, fwdW;
+		V3 shove, fwdW, fwdM;
 		int i, j;
 
 		for (i = 0; i < RD_NJ; i++)
@@ -1334,13 +1393,15 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 			}
 		}
 
+		fwdM = vnorm(m3_apply(&sRdir, sFwdLocal), fwdW);	/* the way the model faces */
+
 		for (i = 0; i < RD_NJ; i++)
 		{
 			if (i == J_JOINT_1 || i == J_NECK || i == J_HEAD || i == J_LSHOULDER || i == J_RSHOULDER
 				|| i == J_LELBOW || i == J_RELBOW || i == J_LHAND || i == J_RHAND)
 			{
-				sQ[i] = vsub(sQ[i], vmul(fwdW, RD_SHOVE_FWD));
-				sQ[i] = vsub(sQ[i], vmul(vcross(fwdW, v3(0, 1, 0)), RD_SHOVE_SIDE));
+				sQ[i] = vsub(sQ[i], vmul(fwdM, RD_SHOVE_FWD));
+				sQ[i] = vsub(sQ[i], vmul(vcross(fwdM, v3(0, 1, 0)), RD_SHOVE_SIDE));
 			}
 		}
 
@@ -1368,8 +1429,96 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 	return JER_RESULT_CONTINUE;
 }
 
+/* ------------------------------------------------------------------ */
+/* Pause menu: JERICHO Addons -> Ragdoll                               */
+/* ------------------------------------------------------------------ */
+
+#define RD_CFG_MOD "pedhacks"
+
+enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_COUNT };
+static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME };
+
+static int RmStep(int value, int dir, int step, int lo, int hi)
+{
+	value += dir * step;
+	return value < lo ? lo : value > hi ? hi : value;
+}
+
+static void RmSave(void)
+{
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_enabled", sSetEnabled);
+	jer_config_set_int(RD_CFG_MOD, "ragdoll_gravity_pct", sSetGravityPct);
+	jer_config_set_int(RD_CFG_MOD, "ragdoll_bounce_pct", sSetBouncePct);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_tone", sSetTone);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_cars", sSetCars);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_sounds", sSetSounds);
+	jer_config_set_int(RD_CFG_MOD, "ragdoll_volume_pct", sSetVolume);
+}
+
+static void RmLabel(void* ud, char* out, int max)
+{
+	switch (*(int*)ud)
+	{
+	case RM_ENABLED:	snprintf(out, (size_t)max, "Ragdoll: %s", sSetEnabled ? "On" : "Off"); break;
+	case RM_KEYS:		snprintf(out, (size_t)max, "Toggle on foot: R1 / F8"); break;
+	case RM_GRAVITY:	snprintf(out, (size_t)max, "Gravity: %d%%", sSetGravityPct); break;
+	case RM_BOUNCE:		snprintf(out, (size_t)max, "Bounce: %d%%", sSetBouncePct); break;
+	case RM_TONE:		snprintf(out, (size_t)max, "Muscle tone: %s", sSetTone ? "On" : "Off"); break;
+	case RM_CARS:		snprintf(out, (size_t)max, "Car collision: %s", sSetCars ? "On" : "Off"); break;
+	case RM_SOUNDS:		snprintf(out, (size_t)max, "Impact sounds: %s", sSetSounds ? "On" : "Off"); break;
+	case RM_VOLUME:		snprintf(out, (size_t)max, "Impact volume: %d%%", sSetVolume); break;
+	default:		out[0] = 0; break;
+	}
+}
+
+static int RmActivate(void* ud, int dir)
+{
+	switch (*(int*)ud)
+	{
+	case RM_ENABLED:
+		sSetEnabled = !sSetEnabled;
+
+		if (!sSetEnabled)
+			ragdoll_set_state(RAGDOLL_NONE);
+		break;
+	case RM_GRAVITY:	sSetGravityPct = RmStep(sSetGravityPct, dir ? dir : 1, 10, 30, 300); break;
+	case RM_BOUNCE:		sSetBouncePct = RmStep(sSetBouncePct, dir ? dir : 1, 5, 0, 60); break;
+	case RM_TONE:		sSetTone = !sSetTone; break;
+	case RM_CARS:		sSetCars = !sSetCars; break;
+	case RM_SOUNDS:		sSetSounds = !sSetSounds; break;
+	case RM_VOLUME:		sSetVolume = RmStep(sSetVolume, dir ? dir : 1, 10, 0, 100); break;
+	default:		return JER_PAUSE_QUIT_NONE;
+	}
+
+	RmSave();
+	return JER_PAUSE_QUIT_NONE;
+}
+
+static const JER_PAUSE_MENU_ITEM kRmItems[RM_COUNT] =
+{
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_ENABLED], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_KEYS], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_GRAVITY], NULL, 1 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_BOUNCE], NULL, 1 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_TONE], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_CARS], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_SOUNDS], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_VOLUME], NULL, 1 },
+};
+
+static const JER_PAUSE_MENU kRmMenu = { "Ragdoll", kRmItems, RM_COUNT, "pedhacks.ragdoll" };
+
 void ragdoll_register(JERICHO_CONTEXT* ctx)
 {
+	sSetEnabled = jer_config_get_bool(RD_CFG_MOD, "ragdoll_enabled", 1);
+	sSetGravityPct = jer_config_get_int(RD_CFG_MOD, "ragdoll_gravity_pct", 100);
+	sSetBouncePct = jer_config_get_int(RD_CFG_MOD, "ragdoll_bounce_pct", 25);
+	sSetTone = jer_config_get_bool(RD_CFG_MOD, "ragdoll_tone", 1);
+	sSetCars = jer_config_get_bool(RD_CFG_MOD, "ragdoll_cars", 1);
+	sSetSounds = jer_config_get_bool(RD_CFG_MOD, "ragdoll_sounds", 1);
+	sSetVolume = jer_config_get_int(RD_CFG_MOD, "ragdoll_volume_pct", 100);
+	jer_pause_menu_register(&kRmMenu);
+
 	Stop("register");
 	sKeyDown = 0;
 
