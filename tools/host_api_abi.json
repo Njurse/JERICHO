@@ -321,6 +321,26 @@
       {
         "name": "set_list_model",
         "type": "void (*set_list_model)(int city, int slot, int model)"
+      },
+      {
+        "name": "vram_pool_info",
+        "type": "int (*vram_pool_info)(JER_HOST_VRAM_INFO* out)"
+      },
+      {
+        "name": "vram_clut_reserve",
+        "type": "int (*vram_clut_reserve)(int rows, int key, int* x, int* y)"
+      },
+      {
+        "name": "vram_clut_release",
+        "type": "int (*vram_clut_release)(int y, int rows)"
+      },
+      {
+        "name": "vram_page_alloc",
+        "type": "int (*vram_page_alloc)(int* slot, int* x, int* y)"
+      },
+      {
+        "name": "vram_page_free",
+        "type": "int (*vram_page_free)(int slot)"
       }
     ],
     "JER_HOST_CAR_API": [
@@ -703,6 +723,36 @@
       {
         "name": "sound_unlock",
         "type": "void (*sound_unlock)(int voice)"
+      }
+    ],
+    "JER_HOST_VRAM_INFO": [
+      {
+        "name": "size",
+        "type": "unsigned int size"
+      },
+      {
+        "name": "base_y",
+        "type": "int base_y"
+      },
+      {
+        "name": "pages_total",
+        "type": "int pages_total"
+      },
+      {
+        "name": "pages_free",
+        "type": "int pages_free"
+      },
+      {
+        "name": "clut_rows_total",
+        "type": "int clut_rows_total"
+      },
+      {
+        "name": "clut_rows_free",
+        "type": "int clut_rows_free"
+      },
+      {
+        "name": "clut_rows_dropped",
+        "type": "int clut_rows_dropped"
       }
     ],
     "JER_HOST_WORLD_API": [

@@ -226,11 +226,18 @@ void JerLowerPoolClutRelease(int y, int rows);		// give a band back to the free 
 #define JER_CLUT_OWN_PIN	4	// a pinned imported page's CLUTs (key = destination set)
 #define JER_CLUT_OWN_CHECKER	5
 #define JER_CLUT_OWN_OTHER	6
+#define JER_CLUT_OWN_MOD	7	// a mod's claim through the host API (key = the mod's label)
 void JerClutLedgerTag(int kind, int key);
 void JerClutLedgerReport(void);
 void JerImportIndexReport(void);	// import page handles: held / free / leaked (also run by the level-load report)
 /* JERICHO: step 6 - can an import of `city` naming `sets` get its pool pages? (texture.c) */
 int JerImportPoolHeadroom(int city, const int* sets, int n, int* needOut, int* availOut);
+// JERICHO: the mod-facing side of the pool, reached ONLY through the host API
+// (jer_host_api.c, JER_HOST_CARDATA_API.vram_*). A mod can free only what it reserved.
+int  JerModVramClutReserve(int rows, int key, int* x, int* y);
+int  JerModVramClutRelease(int y, int rows);
+int  JerModVramPageAlloc(int* slot, int* x, int* y);
+int  JerModVramPageFree(int slot);
 int  JerLowerPoolPagesUsed(void);
 int  JerLowerPoolPagesFree(void);
 int  JerLowerPoolClutRowsUsed(void);

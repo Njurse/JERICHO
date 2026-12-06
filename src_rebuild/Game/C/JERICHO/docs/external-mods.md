@@ -83,6 +83,7 @@ tooling/data and its direct-engine surface is empty today.
   cardata surface to set/read model source, resident slots, availability and the
   frontend car list; the engine owns the loaded model, cosmetics, palette and
   VRAM pages.
+- **Extra VRAM goes through the same surface.** `cardata->vram_pool_info`, `vram_clut_reserve` / `vram_clut_release` and `vram_page_alloc` / `vram_page_free` hand a mod rows and pages of the extended pool (VRAM rows 512..1023). Claims are tagged `mod` in the CLUT ledger, a mod can release only what it claimed, and every claim is dropped at level load, so re-claim after the level-load event. Engine internals (`JerLowerPool*`) are never linked by a mod.
 
 ## Candidate order
 

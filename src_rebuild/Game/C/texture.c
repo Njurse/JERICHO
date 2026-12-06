@@ -186,6 +186,7 @@ void IncrementClutNum(RECT16 *clut)
 
 static u_char sJerLowerPoolPageUsed[JER_POOL_PAGES];
 static int sJerLowerPoolPagesUsed;
+static u_char sJerModPoolPage[JER_POOL_PAGES];		// 1 = this page was claimed through the host API
 static int sJerLowerPoolClutY = JER_VRAM_HALF_Y;	// next free row of the bottom CLUT column
 static int sJerLowerPoolClutUsed;					// rows handed out
 static int sJerLowerPoolClutDropped;				// asks that found no room
@@ -208,11 +209,11 @@ static CAR_CLUT_FREE sPinClutFree;
 static unsigned char sClutOwnKind[JER_VRAM_TOTAL_ROWS - JER_VRAM_HALF_Y];
 static short sClutOwnKey[JER_VRAM_TOTAL_ROWS - JER_VRAM_HALF_Y];
 static int sClutLedgerKind = JER_CLUT_OWN_OTHER, sClutLedgerKey = -1, sClutLedgerCollisions;
-static const char* const sClutOwnName[] = { "free", "car palette", "wheel palette", "ped page", "page pin", "checker", "other" };
+static const char* const sClutOwnName[] = { "free", "car palette", "wheel palette", "ped page", "page pin", "checker", "other", "mod" };
 
 void JerClutLedgerTag(int kind, int key)
 {
-	sClutLedgerKind = (kind > 0 && kind <= JER_CLUT_OWN_OTHER) ? kind : JER_CLUT_OWN_OTHER;
+	sClutLedgerKind = (kind > 0 && kind <= JER_CLUT_OWN_MOD) ? kind : JER_CLUT_OWN_OTHER;
 	sClutLedgerKey = key;
 }
 
@@ -289,6 +290,7 @@ void JerClutLedgerReport(void)
 void JerLowerPoolReset(void)
 {
 	memset(sJerLowerPoolPageUsed, 0, sizeof(sJerLowerPoolPageUsed));
+	memset(sJerModPoolPage, 0, sizeof(sJerModPoolPage));
 	sJerLowerPoolPagesUsed = 0;
 	sJerLowerPoolClutY = JER_VRAM_HALF_Y;
 	sJerLowerPoolClutUsed = 0;
@@ -509,6 +511,84 @@ int JerLowerPoolClutRowsUsed(void)
 }
 
 int JerLowerPoolClutDropped(void)		{ return sJerLowerPoolClutDropped; }
+
+// ---------------------------------------------------------------------------
+// JERICHO: the mod-facing pool calls. They exist so a runtime addon can use rows
+// 512..1023 without linking engine internals; jer_host_api.c is the only caller.
+// Every claim is ledgered as JER_CLUT_OWN_MOD, and a release is refused unless EVERY
+// row in the range is a mod claim, so a mod cannot free a car palette or a page pin.
+// ---------------------------------------------------------------------------
+#define JER_MOD_CLUT_MAX_ROWS	128		// one claim; keeps a bad ask from eating the column
+
+int JerModVramClutReserve(int rows, int key, int* x, int* y)
+{
+	int first, limit;
+
+	if (x == NULL || y == NULL || rows <= 0 || rows > JER_MOD_CLUT_MAX_ROWS)
+		return -1;
+
+	JerClutLedgerTag(JER_CLUT_OWN_MOD, key);
+	first = JerLowerPoolClutReserve(rows, &limit);
+
+	if (first < 0)
+	{
+		sClutLedgerKind = JER_CLUT_OWN_OTHER;	// the tag was not consumed by a claim
+		sClutLedgerKey = -1;
+		return -1;
+	}
+
+	*x = JER_POOL_CLUT_X;
+	*y = first;
+	return 0;
+}
+
+int JerModVramClutRelease(int y, int rows)
+{
+	int r;
+
+	if (y < JER_VRAM_HALF_Y || rows <= 0 || y + rows > JER_VRAM_TOTAL_ROWS)
+		return -1;
+
+	for (r = y; r < y + rows; r++)
+	{
+		if (sClutOwnKind[r - JER_VRAM_HALF_Y] != JER_CLUT_OWN_MOD)
+			return -1;
+	}
+
+	JerLowerPoolClutRelease(y, rows);
+	return 0;
+}
+
+int JerModVramPageAlloc(int* slot, int* x, int* y)
+{
+	RECT16 r;
+	int s;
+
+	if (slot == NULL || x == NULL || y == NULL)
+		return -1;
+
+	s = JerLowerPoolPageAlloc();
+
+	if (s < 0)
+		return -1;
+
+	sJerModPoolPage[s] = 1;
+	JerLowerPoolPageRect(s, &r);
+	*slot = s;
+	*x = r.x;
+	*y = r.y;
+	return 0;
+}
+
+int JerModVramPageFree(int slot)
+{
+	if (slot < 0 || slot >= JER_POOL_PAGES || !sJerModPoolPage[slot])
+		return -1;
+
+	sJerModPoolPage[slot] = 0;
+	JerLowerPoolPageFree(slot);
+	return 0;
+}
 
 // JERICHO: a white/light-grey checkerboard fallback for a car whose body texture
 // never resolved. A dropped or unplaced set keeps the init-time dummy (960,0)/

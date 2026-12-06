@@ -308,6 +308,19 @@ typedef struct JER_HOST_DEBUG_API
 	void (*line_depth)(const JER_VEC* a, const JER_VEC* b, const JER_CVEC* colour);
 } JER_HOST_DEBUG_API;
 
+/* The extended VRAM pool (rows 512..1023, JERICHO's half; the base game never
+ * addresses it). Filled by JER_HOST_CARDATA_API.vram_pool_info. */
+typedef struct JER_HOST_VRAM_INFO
+{
+	unsigned int size;			/* sizeof(JER_HOST_VRAM_INFO) the caller was built with */
+	int base_y;					/* first row of the pool (512) */
+	int pages_total;			/* 64x256 pages (30) */
+	int pages_free;
+	int clut_rows_total;		/* rows of the CLUT column at x960..1023 (512) */
+	int clut_rows_free;
+	int clut_rows_dropped;		/* asks the column had no room for, this level */
+} JER_HOST_VRAM_INFO;
+
 /* Car-data source / import / car-list surface. Opaque slot and city numbers
  * only; the engine keeps ownership of the loaded model, cosmetics, palette and
  * VRAM pages. */
@@ -331,6 +344,20 @@ typedef struct JER_HOST_CARDATA_API
 	void (*set_availability)(int city, int slot, int available);
 	int  (*list_model)(int city, int slot);		/* carNumLookup[city][slot] */
 	void (*set_list_model)(int city, int slot, int model);
+	/* Extended VRAM pool. Everything claimed here is tagged "mod" in the engine's
+	 * CLUT ledger, may only be given back by the same calls, and is dropped on
+	 * every level load (re-claim after JER_EVENT level load). Return 0 on
+	 * success, -1 when there is no room, bad arguments or the rows are not
+	 * mod-owned. */
+	int  (*vram_pool_info)(JER_HOST_VRAM_INFO* out);
+	/* `rows` contiguous CLUT rows (4 CLUTs of 16 entries per row, x = 960..1023).
+	 * `key` is only a label for the ledger report. Writes the first row to *y. */
+	int  (*vram_clut_reserve)(int rows, int key, int* x, int* y);
+	int  (*vram_clut_release)(int y, int rows);
+	/* One 64x256 page. Writes its VRAM rectangle origin and returns the slot in
+	 * *slot; upload with the engine's usual LoadImage. */
+	int  (*vram_page_alloc)(int* slot, int* x, int* y);
+	int  (*vram_page_free)(int slot);
 } JER_HOST_CARDATA_API;
 
 typedef struct JER_HOST_API

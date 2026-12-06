@@ -1078,6 +1078,40 @@ static void hostCardataSetListModel(int city, int slot, int model)
 	carNumLookup[city][slot] = (char)model;
 }
 
+static int hostCardataVramPoolInfo(JER_HOST_VRAM_INFO* out)
+{
+	if (out == NULL || out->size < (unsigned int)sizeof(JER_HOST_VRAM_INFO))
+		return -1;
+
+	out->base_y = JER_VRAM_HALF_Y;
+	out->pages_total = JerLowerPoolPagesUsed() + JerLowerPoolPagesFree();
+	out->pages_free = JerLowerPoolPagesFree();
+	out->clut_rows_total = JER_VRAM_TOTAL_ROWS - JER_VRAM_HALF_Y;
+	out->clut_rows_free = JerLowerPoolClutRowsFree();
+	out->clut_rows_dropped = JerLowerPoolClutDropped();
+	return 0;
+}
+
+static int hostCardataVramClutReserve(int rows, int key, int* x, int* y)
+{
+	return JerModVramClutReserve(rows, key, x, y);
+}
+
+static int hostCardataVramClutRelease(int y, int rows)
+{
+	return JerModVramClutRelease(y, rows);
+}
+
+static int hostCardataVramPageAlloc(int* slot, int* x, int* y)
+{
+	return JerModVramPageAlloc(slot, x, y);
+}
+
+static int hostCardataVramPageFree(int slot)
+{
+	return JerModVramPageFree(slot);
+}
+
 static const JER_HOST_CARDATA_API gCardata =
 {
 	sizeof(JER_HOST_CARDATA_API), JER_HOST_API_VERSION,
@@ -1088,7 +1122,9 @@ static const JER_HOST_CARDATA_API gCardata =
 	hostCardataReleaseImports, hostCardataSlotResReport,
 	hostCardataInitImport, hostCardataInitImportMidLevel,
 	hostCardataAvailability, hostCardataSetAvailability,
-	hostCardataListModel, hostCardataSetListModel
+	hostCardataListModel, hostCardataSetListModel,
+	hostCardataVramPoolInfo, hostCardataVramClutReserve, hostCardataVramClutRelease,
+	hostCardataVramPageAlloc, hostCardataVramPageFree
 };
 
 /* ------------------------------------------------------------------ */
