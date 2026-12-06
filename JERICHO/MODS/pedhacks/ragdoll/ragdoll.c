@@ -2228,27 +2228,52 @@ static int RmActivate(void* ud, int dir)
 	return JER_PAUSE_QUIT_NONE;
 }
 
-static const JER_PAUSE_MENU_ITEM kRmItems[RM_COUNT] =
+/* the page is split into submenus so it fits on screen */
+static const JER_PAUSE_MENU_ITEM kRmPhysItems[] =
 {
-	{ NULL, RmLabel, RmActivate, &kRmIds[RM_ENABLED], NULL, 0 },
-	{ NULL, RmLabel, RmActivate, &kRmIds[RM_KEYS], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_GRAVITY], NULL, 1 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_BOUNCE], NULL, 1 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_TONE], NULL, 0 },
-	{ NULL, RmLabel, RmActivate, &kRmIds[RM_CARS], NULL, 0 },
-	{ NULL, RmLabel, RmActivate, &kRmIds[RM_SOUNDS], NULL, 0 },
-	{ NULL, RmLabel, RmActivate, &kRmIds[RM_VOLUME], NULL, 1 },
-	{ NULL, RmLabel, RmActivate, &kRmIds[RM_TRAFFIC], NULL, 0 },
-	{ NULL, RmLabel, RmActivate, &kRmIds[RM_OVERLAY], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_PUSH], NULL, 1 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_LAUNCH], NULL, 0 },
+};
+static const JER_PAUSE_MENU kRmPhys = { "Physics", kRmPhysItems, (int)(sizeof(kRmPhysItems) / sizeof(kRmPhysItems[0])), "pedhacks.ragdoll.physics" };
+
+static const JER_PAUSE_MENU_ITEM kRmCarItems[] =
+{
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_CARHIT], NULL, 0 },
-	{ NULL, RmLabel, RmActivate, &kRmIds[RM_GETUP], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_FORCE], NULL, 1 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_GETUP], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_BAIL], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_TRAFFIC], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_CARS], NULL, 0 },
+};
+static const JER_PAUSE_MENU kRmCar = { "Cars & bail-out", kRmCarItems, (int)(sizeof(kRmCarItems) / sizeof(kRmCarItems[0])), "pedhacks.ragdoll.cars" };
+
+static const JER_PAUSE_MENU_ITEM kRmSndItems[] =
+{
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_SOUNDS], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_VOLUME], NULL, 1 },
+};
+static const JER_PAUSE_MENU kRmSnd = { "Sound", kRmSndItems, (int)(sizeof(kRmSndItems) / sizeof(kRmSndItems[0])), "pedhacks.ragdoll.sound" };
+
+static const JER_PAUSE_MENU_ITEM kRmTestItems[] =
+{
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_OVERLAY], NULL, 0 },
+};
+static const JER_PAUSE_MENU kRmTest = { "Debug", kRmTestItems, (int)(sizeof(kRmTestItems) / sizeof(kRmTestItems[0])), "pedhacks.ragdoll.test" };
+
+static const JER_PAUSE_MENU_ITEM kRmItems[] =
+{
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_ENABLED], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_KEYS], NULL, 0 },
+	{ "Physics", NULL, NULL, NULL, &kRmPhys, 0 },
+	{ "Cars & bail-out", NULL, NULL, NULL, &kRmCar, 0 },
+	{ "Sound", NULL, NULL, NULL, &kRmSnd, 0 },
+	{ "Debug", NULL, NULL, NULL, &kRmTest, 0 },
 };
 
-static const JER_PAUSE_MENU kRmMenu = { "Ragdoll", kRmItems, RM_COUNT, "pedhacks.ragdoll" };
+static const JER_PAUSE_MENU kRmMenu = { "Ragdoll", kRmItems, (int)(sizeof(kRmItems) / sizeof(kRmItems[0])), "pedhacks.ragdoll" };
 
 void ragdoll_register(JERICHO_CONTEXT* ctx)
 {
