@@ -92,6 +92,16 @@ int jer_sound_menu_play(int sample);
  * Desktop builds only; always 0 on PSX. */
 int jer_sound_mod_wav_play(const char* modId, const char* name);
 
+/* Play <root>/MODS/<modId>/<rel>.wav (rel may include sub-folders, no
+ * extension) once, non-positional, RESAMPLED ON LOAD: a source above
+ * targetRate Hz is box-filtered down to it (16-bit mono either way; 8-bit and
+ * stereo sources are converted), so loose WAVs sit in the game's SFX rate
+ * range without touching the files. targetRate <= 0 keeps the source rate.
+ * gainPct / pitchPct are 100 = unchanged. Cached per (file, rate). Returns 1
+ * when it played, 0 when the file is absent/unreadable. Desktop builds only. */
+int jer_sound_mod_wav_play_ex(const char* modId, const char* rel, int targetRate,
+			      int gainPct, int pitchPct);
+
 /* ---- extra lumps at level load ----------------------------------------
  * Ask for a sound lump to be loaded into `bank` (a SOUND_BANK_* destination)
  * from `lump` (a SoundBankIds id, e.g. SBK_ID_MISSION_23) at every following

@@ -663,7 +663,236 @@ int jer_sound_mod_wav_play(const char* modId, const char* name)
 
 	return 1;
 }
+/* ------------------------------------------------------------------ */
+/* Loose mod WAVs, resampled on load (jer_sound_mod_wav_play_ex)         */
+/* ------------------------------------------------------------------ */
+
+#define JER_WAVX_CACHE	32
+#define JER_WAVX_VOICES	6
+
+typedef struct JerWavXEntry
+{
+	char key[96];			/* "<modId>/<rel>@<rate>" */
+	int missing;
+	ALuint buffer;
+} JerWavXEntry;
+
+static JerWavXEntry gJerWavX[JER_WAVX_CACHE];
+static int gJerWavXCount = 0;
+static ALuint gJerWavXVoice[JER_WAVX_VOICES];
+static int gJerWavXVoicesUp = 0;
+static int gJerWavXNext = 0;
+
+/* <root>/MODS/<modId>/<rel>.wav, repo copy first (as JerModAssetPath) */
+static int JerModRelPath(const char* modId, const char* rel, char* out, int cap)
+{
+	const char* root = jer_root_dir();
+	char tail[220];
+
+	if (root == NULL || modId == NULL || rel == NULL || out == NULL || cap <= 0)
+		return 0;
+
+	snprintf(tail, sizeof(tail), "MODS/%s/%s.wav", modId, rel);
+	snprintf(out, (size_t)cap, "%s/../../../../JERICHO/%s", root, tail);
+
+	if (JerSoundFileExists(out))
+		return 1;
+
+	snprintf(out, (size_t)cap, "%s/%s", root, tail);
+	return JerSoundFileExists(out);
+}
+
+/* decode to mono float, box-filter down to targetRate (never up), 16-bit */
+static short* JerWavResample(const u_char* data, int bytes, int channels, int bits,
+			     int rate, int targetRate, int* outCount, int* outRate)
+{
+	int frameBytes = channels * (bits / 8);
+	int frames, nOut, i;
+	int outHz = (targetRate > 0 && rate > targetRate) ? targetRate : rate;
+	float* mono;
+	short* out;
+
+	if (frameBytes <= 0 || (bits != 8 && bits != 16) || channels < 1 || channels > 2 || rate <= 0)
+		return NULL;
+
+	frames = bytes / frameBytes;
+
+	if (frames <= 0)
+		return NULL;
+
+	mono = (float*)malloc(sizeof(float) * (size_t)frames);
+
+	if (mono == NULL)
+		return NULL;
+
+	for (i = 0; i < frames; i++)
+	{
+		float acc = 0.0f;
+		int c;
+
+		for (c = 0; c < channels; c++)
+		{
+			if (bits == 16)
+				acc += (float)((const short*)data)[i * channels + c] / 32768.0f;
+			else
+				acc += ((float)data[i * channels + c] - 128.0f) / 128.0f;
+		}
+
+		mono[i] = acc / (float)channels;
+	}
+
+	nOut = (int)((long long)frames * outHz / rate);
+
+	if (nOut < 1)
+		nOut = 1;
+
+	out = (short*)malloc(sizeof(short) * (size_t)nOut);
+
+	if (out == NULL)
+	{
+		free(mono);
+		return NULL;
+	}
+
+	for (i = 0; i < nOut; i++)
+	{
+		double a = (double)i * rate / outHz;
+		double b = (double)(i + 1) * rate / outHz;
+		int ia = (int)a;
+		int ib = (int)b;
+		double sum = 0.0, w = 0.0;
+		int k;
+
+		if (ib >= frames) ib = frames - 1;
+		if (ia > ib) ia = ib;
+
+		for (k = ia; k <= ib; k++)
+		{
+			sum += mono[k];
+			w += 1.0;
+		}
+
+		{
+			double v = (w > 0.0 ? sum / w : 0.0) * 32767.0;
+
+			if (v > 32767.0) v = 32767.0;
+			if (v < -32768.0) v = -32768.0;
+			out[i] = (short)v;
+		}
+	}
+
+	free(mono);
+	*outCount = nOut;
+	*outRate = outHz;
+	return out;
+}
+
+static JerWavXEntry* JerWavXFind(const char* modId, const char* rel, int targetRate)
+{
+	char key[96], path[400];
+	JerWavXEntry* e;
+	int i;
+	CSoundSource_WaveCache* wav;
+
+	snprintf(key, sizeof(key), "%s/%s@%d", modId, rel, targetRate);
+
+	for (i = 0; i < gJerWavXCount; i++)
+	{
+		if (strcmp(gJerWavX[i].key, key) == 0)
+			return &gJerWavX[i];
+	}
+
+	if (gJerWavXCount >= JER_WAVX_CACHE)
+		return NULL;
+
+	e = &gJerWavX[gJerWavXCount++];
+	memset(e, 0, sizeof(*e));
+	snprintf(e->key, sizeof(e->key), "%s", key);
+	e->missing = 1;
+
+	if (!JerModRelPath(modId, rel, path, sizeof(path)))
+	{
+		jer_log("[jer_sound] mod wav %s/%s: missing\n", modId, rel);
+		return e;
+	}
+
+	wav = new CSoundSource_WaveCache();
+
+	if (wav->Load(path))
+	{
+		int bytes = 0, count = 0, hz = 0;
+		const u_char* data = wav->GetDataPtr(bytes);
+		soundFormat_t* fmt = wav->GetFormat();
+		short* pcm = JerWavResample(data, bytes, fmt->channels, fmt->bitwidth,
+					    fmt->frequency, targetRate, &count, &hz);
+
+		if (pcm != NULL)
+		{
+			alGenBuffers(1, &e->buffer);
+			alBufferData(e->buffer, AL_FORMAT_MONO16, pcm, count * (int)sizeof(short), hz);
+			free(pcm);
+			e->missing = 0;
+			jer_log("[jer_sound] mod wav %s: %d Hz %d-bit x%d -> %d Hz 16-bit mono\n",
+				path, fmt->frequency, fmt->bitwidth, fmt->channels, hz);
+		}
+		else
+			jer_log("[jer_sound] mod wav %s: unsupported format\n", path);
+	}
+	else
+		jer_log("[jer_sound] mod wav %s: unreadable\n", path);
+
+	wav->Unload();
+	delete wav;
+	return e;
+}
+
+int jer_sound_mod_wav_play_ex(const char* modId, const char* rel, int targetRate,
+			      int gainPct, int pitchPct)
+{
+	JerWavXEntry* e;
+	ALuint src;
+
+	if (modId == NULL || rel == NULL)
+		return 0;
+
+	e = JerWavXFind(modId, rel, targetRate);
+
+	if (e == NULL || e->missing)
+		return 0;
+
+	if (!gJerWavXVoicesUp)
+	{
+		int i;
+
+		alGenSources(JER_WAVX_VOICES, gJerWavXVoice);
+
+		for (i = 0; i < JER_WAVX_VOICES; i++)
+		{
+			alSourcei(gJerWavXVoice[i], AL_LOOPING, 0);
+			alSourcei(gJerWavXVoice[i], AL_SOURCE_RELATIVE, AL_TRUE);
+		}
+
+		gJerWavXVoicesUp = 1;
+	}
+
+	src = gJerWavXVoice[gJerWavXNext];
+	gJerWavXNext = (gJerWavXNext + 1) % JER_WAVX_VOICES;
+
+	alSourceStop(src);
+	alSourcei(src, AL_BUFFER, (ALint)e->buffer);
+	alSourcef(src, AL_GAIN, (float)((10000 + gMasterVolume) / 79) / 128.0f * (float)gainPct / 100.0f);
+	alSourcef(src, AL_PITCH, (float)pitchPct / 100.0f);
+	alSourcePlay(src);
+
+	return 1;
+}
 #else
+int jer_sound_mod_wav_play_ex(const char* modId, const char* rel, int targetRate, int gainPct, int pitchPct)
+{
+	(void)modId; (void)rel; (void)targetRate; (void)gainPct; (void)pitchPct;
+	return 0;
+}
+
 int jer_sound_mod_wav_play(const char* modId, const char* name)
 {
 	(void)modId;

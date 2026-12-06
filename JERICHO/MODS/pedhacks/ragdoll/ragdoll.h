@@ -10,7 +10,8 @@
  *
  * Scope of this first pass: single player, on-foot player ped, ground-only
  * collision, toggled with F8. No multiplayer sync, no car/world-geometry
- * collision.
+ * collision. Impact sounds come from sound/impact/ (resampled on load by
+ * jer_sound_mod_wav_play_ex).
  */
 
 #include "jericho.h"
@@ -18,6 +19,28 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Ragdoll state of the player's on-foot ped.
+ *   RAGDOLL_NONE - normal animated ped (default)
+ *   RAGDOLL_FULL - fully simulated: the mocap pose is replaced by the physics
+ *                  body and the player cannot walk or interact (pad input and
+ *                  speed are zeroed until it is switched off)
+ *   RAGDOLL_SEMI - RESERVED for a later partial ragdoll (physics blended with
+ *                  the animation, the player keeps some control). Not
+ *                  implemented: ragdoll_set_state(RAGDOLL_SEMI) logs and does
+ *                  nothing, and nothing reports it. F8 only toggles
+ *                  NONE <-> FULL for now. */
+typedef enum RagdollState
+{
+	RAGDOLL_NONE = 0,
+	RAGDOLL_SEMI,
+	RAGDOLL_FULL
+} RagdollState;
+
+RagdollState ragdoll_get_state(void);
+
+/* request a state. FULL needs the player on foot (otherwise ignored). */
+void ragdoll_set_state(RagdollState state);
 
 /* register the ragdoll hooks; safe to call once from pedhacks_register */
 void ragdoll_register(JERICHO_CONTEXT* ctx);

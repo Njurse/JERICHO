@@ -27,6 +27,7 @@
 #include "jericho.h"
 #include "jer_events.h"
 #include "jer_anim.h"
+#include "jer_sound.h"
 
 #include "driver2.h"
 #include "players.h"
@@ -37,6 +38,7 @@
 #include "ragdoll.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #ifndef PSX
@@ -58,6 +60,17 @@
 #define RD_SHOVE_SIDE		0.5f
 #define RD_SPEED_SCALE		0.12f	/* ped->speed -> units / tick */
 #define RD_MOVE_TIMEOUT		20	/* ticks without a PED_MOVE = ped is gone */
+
+/* impact sounds: speeds are the joint's downward speed (units / tick) on the
+ * tick it first reaches the ground */
+#define RD_SND_MOD_ID		"pedhacks"
+#define RD_SND_DIR		"ragdoll/sound/impact/"
+#define RD_SND_RATE		22050	/* sources above this are downsampled on load */
+#define RD_SND_SOFT_MIN		2.5f
+#define RD_SND_HARD_MIN		8.0f
+#define RD_SND_EXTREME_MIN	14.0f
+#define RD_SND_COOLDOWN		8	/* ticks between impact sounds */
+#define RD_SND_LIMB_SCALE	0.75f	/* limbs count a little quieter than the trunk */
 
 #define RD_NB			23
 #define RD_NJ			22	/* drawn joints: 0..21 (22 is not drawn) */
@@ -235,6 +248,9 @@ static void* sPed = NULL;
 static int sLastMoveFrame;
 static int sLastStepFrame = -1;
 static int sKeyDown;
+static int sTouchPrev[RD_NB];
+static int sSndNextFrame;
+static unsigned int sSndRng = 12345u;
 
 static V3 sP[RD_NB];		/* current joint positions (world) */
 static V3 sQ[RD_NB];		/* previous joint positions */
@@ -370,6 +386,49 @@ static float GroundY(const V3* p)
 }
 
 /* ------------------------------------------------------------------ */
+/* Impact sounds                                                       */
+/* ------------------------------------------------------------------ */
+
+/* sound sets: files are impact_<set>_NN.wav under RD_SND_DIR */
+static const char* const kSoftSet[] = { "soft_01", "soft_02", "soft_03" };
+static const char* const kHardSet[] = { "hard_01", "hard_02", "hard_03" };
+static const char* const kExtremeSet[] =
+{
+	"extreme_01", "extreme_02", "extreme_03", "big_01", "big_02", "big_03"
+};
+
+static unsigned int RdRand(void)
+{
+	sSndRng = sSndRng * 1664525u + 1013904223u;
+	return sSndRng >> 8;
+}
+
+static void PlayImpact(float speed)
+{
+	const char* const* set;
+	int n, gain;
+	char rel[96];
+
+	if (speed >= RD_SND_EXTREME_MIN)
+	{
+		set = kExtremeSet; n = (int)(sizeof(kExtremeSet) / sizeof(kExtremeSet[0])); gain = 100;
+	}
+	else if (speed >= RD_SND_HARD_MIN)
+	{
+		set = kHardSet; n = (int)(sizeof(kHardSet) / sizeof(kHardSet[0])); gain = 90;
+	}
+	else
+	{
+		set = kSoftSet; n = (int)(sizeof(kSoftSet) / sizeof(kSoftSet[0])); gain = 70;
+	}
+
+	snprintf(rel, sizeof(rel), RD_SND_DIR "impact_%s", set[RdRand() % (unsigned int)n]);
+
+	/* a little pitch variation so repeats do not sound identical */
+	jer_sound_mod_wav_play_ex(RD_SND_MOD_ID, rel, RD_SND_RATE, gain, 94 + (int)(RdRand() % 13u));
+}
+
+/* ------------------------------------------------------------------ */
 /* Simulation step                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -387,6 +446,8 @@ static void Step(void)
 	int i, j, it;
 	float ground[RD_NJ];
 	int touching[RD_NJ];
+	float impact[RD_NJ];
+	float loudest = 0.0f;
 	V3 fwd, down, latL;
 
 	for (i = 0; i < RD_NJ; i++)
@@ -397,6 +458,7 @@ static void Step(void)
 		sP[i] = vadd(sP[i], v);
 		sP[i].y += RD_GRAVITY;
 		touching[i] = 0;
+		impact[i] = sP[i].y - sQ[i].y;	/* downward speed this tick */
 	}
 
 	for (i = 0; i < RD_NJ; i++)
@@ -424,6 +486,30 @@ static void Step(void)
 				touching[i] = 1;
 			}
 		}
+	}
+
+	/* impact sound: a joint that newly reached the ground while moving fast */
+	for (i = 0; i < RD_NJ; i++)
+	{
+		if (touching[i] && !sTouchPrev[i] && impact[i] > 0.0f)
+		{
+			float sp = impact[i];
+			int trunk = (i <= J_NECK || i == J_HIPS);
+
+			if (!trunk)
+				sp *= RD_SND_LIMB_SCALE;
+
+			if (sp > loudest)
+				loudest = sp;
+		}
+
+		sTouchPrev[i] = touching[i];
+	}
+
+	if (loudest >= RD_SND_SOFT_MIN && FrameCnt >= sSndNextFrame)
+	{
+		PlayImpact(loudest);
+		sSndNextFrame = FrameCnt + RD_SND_COOLDOWN;
 	}
 
 	/* ground friction: bleed horizontal velocity of grounded joints, and kill
@@ -490,6 +576,40 @@ static void Stop(const char* why)
 	jer_anim_clear_bone_matrices();
 }
 
+static int PlayerOnFoot(void);
+
+RagdollState ragdoll_get_state(void)
+{
+	return (sState == RD_IDLE) ? RAGDOLL_NONE : RAGDOLL_FULL;
+}
+
+void ragdoll_set_state(RagdollState want)
+{
+	switch (want)
+	{
+	case RAGDOLL_FULL:
+		if (sState == RD_IDLE && PlayerOnFoot())
+		{
+			sPed = player[0].pPed;
+			sState = RD_WANT_OFFSETS;
+			sLastMoveFrame = FrameCnt;
+			jer_log("ragdoll: FULL (F8 again to stop)\n");
+		}
+		break;
+
+	case RAGDOLL_NONE:
+		if (sState != RD_IDLE)
+			Stop("toggle");
+		break;
+
+	case RAGDOLL_SEMI:
+	default:
+		/* reserved: the partial (animation-blended) ragdoll is not built yet */
+		jer_log("ragdoll: SEMI is reserved and not implemented - ignored\n");
+		break;
+	}
+}
+
 /* ------------------------------------------------------------------ */
 /* Hooks                                                               */
 /* ------------------------------------------------------------------ */
@@ -520,19 +640,7 @@ static int RagdollOnPedMove(void* userdata, void* args)
 #endif
 
 	if (down && !sKeyDown)
-	{
-		if (sState == RD_IDLE)
-		{
-			if (PlayerOnFoot() && ped == player[0].pPed)
-			{
-				sPed = ped;
-				sState = RD_WANT_OFFSETS;
-				jer_log("ragdoll: on (F8) - toggle again to stop\n");
-			}
-		}
-		else
-			Stop("toggle");
-	}
+		ragdoll_set_state(ragdoll_get_state() == RAGDOLL_NONE ? RAGDOLL_FULL : RAGDOLL_NONE);
 
 	sKeyDown = down;
 
@@ -551,6 +659,22 @@ static int RagdollOnPedMove(void* userdata, void* args)
 			ped->position.vx = (int)sP[J_ROOT].x;
 			ped->position.vz = (int)sP[J_ROOT].z;
 		}
+	}
+
+	return JER_RESULT_CONTINUE;
+}
+
+/* fully ragdolled: no walking, no buttons (enter car, attack, pick up, ...) */
+static int RagdollOnPedInput(void* userdata, void* args)
+{
+	JER_ARGS_PED_INPUT* a = (JER_ARGS_PED_INPUT*)args;
+
+	(void)userdata;
+
+	if (sState != RD_IDLE && a->player == (void*)&player[0])
+	{
+		a->pad = 0;
+		a->stickX = 0;
 	}
 
 	return JER_RESULT_CONTINUE;
@@ -698,6 +822,8 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 		}
 
 		sLastStepFrame = FrameCnt;
+		memset(sTouchPrev, 0, sizeof(sTouchPrev));
+		sSndNextFrame = FrameCnt + RD_SND_COOLDOWN;
 		sState = RD_ACTIVE;
 		jer_log("ragdoll: captured (lowest joint y=%d ground=%d bias=%d speed=%d)\n",
 			(int)lowest, (int)groundHere, (int)sBias, (int)ped->speed);
@@ -721,7 +847,8 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sKeyDown = 0;
 
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_MOVE, RagdollOnPedMove, NULL, 0);
+	ctx->jer_register_hook(ctx, JER_EVENT_PED_INPUT, RagdollOnPedInput, NULL, 0);
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_POSE, RagdollOnPedPose, NULL, 0);
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_SKELETON, RagdollOnPedSkeleton, NULL, 0);
-	ctx->jer_log(ctx, "[pedhacks/ragdoll] registered (F8 toggles on foot)\n");
+	ctx->jer_log(ctx, "[pedhacks/ragdoll] registered (F8: none <-> full ragdoll on foot)\n");
 }
