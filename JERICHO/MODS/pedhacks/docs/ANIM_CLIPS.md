@@ -1,0 +1,96 @@
+# Anim clips (pedhacks/anim)
+
+A clip is a JSON file of per-frame bone rotations. The game plays it on the player ped by
+overwriting the stock animation's rotations at draw time (`JER_EVENT_PED_POSE`), blended in
+and out. No lump packing, no level changes. The ragdoll always wins: starting it stops a clip.
+
+Files: `anim/anim.c` (player, dumper, menu, mailbox), `tools/anim_companion.py` (window),
+`tools/dump_stock_offline.py`, `tools/blender/` (rig + import/export). Clips live in
+`JERICHO/MODS/pedhacks/anims/*.json`; dumped stock clips in `anims/_stock/`, rig in `anims/_rig/`.
+Verified = checked against the code or run; **untested in game** = built but I have not seen it play.
+
+## 1. Clip schema (30 fps)
+
+```json
+{ "name": "bailout", "fps": 30, "loop": 0, "units": "engine",
+  "frames": [ { "root": [0, 4, 0],
+                "rot": [[rx,ry,rz], ... 23 triples, in bone order ...] } ] }
+```
+* `rot`: array of 23 triples **or** an object `{"LHIP": [rx,ry,rz], ...}` (missing bones = 0).
+  A `null` triple (array form) means "leave the stock rotation of that bone" (partial clips).
+* Bone order: ROOT, LOWERBACK, JOINT_1, NECK, HEAD, LSHOULDER, LELBOW, LHAND, LFINGERS,
+  RSHOULDER, RELBOW, RHAND, RFINGERS, HIPS, LHIP, LKNEE, LFOOT, LTOE, RHIP, RKNEE, RFOOT, RTOE, JOINT.
+* `units`: `"engine"` (default; 4096 = one turn, the same numbers the stock lumps hold) or `"deg"`.
+* `root`: `[x, y, z]` engine units, optional. **Only root Y is applied** (relative to the stock
+  frame's root Y, scaled by the blend); x/z are stored and round-trip but ignored in game.
+* `fps` other than 30 is resampled by time. `loop` is a hint; the menu/companion loop setting wins.
+* Extra keys (`bones`, `bind`, `source`) are ignored by the game.
+
+## 2. Conventions (verified from `motion_c.c`, `LIBGTE.C`)
+
+* Rotation of bone *i* turns bone *i*'s **children** (and the mesh part drawn on them): the matrix chain is
+  `F_i = F_parent(i) * S_i`, `S_i = Rz(rz) * Ry(ry) * Rx(-rx)` (note **x is negated**), angle = value/4096 turn.
+* A child joint sits at `pos_parent_route + F_parent * offset`, offset = bind(child) - bind(parent).
+* Engine draw space is +Y **down**; motion/bind data is +Y up. Blender copy = (x, z, -y).
+* Quirk kept on purpose: HIPS' position hangs off LOWERBACK (draw route) while its rotation frame comes from ROOT.
+* Stock clips: 14 lumps in the level, indexed by ped action type (0 WALK, 1 RUN, 2 BACK, 3 GETINCAR,
+  4 GETOUTCAR, 5 TIME, 6 PRESSBUTTON, 7 SIT; 8-13 are civilian/cop layouts, not dumped as frames).
+  Tanner lump = 146 + 144 x frames bytes (root pos at +146, 23 rotations at +152).
+
+## 3. In game
+
+| Key (numpad) | Action |
+|---|---|
+| `+` / `-` | select next / previous clip |
+| `Enter` | play selected / stop (blends out) |
+| `*` | reload clips from disk (hot reload; keeps selection by name) |
+| `/` | dump every loaded stock lump to `anims/_stock/clip_NN.json`, then reload |
+
+Pause menu: Ragdoll -> **Anim clips**: Clip (left/right selects), Play/Stop, Loop, Speed (25-300%),
+Reload, Dump stock clips. Loop and speed persist (`pedhacks` ini: `anim_loop`, `anim_speed_pct`).
+Log lines: `[pedhacks/anim] clip loaded: ...`, `playing '<name>' ...`, `stopped '<name>' (<why>)`,
+`companion command: <cmd>`. Blend: 6 ticks in, 8 ticks out. The F10 bone overlay shows the played pose.
+Stock clips (`stock_00_WALK` ... `stock_07_SIT`) are loaded too, so you can play them as a sanity check.
+Limits: player ped only, on foot; root x/z ignored; walking/input is not locked while a clip plays; **untested in game**.
+
+## 4. Companion window and protocol (file mailbox, no network)
+
+`python JERICHO/MODS/pedhacks/tools/anim_companion.py [anims-folder]` (stdlib tkinter). Buttons:
+Play, Stop, Reload, Dump stock clips, Loop checkbox, Speed slider, ragdoll Toggle/Bail/Push, live status.
+
+Why a file mailbox, not HTTP: the engine has no socket layer (jer_net is the multiplayer bridge only), and
+raw winsock would add a firewall prompt and a listener for no gain. Files work offline, cannot be reached
+from other machines, and are trivially scriptable. Latency ~170 ms (polled every 10 ticks).
+
+* Companion -> game: write `anims/_cmd.json` (write `_cmd.json.tmp`, then rename). The game reads it, **deletes it**, runs it.
+  `{"id": 12, "cmd": "play", "name": "bailout", "loop": true, "speed": 1.0}`
+  Commands: `play` (name or substring; loop, speed), `stop`, `reload`, `dump`, `list`,
+  `ragdoll` (`arg`: on|off|toggle), `bail`, `push` (`arg`: fwd|back|left|right|up|spin).
+  One command per file; wait until the file is gone before sending the next.
+* Game -> companion: `anims/_status.json`, rewritten on changes and every ~2 s:
+  `{"tick":N,"ack":<last id>,"ragdoll":0|1,"playing":"name"|null,"frame":f,"frames":n,"loop":0|1,"speed":1.0,"ending":0|1,"selected":i,"clips":[{"name","frames","fps"}]}`
+* The folder is the repo copy a dev build reads (found via the pedhacks texture path), so run the companion on the repo `anims/`.
+
+## 5. Blender (5.0 tested) - rig, animate, export
+
+Files in `anims/_rig/`: `ped_rig.fbx` (armature only), `ped_rig_tanner_mesh.fbx`, `ped_rig_jericho_mesh.fbx`
+(armature + mesh, skinned rigidly: each part has weight 1 on the bone that turns it), `ped_rig.blend`
+(rig + both meshes). Rebuild with:
+`"C:\Program Files\Blender Foundation\Blender 5.0\blender.exe" -b -P tools/blender/build_rig.py`.
+The rig is 1 unit = 1 m at 1/160 scale (about 1.8 m tall; the bake tools' OBJ copy uses 1/1024). Meshes are untextured.
+
+Steps:
+1. Open `anims/_rig/ped_rig.blend` (or import an FBX). Scripting tab -> Open `tools/blender/jer_rig.py` -> Run Script.
+   A **JERICHO** tab appears in the 3D view sidebar (N). The ped faces -Y (Blender front view).
+2. Select the armature. To start from a stock clip: JERICHO: import clip JSON -> `anims/_stock/clip_00.json`. Otherwise just pose and key bones
+   (any rotation mode; use Pose mode, keys on 30 fps frames, scene start/end = your clip). Move the **ROOT** bone up/down for crouch/fall height.
+3. JERICHO: export clip JSON -> save into `JERICHO/MODS/pedhacks/anims/mything.json`. Name = file name.
+4. In game press numpad `*` (or Reload in the menu / companion), pick the clip, Enter.
+
+Keep the hierarchy as is (HIPS is parented under LOWERBACK on purpose). Bones you do not animate export their rest value (0).
+Command line: `-P import_clip.py -- clip.json`, `-P export_clip.py -- out.json`.
+
+**Round-trip test** (`tools/blender/test_roundtrip.py`, Blender 5.0.1 background mode): every stock Tanner clip (8 clips, 133 frames)
+imported to the rig and exported again: max orientation error 0.00000 (matrices identical), root error 0. Two clips differ by 180 degrees in
+individual Euler components - an equivalent Euler triple of the same rotation, not a difference. A render of the stock walk on the Tanner mesh
+looks like a walk (no torn limbs), which confirms the axis/sign conventions and mesh binding. Not yet checked: that the in-game result matches (game untested).
