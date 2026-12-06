@@ -536,6 +536,25 @@ void jer_anim_set_bone_matrix(void* ped, int limb, const short m[9])
 	gJerBoneMatOn[limb] = 1;
 }
 
+/* the STOCK (animated) accumulated bone matrix newRotateBones last computed for
+ * a ped, before any override: lets a physics pose express its orientations
+ * relative to the animation instead of assuming the engine's frame conventions */
+static MATRIX gJerAnimMat[NUM_BONES];
+static void* gJerAnimMatPed = NULL;
+
+int jer_anim_get_bone_matrix(void* ped, int limb, short m[9])
+{
+	int k;
+
+	if (ped == NULL || m == NULL || limb < 0 || limb >= NUM_BONES || gJerAnimMatPed != ped)
+		return 0;
+
+	for (k = 0; k < 9; k++)
+		m[k] = gJerAnimMat[limb].m[k / 3][k % 3];
+
+	return 1;
+}
+
 void jer_anim_clear_bone_matrices(void)
 {
 	memset(gJerBoneMatOn, 0, sizeof(gJerBoneMatOn));
@@ -1970,6 +1989,10 @@ void newRotateBones(LPPEDESTRIAN pDrawingPed, BONE* poBone)
 			_pMatrix = mStore[pBone->pParent->id & 127];
 
 			gte_MulMatrix0(&_pMatrix, &_sMatrix, &_oMatrix);
+
+			/* JERICHO: remember the animated matrix (jer_anim_get_bone_matrix) */
+			gJerAnimMat[id & 127] = _oMatrix;
+			gJerAnimMatPed = pDrawingPed;
 
 			/* JERICHO: a module-solved bone orientation (jer_anim_set_bone_matrix) */
 			if (gJerBoneMatPed == pDrawingPed && gJerBoneMatOn[id & 127])

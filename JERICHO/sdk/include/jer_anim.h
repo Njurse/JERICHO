@@ -124,6 +124,10 @@ const JER_BONE_POS* jer_anim_bone_rest(void* skel, int limb);
  * overrides. */
 void jer_anim_set_bone_matrix(void* ped, int limb, const short m[9]);
 
+/* the animated (stock) accumulated 3x3 of a bone as last computed for this ped, before
+ * any override; returns 0 when none is available. Same layout/scale as the setter. */
+int jer_anim_get_bone_matrix(void* ped, int limb, short m[9]);
+
 /* drop every override - physics poses call this when they stop */
 void jer_anim_clear_bone_matrices(void);
 
