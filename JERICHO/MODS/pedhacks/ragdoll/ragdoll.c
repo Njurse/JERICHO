@@ -72,6 +72,30 @@
 #define RD_CAR_TRANSFER		1.0f	/* share of the car's velocity given to a hit joint */
 #define RD_VEL_CLAMP		40.0f	/* max joint speed after a hit, units / tick */
 
+/* car hull (local fractions of the engine's colBox half extents) */
+#define RD_HULL_BELT		0.1f	/* where the cabin starts, as a fraction of half height above centre */
+#define RD_HULL_CABIN_W		0.88f	/* cabin half width / body half width */
+#define RD_HULL_CABIN_BASE	0.55f	/* cabin footprint half length / body half length */
+#define RD_HULL_CABIN_ROOF	0.25f	/* roof half length / body half length (hood + windscreen slope) */
+
+/* restitution: a small bounce on ground and car surfaces, only above a speed */
+#define RD_BOUNCE		0.25f
+#define RD_BOUNCE_MIN		3.0f	/* units / tick of impact speed below which there is no bounce */
+
+/* joint limits (cosine of the max angle from the cone axis) */
+#define RD_HIP_COS		0.42f	/* thigh within ~65 deg of the forward-tilted down axis */
+#define RD_SHOULDER_COS		-0.34f	/* upper arm within ~110 deg of down-and-out */
+#define RD_KNEE_COS		-0.766f	/* shin at most 140 deg from the thigh line (min bend 40) */
+#define RD_ELBOW_COS		-0.819f	/* forearm at most 145 deg from the upper arm */
+#define RD_NECK_COS		0.77f	/* head within ~40 deg of the spine line */
+#define RD_HAND_COS		0.5f
+#define RD_FOOT_COS		0.5f
+
+/* angular damping: fraction of a joint's velocity relative to its parent lost
+ * per tick (distal joints a little more, so limbs do not windmill) */
+#define RD_ANG_DAMP		0.05f
+#define RD_ANG_DAMP_DISTAL	0.09f
+
 /* impact sounds: speeds are the joint's downward speed (units / tick) on the
  * tick it first reaches the ground */
 #define RD_SND_MOD_ID		"pedhacks"
@@ -261,6 +285,8 @@ static int sLastMoveFrame;
 static int sLastStepFrame = -1;
 static int sKeyDown;
 static int sPadDown;
+static V3 sAnimCur[RD_NB];		/* the player ped's animated joint positions, last tick seen */
+static int sAnimCurFrame = -1000;
 static int sStartSpeed;		/* ped speed when the ragdoll was switched on */
 static int sStartDir;		/* ... and its heading */
 static int sTouchPrev[RD_NB];
@@ -353,39 +379,39 @@ static void SolveJoints(V3 fwd, V3 down, V3 latL)
 	V3 axis;
 
 	/* hips: thigh stays within ~80 degrees of the (forward-tilted) down axis */
-	SolveCone(J_LHIP, J_LKNEE, hipAxisL, 0.17f);
-	SolveCone(J_RHIP, J_RKNEE, hipAxisR, 0.17f);
+	SolveCone(J_LHIP, J_LKNEE, hipAxisL, RD_HIP_COS);
+	SolveCone(J_RHIP, J_RKNEE, hipAxisR, RD_HIP_COS);
 
 	/* shoulders: upper arm within ~115 degrees of down-and-outward */
-	SolveCone(J_LSHOULDER, J_LELBOW, shAxisL, -0.42f);
-	SolveCone(J_RSHOULDER, J_RELBOW, shAxisR, -0.42f);
+	SolveCone(J_LSHOULDER, J_LELBOW, shAxisL, RD_SHOULDER_COS);
+	SolveCone(J_RSHOULDER, J_RELBOW, shAxisR, RD_SHOULDER_COS);
 
 	/* knees and elbows: bend at most 150 degrees, only the anatomical way */
 	axis = vnorm(vsub(sP[J_LKNEE], sP[J_LHIP]), down);
-	SolveCone(J_LKNEE, J_LFOOT, axis, -0.866f);
+	SolveCone(J_LKNEE, J_LFOOT, axis, RD_KNEE_COS);
 	axis = vnorm(vsub(sP[J_RKNEE], sP[J_RHIP]), down);
-	SolveCone(J_RKNEE, J_RFOOT, axis, -0.866f);
+	SolveCone(J_RKNEE, J_RFOOT, axis, RD_KNEE_COS);
 	SolveHinge(J_LKNEE, J_LHIP, J_LFOOT, fwd, 1.0f);
 	SolveHinge(J_RKNEE, J_RHIP, J_RFOOT, fwd, 1.0f);
 
 	axis = vnorm(vsub(sP[J_LELBOW], sP[J_LSHOULDER]), down);
-	SolveCone(J_LELBOW, J_LHAND, axis, -0.866f);
+	SolveCone(J_LELBOW, J_LHAND, axis, RD_ELBOW_COS);
 	axis = vnorm(vsub(sP[J_RELBOW], sP[J_RSHOULDER]), down);
-	SolveCone(J_RELBOW, J_RHAND, axis, -0.866f);
+	SolveCone(J_RELBOW, J_RHAND, axis, RD_ELBOW_COS);
 	SolveHinge(J_LELBOW, J_LSHOULDER, J_LHAND, fwd, -1.0f);
 	SolveHinge(J_RELBOW, J_RSHOULDER, J_RHAND, fwd, -1.0f);
 
 	/* hands and fingers follow the forearm; feet point forward */
 	axis = vnorm(vsub(sP[J_LHAND], sP[J_LELBOW]), down);
-	SolveCone(J_LHAND, J_LFINGERS, axis, 0.5f);
+	SolveCone(J_LHAND, J_LFINGERS, axis, RD_HAND_COS);
 	axis = vnorm(vsub(sP[J_RHAND], sP[J_RELBOW]), down);
-	SolveCone(J_RHAND, J_RFINGERS, axis, 0.5f);
-	SolveCone(J_LFOOT, J_LTOE, fwd, 0.5f);
-	SolveCone(J_RFOOT, J_RTOE, fwd, 0.5f);
+	SolveCone(J_RHAND, J_RFINGERS, axis, RD_HAND_COS);
+	SolveCone(J_LFOOT, J_LTOE, fwd, RD_FOOT_COS);
+	SolveCone(J_RFOOT, J_RTOE, fwd, RD_FOOT_COS);
 
 	/* neck: head within ~55 degrees of the spine's upward line */
 	axis = vnorm(vsub(sP[J_NECK], sP[J_JOINT_1]), vmul(down, -1.0f));
-	SolveCone(J_NECK, J_HEAD, axis, 0.57f);
+	SolveCone(J_NECK, J_HEAD, axis, RD_NECK_COS);
 }
 
 static float GroundY(const V3* p)
@@ -447,18 +473,82 @@ static void PlayImpact(float speed)
 /* Car collision (one-way: cars push the ragdoll, never the reverse)    */
 /* ------------------------------------------------------------------ */
 
+typedef struct Hull
+{
+	int n;
+	V3 nrm[6];	/* outward unit normals (world, ragdoll frame) */
+	float off[6];	/* plane offsets: inside is dot(n, p) < off */
+} Hull;
+
 typedef struct CarBox
 {
 	V3 c;		/* centre, ragdoll frame (y down) */
 	V3 ax[3];	/* unit body axes in the ragdoll frame */
 	V3 half;	/* half extents */
 	V3 vel;		/* centre displacement per tick */
+	Hull piece[2];	/* lower body box + tapered cabin */
 } CarBox;
 
 static CarBox sBoxes[RD_CAR_MAX];
 static int sNumBoxes;
 static float sCarPrev[MAX_CARS + 2][3];
 static int sCarPrevFrame[MAX_CARS + 2];
+
+/* add a plane given in the car's local (a = width, u = up, f = length) frame */
+static void HullPlane(Hull* h, const CarBox* b, V3 a, V3 u, V3 f, float na, float nu, float nf, float offLocal)
+{
+	V3 n = vadd(vadd(vmul(a, na), vmul(u, nu)), vmul(f, nf));
+	float l = vlen(n);
+
+	if (l < 1e-5f || h->n >= 6)
+		return;
+
+	n = vmul(n, 1.0f / l);
+	h->nrm[h->n] = n;
+	h->off[h->n] = vdot(n, b->c) + offLocal / l;
+	h->n++;
+}
+
+/* The collision data the engine has per car is the oriented box carCos->colBox
+ * (half extents). No usable per-car mesh is read here, so the hull is a
+ * tapered shape built from that box: a lower body box up to just above the
+ * belt line, and a cabin on top whose front and back faces slope inwards (the
+ * windscreen / hood and rear window), narrower than the body. The shape is
+ * symmetric front-to-back, so which end is the front does not matter. */
+static void BuildCarHull(CarBox* b)
+{
+	V3 a = b->ax[0], f = b->ax[2], u = b->ax[1];
+	float W = b->half.x, H = b->half.y, L = b->half.z;
+	float belt = RD_HULL_BELT * H;
+	float baseL = RD_HULL_CABIN_BASE * L, roofL = RD_HULL_CABIN_ROOF * L;
+	float sf, su;
+	Hull* lo = &b->piece[0];
+	Hull* cab = &b->piece[1];
+
+	/* local "up" must be world up (y is down in the ragdoll frame) */
+	if (u.y > 0.0f)
+		u = vmul(u, -1.0f);
+
+	lo->n = 0;
+	HullPlane(lo, b, a, u, f, 1, 0, 0, W);
+	HullPlane(lo, b, a, u, f, -1, 0, 0, W);
+	HullPlane(lo, b, a, u, f, 0, 0, 1, L);
+	HullPlane(lo, b, a, u, f, 0, 0, -1, L);
+	HullPlane(lo, b, a, u, f, 0, 1, 0, belt);
+	HullPlane(lo, b, a, u, f, 0, -1, 0, H);
+
+	cab->n = 0;
+	HullPlane(cab, b, a, u, f, 1, 0, 0, RD_HULL_CABIN_W * W);
+	HullPlane(cab, b, a, u, f, -1, 0, 0, RD_HULL_CABIN_W * W);
+	HullPlane(cab, b, a, u, f, 0, 1, 0, H);
+	HullPlane(cab, b, a, u, f, 0, -1, 0, -belt);
+
+	/* slopes: through (f = +-baseL, u = belt) and (f = +-roofL, u = H) */
+	sf = H - belt;				/* normal's f component (outward) */
+	su = baseL - roofL;			/* normal's u component */
+	HullPlane(cab, b, a, u, f, 0, su, sf, su * belt + sf * baseL);
+	HullPlane(cab, b, a, u, f, 0, su, -sf, su * belt + sf * baseL);
+}
 
 /* gather the cars near the pelvis. Car positions are y-UP in the engine, the
  * ragdoll frame is y-down, so y is negated. A car's per-tick velocity comes
@@ -499,6 +589,8 @@ static void GatherCars(void)
 		else
 			b->vel = v3(0, 0, 0);
 
+		BuildCarHull(b);
+
 		sCarPrev[c][0] = pos.x;
 		sCarPrev[c][1] = pos.y;
 		sCarPrev[c][2] = pos.z;
@@ -506,28 +598,19 @@ static void GatherCars(void)
 	}
 }
 
-/* push p (a sphere of radius r) out of box b along the axis of least
- * penetration. Returns 1 and the outward unit normal when it was inside. */
-static int PushOutOfBox(V3* p, float r, const CarBox* b, V3* normal)
+/* push p (a sphere of radius r) out of a convex plane-set along the face of
+ * least penetration. Returns 1 and the outward unit normal when it was inside. */
+static int PushOutOfHull(V3* p, float r, const Hull* h, V3* normal)
 {
-	V3 d = vsub(*p, b->c);
-	float l[3], pen, best = 1e9f;
+	float best = 1e9f;
 	int k, bestK = -1;
-	float h[3];
 
-	h[0] = b->half.x + r; h[1] = b->half.y + r; h[2] = b->half.z + r;
-
-	for (k = 0; k < 3; k++)
+	for (k = 0; k < h->n; k++)
 	{
-		l[k] = vdot(d, b->ax[k]);
+		float pen = h->off[k] + r - vdot(h->nrm[k], *p);
 
-		if (fabsf(l[k]) >= h[k])
-			return 0;	/* separated on this axis */
-	}
-
-	for (k = 0; k < 3; k++)
-	{
-		pen = h[k] - fabsf(l[k]);
+		if (pen <= 0.0f)
+			return 0;	/* outside this plane: separated */
 
 		if (pen < best)
 		{
@@ -536,9 +619,18 @@ static int PushOutOfBox(V3* p, float r, const CarBox* b, V3* normal)
 		}
 	}
 
-	*normal = vmul(b->ax[bestK], l[bestK] >= 0.0f ? 1.0f : -1.0f);
-	*p = vadd(*p, vmul(*normal, best));
+	if (bestK < 0)
+		return 0;
+
+	*normal = h->nrm[bestK];
+	*p = vadd(*p, vmul(h->nrm[bestK], best));
 	return 1;
+}
+
+/* both convex pieces of a car (union): the first one that holds the joint */
+static int PushOutOfCar(V3* p, float r, const CarBox* b, V3* normal)
+{
+	return PushOutOfHull(p, r, &b->piece[0], normal) || PushOutOfHull(p, r, &b->piece[1], normal);
 }
 
 /* ------------------------------------------------------------------ */
@@ -563,12 +655,26 @@ static void Step(void)
 	float loudest = 0.0f;
 	V3 fwd, down, latL;
 	V3 velPre[RD_NJ];
+	V3 velDamped[RD_NJ];
+	int fresh[RD_NJ];
 	V3 hitN[RD_NJ];
 	int hitBox[RD_NJ];
 
+	/* angular damping: bleed each joint's velocity relative to its parent */
+	for (i = 0; i < RD_NJ; i++)
+		velDamped[i] = vsub(sP[i], sQ[i]);
+
+	for (i = 1; i < RD_NJ; i++)
+	{
+		V3 vp = velDamped[kPrev[i]];
+		float k = (i >= J_LELBOW && i != J_HIPS && i != J_RHIP && i != J_LHIP && i != J_RSHOULDER) ? RD_ANG_DAMP_DISTAL : RD_ANG_DAMP;
+
+		velDamped[i] = vadd(vp, vmul(vsub(velDamped[i], vp), 1.0f - k));
+	}
+
 	for (i = 0; i < RD_NJ; i++)
 	{
-		V3 v = vmul(vsub(sP[i], sQ[i]), RD_DAMPING);
+		V3 v = vmul(velDamped[i], RD_DAMPING);
 
 		sQ[i] = sP[i];
 		sP[i] = vadd(sP[i], v);
@@ -577,6 +683,7 @@ static void Step(void)
 		impact[i] = sP[i].y - sQ[i].y;	/* downward speed this tick */
 		velPre[i] = vsub(sP[i], sQ[i]);
 		hitBox[i] = -1;
+		fresh[i] = 0;
 	}
 
 	GatherCars();
@@ -616,7 +723,7 @@ static void Step(void)
 			{
 				V3 n;
 
-				if (PushOutOfBox(&sP[i], RD_LIMB_THICKNESS, &sBoxes[b], &n))
+				if (PushOutOfCar(&sP[i], RD_LIMB_THICKNESS, &sBoxes[b], &n))
 				{
 					hitBox[i] = b;
 					hitN[i] = n;
@@ -644,6 +751,9 @@ static void Step(void)
 
 			if (-rn > loudest)
 				loudest = -rn;
+
+			if (-rn > RD_BOUNCE_MIN)
+				rel = vadd(rel, vmul(hitN[i], -rn * RD_BOUNCE));
 		}
 
 		rel = vmul(rel, 1.0f - RD_CAR_FRICTION);
@@ -670,6 +780,7 @@ static void Step(void)
 				loudest = sp;
 		}
 
+		fresh[i] = touching[i] && !sTouchPrev[i];
 		sTouchPrev[i] = touching[i];
 	}
 
@@ -688,7 +799,10 @@ static void Step(void)
 
 		sQ[i].x = sP[i].x - (sP[i].x - sQ[i].x) * RD_GROUND_FRICTION;
 		sQ[i].z = sP[i].z - (sP[i].z - sQ[i].z) * RD_GROUND_FRICTION;
-		sQ[i].y = sP[i].y;
+		if (fresh[i] && impact[i] > RD_BOUNCE_MIN)
+			sQ[i].y = sP[i].y + RD_BOUNCE * impact[i];	/* leaves upwards at e * impact speed */
+		else
+			sQ[i].y = sP[i].y;
 	}
 }
 
@@ -1007,6 +1121,21 @@ static int RagdollOnPedPose(void* userdata, void* args)
 }
 
 /* skeleton pass: capture the animated pose (phase 1) and place the pelvis (phase 0) */
+/* remember the animated pose (world joint positions) once per tick while the
+ * ragdoll is off, so switching on can seed every point with its real velocity */
+static void TrackAnimPose(const VECTOR* pp, const SVECTOR* jp)
+{
+	int i;
+
+	if (FrameCnt == sAnimCurFrame)
+		return;
+
+	for (i = 0; i < RD_NJ; i++)
+		sAnimCur[i] = v3((float)(pp->vx + jp[i].vx), (float)(pp->vy + jp[i].vy), (float)(pp->vz + jp[i].vz));
+
+	sAnimCurFrame = FrameCnt;
+}
+
 static int RagdollOnPedSkeleton(void* userdata, void* args)
 {
 	JER_ARGS_PED_SKELETON* a = (JER_ARGS_PED_SKELETON*)args;
@@ -1014,6 +1143,13 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 	VECTOR* pp = (VECTOR*)a->playerPos;
 
 	(void)userdata;
+
+	if (a->phase == 1 && !a->shadow && pp != NULL && jp != NULL && a->ped != NULL
+		&& (sState == RD_IDLE || sState == RD_WANT_OFFSETS) && IsPlayerPedNow((LPPEDESTRIAN)a->ped))
+	{
+		TrackAnimPose(pp, jp);
+		return JER_RESULT_CONTINUE;
+	}
 
 	if (sState == RD_IDLE || a->ped == NULL || a->ped != sPed || pp == NULL || jp == NULL)
 		return JER_RESULT_CONTINUE;
@@ -1060,8 +1196,28 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 			shove = vmul(fwdW, mv);
 		}
 
-		for (i = 0; i < RD_NJ; i++)
-			sQ[i] = vsub(sP[i], shove);
+		/* every point gets its own velocity: how far it moved since the last
+		 * tick's animated pose (that is the body's world velocity, any jump or
+		 * fall, being carried, and the swing of the limbs). Falls back to the
+		 * heading * speed above when there is no recent pose. */
+		{
+			int dt = FrameCnt - sAnimCurFrame;
+
+			for (i = 0; i < RD_NJ; i++)
+			{
+				V3 v = shove;
+
+				if (dt >= 1 && dt <= 3)
+				{
+					v = vmul(vsub(sP[i], sAnimCur[i]), 1.0f / (float)dt);
+
+					if (vlen(v) > RD_MOMENTUM_MAX)
+						v = vmul(vnorm(v, v3(0, 0, 0)), RD_MOMENTUM_MAX);
+				}
+
+				sQ[i] = vsub(sP[i], v);
+			}
+		}
 
 		for (i = 0; i < RD_NJ; i++)
 		{
