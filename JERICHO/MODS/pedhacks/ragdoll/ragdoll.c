@@ -55,14 +55,15 @@
 #define RD_TOGGLE_KEY		SDL_SCANCODE_F8
 #define RD_TOGGLE_PAD		MPAD_R1		/* controller: right bumper (unused by the stock on-foot controls) */
 #define RD_MOMENTUM_MAX		25.0f	/* clamp on the carried-over speed, units / tick */
-#define RD_GRAVITY		1.3f	/* units / tick^2, +y is down */
-#define RD_DAMPING		0.992f	/* velocity kept per tick */
-#define RD_ITERATIONS		10
+#define RD_GRAVITY		1.1f	/* units / tick^2, +y is down. ~1 unit = 1 cm, game logic
+					 * ticks at 30 Hz: 980 cm/s^2 / 900 = 1.09 per tick^2 */
+#define RD_DAMPING		0.998f	/* velocity kept per tick */
+#define RD_ITERATIONS		12
 #define RD_GROUND_FRICTION	0.55f	/* tangential speed kept per grounded tick */
 #define RD_LIMB_THICKNESS	6.0f	/* non-foot joints rest this far above the plane */
 #define RD_BIAS_CLAMP		30.0f	/* max trusted lowest-joint-to-ground offset */
-#define RD_SHOVE_FWD		2.2f	/* initial upper-body shove, units / tick */
-#define RD_SHOVE_SIDE		0.5f
+#define RD_SHOVE_FWD		0.8f	/* initial upper-body shove, units / tick */
+#define RD_SHOVE_SIDE		0.2f
 #define RD_MOVE_TIMEOUT		120	/* ticks with no move/input/draw at all = ped is gone */
 
 /* car collision: oriented boxes from the engine's own car data */
@@ -93,8 +94,25 @@
 
 /* angular damping: fraction of a joint's velocity relative to its parent lost
  * per tick (distal joints a little more, so limbs do not windmill) */
-#define RD_ANG_DAMP		0.05f
-#define RD_ANG_DAMP_DISTAL	0.09f
+#define RD_ANG_DAMP		0.03f
+#define RD_ANG_DAMP_DISTAL	0.05f
+
+/* relative masses (trunk heavy, extremities light): the solver moves light
+ * joints more, so limbs follow the trunk instead of the trunk following them */
+#define RD_MASS_PELVIS		5.0f	/* root, lower back, hips, upper back */
+#define RD_MASS_HEAD		3.0f
+#define RD_MASS_SHOULDER	3.0f	/* shoulders, hip joints, neck */
+#define RD_MASS_MID		1.8f	/* elbows, knees */
+#define RD_MASS_END		1.0f	/* hands, feet */
+#define RD_MASS_TIP		0.5f	/* fingers, toes */
+
+/* muscle tone: a weak pull of knees and elbows toward a relaxed, slightly
+ * flexed pose that fades out after switching on (and part-way back after a
+ * big impact), so the body does not collapse like cloth at once */
+#define RD_TONE_TICKS		45	/* about 1.5 s */
+#define RD_TONE_STRENGTH	0.06f	/* fraction of the error corrected per iteration */
+#define RD_TONE_KNEE_DEG	160	/* relaxed interior angle at the knee */
+#define RD_TONE_ELBOW_DEG	150	/* ... and at the elbow */
 
 /* impact sounds: speeds are the joint's downward speed (units / tick) on the
  * tick it first reaches the ground */
@@ -285,6 +303,9 @@ static int sLastMoveFrame;
 static int sLastStepFrame = -1;
 static int sKeyDown;
 static int sPadDown;
+static int sPadFrame = -1000;
+static int sToneAge;
+static int sToggleLogs;
 static V3 sAnimCur[RD_NB];		/* the player ped's animated joint positions, last tick seen */
 static int sAnimCurFrame = -1000;
 static int sStartSpeed;		/* ped speed when the ragdoll was switched on */
@@ -322,6 +343,27 @@ static M3 BodyFrame(const V3* p)
 /* Constraints                                                         */
 /* ------------------------------------------------------------------ */
 
+static float sInvMass[RD_NB];
+
+static float JointMass(int i)
+{
+	switch (i)
+	{
+	case J_ROOT: case J_LOWERBACK: case J_JOINT_1: case J_HIPS:
+		return RD_MASS_PELVIS;
+	case J_HEAD:
+		return RD_MASS_HEAD;
+	case J_NECK: case J_LSHOULDER: case J_RSHOULDER: case J_LHIP: case J_RHIP:
+		return RD_MASS_SHOULDER;
+	case J_LELBOW: case J_RELBOW: case J_LKNEE: case J_RKNEE:
+		return RD_MASS_MID;
+	case J_LFINGERS: case J_RFINGERS: case J_LTOE: case J_RTOE:
+		return RD_MASS_TIP;
+	default:
+		return RD_MASS_END;
+	}
+}
+
 static void SolveDistance(int a, int b, float rest)
 {
 	V3 d = vsub(sP[b], sP[a]);
@@ -331,9 +373,24 @@ static void SolveDistance(int a, int b, float rest)
 	if (l < 1e-4f)
 		return;
 
-	k = 0.5f * (l - rest) / l;
-	sP[a] = vadd(sP[a], vmul(d, k));
-	sP[b] = vsub(sP[b], vmul(d, k));
+	k = (l - rest) / (l * (sInvMass[a] + sInvMass[b]));
+	sP[a] = vadd(sP[a], vmul(d, k * sInvMass[a]));
+	sP[b] = vsub(sP[b], vmul(d, k * sInvMass[b]));
+}
+
+/* weak pull of a and b toward a rest separation (muscle tone) */
+static void SolveDistanceSoft(int a, int b, float rest, float strength)
+{
+	V3 d = vsub(sP[b], sP[a]);
+	float l = vlen(d);
+	float k;
+
+	if (l < 1e-4f || strength <= 0.0f)
+		return;
+
+	k = strength * (l - rest) / (l * (sInvMass[a] + sInvMass[b]));
+	sP[a] = vadd(sP[a], vmul(d, k * sInvMass[a]));
+	sP[b] = vsub(sP[b], vmul(d, k * sInvMass[b]));
 }
 
 /* keep the pi->ci segment within acos(cosMax) of a unit axis; moves ci only */
@@ -633,6 +690,18 @@ static int PushOutOfCar(V3* p, float r, const CarBox* b, V3* normal)
 	return PushOutOfHull(p, r, &b->piece[0], normal) || PushOutOfHull(p, r, &b->piece[1], normal);
 }
 
+/* pull the hip-foot (or shoulder-hand) separation toward the one a limb with
+ * interior angle `deg` at its middle joint would have */
+static void ToneBend(int a, int m, int c, int deg, float tone)
+{
+	float l1 = sLen[m];	/* a -> m */
+	float l2 = sLen[c];	/* m -> c */
+	float rad = (float)deg * 3.14159265f / 180.0f;
+	float d = sqrtf(l1 * l1 + l2 * l2 - 2.0f * l1 * l2 * cosf(rad));
+
+	SolveDistanceSoft(a, c, d, RD_TONE_STRENGTH * tone);
+}
+
 /* ------------------------------------------------------------------ */
 /* Simulation step                                                     */
 /* ------------------------------------------------------------------ */
@@ -655,6 +724,7 @@ static void Step(void)
 	float loudest = 0.0f;
 	V3 fwd, down, latL;
 	V3 velPre[RD_NJ];
+	float tone;
 	V3 velDamped[RD_NJ];
 	int fresh[RD_NJ];
 	V3 hitN[RD_NJ];
@@ -688,6 +758,13 @@ static void Step(void)
 
 	GatherCars();
 
+	tone = 1.0f - (float)sToneAge / (float)RD_TONE_TICKS;
+
+	if (tone < 0.0f)
+		tone = 0.0f;
+
+	sToneAge++;
+
 	for (i = 0; i < RD_NJ; i++)
 		ground[i] = GroundY(&sP[i]);
 
@@ -702,6 +779,19 @@ static void Step(void)
 
 		BodyAxes(&fwd, &down, &latL);
 		SolveJoints(fwd, down, latL);
+
+		/* muscle tone: nudge knees and elbows toward a relaxed flexed pose */
+		if (tone > 0.0f)
+		{
+			ToneBend(J_LHIP, J_LKNEE, J_LFOOT, RD_TONE_KNEE_DEG, tone);
+			ToneBend(J_RHIP, J_RKNEE, J_RFOOT, RD_TONE_KNEE_DEG, tone);
+			ToneBend(J_LSHOULDER, J_LELBOW, J_LHAND, RD_TONE_ELBOW_DEG, tone);
+			ToneBend(J_RSHOULDER, J_RELBOW, J_RHAND, RD_TONE_ELBOW_DEG, tone);
+		}
+
+		/* bone lengths last so they leave the iteration exact */
+		for (i = 1; i < RD_NJ; i++)
+			SolveDistance(kPrev[i], i, sLen[i]);
 
 		for (i = 0; i < RD_NJ; i++)
 		{
@@ -783,6 +873,9 @@ static void Step(void)
 		fresh[i] = touching[i] && !sTouchPrev[i];
 		sTouchPrev[i] = touching[i];
 	}
+
+	if (loudest >= RD_SND_EXTREME_MIN && sToneAge > RD_TONE_TICKS / 2)
+		sToneAge = RD_TONE_TICKS / 2;	/* a hard knock: muscles tense up again */
 
 	if (loudest >= RD_SND_SOFT_MIN && FrameCnt >= sSndNextFrame)
 	{
@@ -998,23 +1091,45 @@ static int RagdollOnPedMove(void* userdata, void* args)
 static int RagdollOnPedInput(void* userdata, void* args)
 {
 	JER_ARGS_PED_INPUT* a = (JER_ARGS_PED_INPUT*)args;
-	int selectDown;
+	PLAYER* pl = (PLAYER*)a->player;
+	unsigned int raw;
+	int down;
 
 	(void)userdata;
 
-	if (a->player != (void*)&player[0])
+	if (pl != &player[0])
 		return JER_RESULT_CONTINUE;
 
-	/* raw pad, read before it is zeroed: R1 toggles, edge-triggered */
-	selectDown = (a->pad & RD_TOGGLE_PAD) != 0;
+	/* The toggle reads the pad's own mapped word (Pads[].mapped), not a->pad,
+	 * which other modules and the engine may already have rewritten. It needs
+	 * exactly the R1 bit with no face button held at the same time. */
+	raw = (pl->padid >= 0 && pl->padid < 2) ? (unsigned int)Pads[(int)pl->padid].mapped : (unsigned int)a->pad;
+	down = (raw & RD_TOGGLE_PAD) != 0
+		&& (raw & (MPAD_TRIANGLE | MPAD_CIRCLE | MPAD_CROSS | MPAD_SQUARE)) == 0;
 
-	if (selectDown && !sPadDown)
+	/* the hook does not run every tick (in a car, in a cutscene): after a gap
+	 * take the current state as the baseline so a held or stale button can
+	 * never look like a fresh press */
+	if (FrameCnt - sPadFrame > 2)
+		sPadDown = down;
+
+	sPadFrame = FrameCnt;
+
+	if (down && !sPadDown)
+	{
+		if (sToggleLogs < 8)
+		{
+			sToggleLogs++;
+			jer_log("ragdoll: pad toggle, raw mapped word=%04x pad=%04x\n", raw, (unsigned int)a->pad);
+		}
+
 		ragdoll_set_state(ragdoll_get_state() == RAGDOLL_NONE ? RAGDOLL_FULL : RAGDOLL_NONE);
+	}
 
-	sPadDown = selectDown;
+	sPadDown = down;
 
-	if (selectDown)
-		a->pad &= ~RD_TOGGLE_PAD;
+	if (down)
+		a->pad &= ~RD_TOGGLE_PAD;	/* nothing else sees the toggle press */
 
 	if (sState != RD_IDLE)
 	{
@@ -1229,6 +1344,10 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 			}
 		}
 
+		for (i = 0; i < RD_NB; i++)
+			sInvMass[i] = 1.0f / JointMass(i);
+
+		sToneAge = 0;
 		sLastStepFrame = FrameCnt;
 		memset(sTouchPrev, 0, sizeof(sTouchPrev));
 		sSndNextFrame = FrameCnt + RD_SND_COOLDOWN;
