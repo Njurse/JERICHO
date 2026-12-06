@@ -39,6 +39,7 @@
 #include "dr2math.h"
 #include "dr2roads.h"	/* MapHeight */
 #include "pedest.h"
+#include "camera.h"
 
 #include "ragdoll.h"
 
@@ -325,6 +326,9 @@ static int sSetOverlay = 0;	/* debug: draw the player ped's bones */
 static int sOvKeyDown;
 static V3 sOvPose[RD_NB];	/* the pose being drawn, world, captured in the skeleton hook */
 static int sOvFrame = -1000;
+static V3 sTravel;		/* the ped's real travel velocity (position delta per tick), idle only */
+static V3 sPedPrev;
+static int sPedPrevFrame = -1000;
 static int sSetPush = 10;	/* test push strength, units / tick */
 static int sSetCarHit = 1;	/* a car that hits the on-foot player ragdolls them */
 static int sSetAutoGetUp = 1;	/* after a car hit: get up once settled */
@@ -1227,40 +1231,57 @@ static void QueuePush(V3 v, float spin)
 		ragdoll_set_state(RAGDOLL_FULL);
 }
 
-/* keyboard test pushes (numpad): 8 forward, 2 back, 4 left, 6 right, 5 launch up, 0 spin */
+/* horizontal "forward" for pushes: away from the camera (what the player sees as
+ * forward on screen), falling back to the ped's heading */
+static V3 PushFwd(LPPEDESTRIAN ped)
+{
+	float dx = (float)(ped->position.vx - camera_position.vx);
+	float dz = (float)(ped->position.vz - camera_position.vz);
+	float l = sqrtf(dx * dx + dz * dz);
+
+	if (l > 50.0f)
+		return v3(dx / l, 0.0f, dz / l);
+
+	return PedFwd(ped);
+}
+
+/* the per-tick push for a held direction: Push strength is an acceleration scale,
+ * so holding a key keeps speeding the body up (hold-to-accelerate) */
+#define RD_PUSH_ACCEL	0.05f	/* units / tick^2 per point of strength */
+#define RD_PUSH_UP	0.15f	/* launch: has to beat gravity (1.1) */
+#define RD_PUSH_SPIN	0.03f
+
+static void HeldPush(LPPEDESTRIAN ped, int fwdAxis, int sideAxis, int up, int spin)
+{
+	V3 f = PushFwd(ped);
+	V3 side = vcross(f, v3(0, 1, 0));
+	float a = (float)sSetPush * RD_PUSH_ACCEL;
+	V3 v = vadd(vmul(f, a * (float)fwdAxis), vmul(side, a * (float)sideAxis));
+
+	if (up)
+		v.y -= (float)sSetPush * RD_PUSH_UP;
+
+	QueuePush(v, spin ? (float)sSetPush * RD_PUSH_SPIN : 0.0f);
+}
+
+/* keyboard test pushes (numpad), polled raw every tick and applied while held:
+ * 8 forward, 2 back, 4 left, 6 right (relative to the view), 5 up, 0 spin */
 static void PollPushKeys(LPPEDESTRIAN ped)
 {
 #ifndef PSX
-	static const int sc[6] = { SDL_SCANCODE_KP_8, SDL_SCANCODE_KP_2, SDL_SCANCODE_KP_4,
-		SDL_SCANCODE_KP_6, SDL_SCANCODE_KP_5, SDL_SCANCODE_KP_0 };
 	const Uint8* keys = SDL_GetKeyboardState(NULL);
-	V3 f = PedFwd(ped);
-	V3 side = vcross(f, v3(0, 1, 0));
-	float st = (float)sSetPush;
-	int k;
+	int f, sd, up, sp;
 
 	if (keys == NULL)
 		return;
 
-	for (k = 0; k < 6; k++)
-	{
-		int down = keys[sc[k]] != 0;
+	f = (keys[SDL_SCANCODE_KP_8] != 0) - (keys[SDL_SCANCODE_KP_2] != 0);
+	sd = (keys[SDL_SCANCODE_KP_6] != 0) - (keys[SDL_SCANCODE_KP_4] != 0);
+	up = keys[SDL_SCANCODE_KP_5] != 0;
+	sp = keys[SDL_SCANCODE_KP_0] != 0;
 
-		if (down && !sPushKeyDown[k])
-		{
-			switch (k)
-			{
-			case 0: QueuePush(vmul(f, st), 0.0f); break;
-			case 1: QueuePush(vmul(f, -st), 0.0f); break;
-			case 2: QueuePush(vmul(side, -st), 0.0f); break;
-			case 3: QueuePush(vmul(side, st), 0.0f); break;
-			case 4: QueuePush(v3(0.0f, -st * 1.4f, 0.0f), 0.0f); break;
-			default: QueuePush(v3(0, 0, 0), st); break;
-			}
-		}
-
-		sPushKeyDown[k] = down;
-	}
+	if (f || sd || up || sp)
+		HeldPush(ped, f, sd, up, sp);
 #else
 	(void)ped;
 #endif
@@ -1411,6 +1432,20 @@ static int RagdollOnPedMove(void* userdata, void* args)
 
 	sKeyDown = down;
 
+	/* the ped's real travel velocity (position change per tick), tracked while idle */
+	if (sState == RD_IDLE)
+	{
+		V3 now = v3((float)ped->position.vx, (float)ped->position.vy, (float)ped->position.vz);
+
+		if (FrameCnt == sPedPrevFrame + 1)
+			sTravel = vadd(vmul(sTravel, 0.5f), vmul(vsub(now, sPedPrev), 0.5f));
+		else
+			sTravel = v3(0, 0, 0);
+
+		sPedPrev = now;
+		sPedPrevFrame = FrameCnt;
+	}
+
 	PollPushKeys(ped);
 
 	if (sState == RD_IDLE && CheckCarHit(ped))
@@ -1482,17 +1517,10 @@ static int RagdollOnPedInput(void* userdata, void* args)
 	/* test pushes from the pad while ragdolled: R2 forward, L2 back, L1 launch */
 	{
 		unsigned int pb = (sState == RD_ACTIVE) ? (raw & (MPAD_R2 | MPAD_L2 | MPAD_L1)) : 0u;
-		unsigned int fresh = pb & ~(unsigned int)sPadPushPrev;
 
-		if (fresh && ped_for_push != NULL)
-		{
-			V3 f = PedFwd(ped_for_push);
-			float st = (float)sSetPush;
-
-			if (fresh & MPAD_R2) QueuePush(vmul(f, st), 0.0f);
-			if (fresh & MPAD_L2) QueuePush(vmul(f, -st), 0.0f);
-			if (fresh & MPAD_L1) QueuePush(v3(0.0f, -st * 1.4f, 0.0f), 0.0f);
-		}
+		/* held, every tick */
+		if (pb && ped_for_push != NULL)
+			HeldPush(ped_for_push, ((pb & MPAD_R2) != 0) - ((pb & MPAD_L2) != 0), 0, (pb & MPAD_L1) != 0, 0);
 
 		sPadPushPrev = (int)pb;
 	}
@@ -1824,38 +1852,76 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 			shove = vmul(fwdW, mv);
 		}
 
-		/* every point gets its own velocity: how far it moved since the last
-		 * tick's animated pose (that is the body's world velocity, any jump or
-		 * fall, being carried, and the swing of the limbs). Falls back to the
-		 * heading * speed above when there is no recent pose. */
+		/* Seed velocities. The ped's REAL travel (position change per tick, tracked
+		 * while it was walking) is the common velocity of every point; the animation's
+		 * own pose-to-pose motion (limb swing) is added at half strength relative to the
+		 * pelvis only, so the walk cycle's vertical bounce does not turn into an upward
+		 * jump. y is down: a negative y velocity is rising, which only a real jump has. */
 		{
+			V3 travel = sTravel;
 			int dt = FrameCnt - sAnimCurFrame;
+			V3 dirT;
+			float spd;
+
+			if (FrameCnt - sPedPrevFrame > 4 || vlen(travel) > RD_MOMENTUM_MAX)
+				travel = (FrameCnt - sPedPrevFrame > 4) ? shove : vmul(vnorm(travel, v3(0, 0, 0)), RD_MOMENTUM_MAX);
+
+			if (travel.y < -3.0f)
+				travel.y = -3.0f;
+
+			spd = sqrtf(travel.x * travel.x + travel.z * travel.z);
+			dirT = (spd > 1.0f) ? v3(travel.x / spd, 0.0f, travel.z / spd) : vnorm(v3(fwdW.x, 0.0f, fwdW.z), v3(0, 0, 1));
 
 			for (i = 0; i < RD_NJ; i++)
 			{
-				V3 v = shove;
+				V3 v = travel;
 
 				if (dt >= 1 && dt <= 3)
 				{
-					v = vmul(vsub(sP[i], sAnimCur[i]), 1.0f / (float)dt);
+					V3 rel = vsub(vmul(vsub(sP[i], sAnimCur[i]), 1.0f / (float)dt),
+							  vmul(vsub(sP[J_ROOT], sAnimCur[J_ROOT]), 1.0f / (float)dt));
 
-					if (vlen(v) > RD_MOMENTUM_MAX)
-						v = vmul(vnorm(v, v3(0, 0, 0)), RD_MOMENTUM_MAX);
+					if (rel.y < 0.0f)
+						rel.y = 0.0f;	/* limbs lifting must not launch the body */
+
+					v = vadd(v, vmul(rel, 0.5f));
 				}
+
+				/* trip: the feet and shins are held back, so the torso carries on and
+				 * the body pitches forward in the direction of travel */
+				if (i == J_LFOOT || i == J_RFOOT || i == J_LTOE || i == J_RTOE)
+				{
+					v.x = travel.x * 0.4f + (v.x - travel.x);
+					v.z = travel.z * 0.4f + (v.z - travel.z);
+				}
+				else if (i == J_LKNEE || i == J_RKNEE)
+				{
+					v.x = travel.x * 0.7f + (v.x - travel.x);
+					v.z = travel.z * 0.7f + (v.z - travel.z);
+				}
+
+				if (vlen(v) > RD_MOMENTUM_MAX)
+					v = vmul(vnorm(v, v3(0, 0, 0)), RD_MOMENTUM_MAX);
 
 				sQ[i] = vsub(sP[i], v);
 			}
+
+			fwdM = dirT;
+
+			jer_log("ragdoll: seed travel=(%d,%d,%d) speed=%d dir=(%d,%d) facing=(%d,%d) pelvisVel=(%d,%d,%d) pedSpeed=%d\n",
+				(int)travel.x, (int)travel.y, (int)travel.z, (int)spd, (int)(dirT.x * 100.0f), (int)(dirT.z * 100.0f),
+				(int)(sFwdRestW.x * 100.0f), (int)(sFwdRestW.z * 100.0f),
+				(int)(sP[J_ROOT].x - sQ[J_ROOT].x), (int)(sP[J_ROOT].y - sQ[J_ROOT].y), (int)(sP[J_ROOT].z - sQ[J_ROOT].z),
+				(int)sStartSpeed);
 		}
 
-		fwdM = vnorm(m3_apply(&sRdir, sFwdLocal), fwdW);	/* the way the model faces */
-
+		/* upper-body shove along the direction of travel so a standing body topples */
 		for (i = 0; i < RD_NJ; i++)
 		{
 			if (i == J_JOINT_1 || i == J_NECK || i == J_HEAD || i == J_LSHOULDER || i == J_RSHOULDER
 				|| i == J_LELBOW || i == J_RELBOW || i == J_LHAND || i == J_RHAND)
 			{
 				sQ[i] = vsub(sQ[i], vmul(fwdM, RD_SHOVE_FWD));
-				sQ[i] = vsub(sQ[i], vmul(vcross(fwdM, v3(0, 1, 0)), RD_SHOVE_SIDE));
 			}
 		}
 
