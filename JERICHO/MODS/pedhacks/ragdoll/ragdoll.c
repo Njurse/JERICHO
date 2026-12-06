@@ -1532,6 +1532,7 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sSetTrafficIgnore = jer_config_get_bool(RD_CFG_MOD, "ragdoll_traffic_ignore", 0);
 	jer_civ_ignore_ped(sSetTrafficIgnore);
 	jer_pause_menu_register(&kRmMenu);
+	jer_log("[pedhacks/ragdoll] pause page registered as menu #%d (id pedhacks.ragdoll, same API as crumple/fulltwist)\n", jer_pause_menu_count());
 
 	Stop("register");
 	sKeyDown = 0;
