@@ -28,6 +28,7 @@
 #include "jer_events.h"
 #include "jer_anim.h"
 #include "jer_sound.h"
+#include "jer_texture.h"
 #include "jer_pause_menu.h"
 #include "jer_config.h"
 
@@ -886,6 +887,8 @@ static void ToneBend(int a, int m, int c, int deg, float tone)
 	SolveDistanceSoft(a, c, d, RD_TONE_STRENGTH * tone);
 }
 
+#include "blood.h"
+
 /* ------------------------------------------------------------------ */
 /* Simulation step                                                     */
 /* ------------------------------------------------------------------ */
@@ -907,6 +910,7 @@ static void Step(void)
 	float impact[RD_NJ];
 	float loudest = 0.0f;
 	float carLoud = 0.0f;
+	int carJoint = -1, loudJoint = -1;
 	V3 fwd, down, latL;
 	V3 velPre[RD_NJ];
 	float tone;
@@ -1050,7 +1054,10 @@ static void Step(void)
 			rel = vsub(rel, vmul(hitN[i], rn));	/* remove the part going into the car */
 
 			if (-rn > carLoud)
+			{
 				carLoud = -rn;
+				carJoint = i;
+			}
 
 			if (-rn > RD_BOUNCE_MIN)
 				rel = vadd(rel, vmul(hitN[i], -rn * ((float)sSetBouncePct / 100.0f)));
@@ -1100,6 +1107,26 @@ static void Step(void)
 
 	PlayCarImpact(carLoud);
 
+	/* blood: a car's hit, a hard landing, then smears while the body slides */
+	if (sSetBlood)
+	{
+		if (carJoint >= 0 && carLoud >= BL_CAR_MIN)
+			BloodBurst(sP[carJoint], sBoxes[hitBox[carJoint]].vel, carLoud);
+		else if (loudJoint >= 0 && loudest >= BL_GROUND_MIN)
+			BloodBurst(sP[loudJoint], v3(0, 0, 0), loudest * 0.6f);
+
+		for (i = 0; i < RD_NJ; i++)
+		{
+			if (touching[i] && (i <= J_NECK || i == J_HIPS || i == J_HEAD))
+			{
+				float sp = sqrtf((sP[i].x - sQ[i].x) * (sP[i].x - sQ[i].x) + (sP[i].z - sQ[i].z) * (sP[i].z - sQ[i].z));
+
+				BloodSmear(sP[i], sp);
+				break;
+			}
+		}
+	}
+
 	/* impact sound: a joint that newly reached the ground while moving fast */
 	for (i = 0; i < RD_NJ; i++)
 	{
@@ -1112,7 +1139,10 @@ static void Step(void)
 				sp *= RD_SND_LIMB_SCALE;
 
 			if (sp > loudest)
+			{
 				loudest = sp;
+				loudJoint = i;
+			}
 		}
 
 		fresh[i] = touching[i] && !sTouchPrev[i];
@@ -1488,6 +1518,7 @@ static int CheckCarHit(LPPEDESTRIAN ped)
 					v = vmul(vnorm(v, v3(0, 0, 0)), RD_VEL_CLAMP);
 
 				PlayCarImpact(sp * 1.5f);
+				BloodBurst(pts[k], sBoxes[b].vel, sp * 1.2f);
 				sHitVel = v;
 				sHitJoint = ids[k];
 				sHitPending = 1;
@@ -1886,6 +1917,8 @@ static int RagdollOnDrawWorld(void* userdata, void* args)
 #endif
 	(void)userdata; (void)args;
 
+	BloodDraw();
+
 	if (!sSetOverlay || FrameCnt - sOvFrame > 3)
 		return JER_RESULT_CONTINUE;
 
@@ -2137,8 +2170,8 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 
 #define RD_CFG_MOD "pedhacks"
 
-enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_COUNT };
-static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL };
+enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COUNT };
+static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT };
 
 static int RmStep(int value, int dir, int step, int lo, int hi)
 {
@@ -2162,6 +2195,8 @@ static void RmSave(void)
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_auto_getup", sSetAutoGetUp);
 	jer_config_set_int(RD_CFG_MOD, "ragdoll_car_force_pct", sSetCarForce);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_bail_out", sSetBail);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_blood", sSetBlood);
+	jer_config_set_int(RD_CFG_MOD, "ragdoll_blood_pct", sSetBloodPct);
 }
 
 static void RmLabel(void* ud, char* out, int max)
@@ -2188,6 +2223,8 @@ static void RmLabel(void* ud, char* out, int max)
 	case RM_LAUNCH:	snprintf(out, (size_t)max, "Launch up (numpad 8/2/4/6/5/0 push)"); break;
 	case RM_CARHIT:	snprintf(out, (size_t)max, "Cars ragdoll player: %s", sSetCarHit ? "On" : "Off"); break;
 	case RM_FORCE:	snprintf(out, (size_t)max, "Car impact force: %d%%", sSetCarForce); break;
+	case RM_BLOOD:	snprintf(out, (size_t)max, "Blood effects: %s", sSetBlood ? "On" : "Off"); break;
+	case RM_BLOODAMT:	snprintf(out, (size_t)max, "Blood amount: %d%%", sSetBloodPct); break;
 	case RM_BAIL:	snprintf(out, (size_t)max, "Bail out at speed: %s", sSetBail ? "On" : "Off"); break;
 	case RM_GETUP:	snprintf(out, (size_t)max, "Auto get up after hit: %s", sSetAutoGetUp ? "On" : "Off"); break;
 	case RM_OVERLAY:	snprintf(out, (size_t)max, "Bone overlay (F10): %s", sSetOverlay ? "On" : "Off"); break;
@@ -2219,6 +2256,8 @@ static int RmActivate(void* ud, int dir)
 	case RM_CARHIT:	sSetCarHit = !sSetCarHit; break;
 	case RM_GETUP:	sSetAutoGetUp = !sSetAutoGetUp; break;
 	case RM_FORCE:	sSetCarForce = RmStep(sSetCarForce, dir ? dir : 1, 10, 50, 300); break;
+	case RM_BLOOD:	sSetBlood = !sSetBlood; break;
+	case RM_BLOODAMT:	sSetBloodPct = RmStep(sSetBloodPct, dir ? dir : 1, 25, 25, 200); break;
 	case RM_BAIL:	sSetBail = !sSetBail; gJerBailOutAtSpeed = sSetBail && sSetEnabled; break;
 	case RM_TRAFFIC:	sSetTrafficIgnore = !sSetTrafficIgnore; jer_civ_ignore_ped(sSetTrafficIgnore); break;
 	default:		return JER_PAUSE_QUIT_NONE;
@@ -2263,6 +2302,13 @@ static const JER_PAUSE_MENU_ITEM kRmTestItems[] =
 };
 static const JER_PAUSE_MENU kRmTest = { "Debug", kRmTestItems, (int)(sizeof(kRmTestItems) / sizeof(kRmTestItems[0])), "pedhacks.ragdoll.test" };
 
+static const JER_PAUSE_MENU_ITEM kRmFxItems[] =
+{
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_BLOOD], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_BLOODAMT], NULL, 1 },
+};
+static const JER_PAUSE_MENU kRmFx = { "Effects", kRmFxItems, (int)(sizeof(kRmFxItems) / sizeof(kRmFxItems[0])), "pedhacks.ragdoll.fx" };
+
 static const JER_PAUSE_MENU_ITEM kRmItems[] =
 {
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_ENABLED], NULL, 0 },
@@ -2270,6 +2316,7 @@ static const JER_PAUSE_MENU_ITEM kRmItems[] =
 	{ "Physics", NULL, NULL, NULL, &kRmPhys, 0 },
 	{ "Cars & bail-out", NULL, NULL, NULL, &kRmCar, 0 },
 	{ "Sound", NULL, NULL, NULL, &kRmSnd, 0 },
+	{ "Effects", NULL, NULL, NULL, &kRmFx, 0 },
 	{ "Debug", NULL, NULL, NULL, &kRmTest, 0 },
 };
 
@@ -2292,6 +2339,8 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sSetAutoGetUp = jer_config_get_bool(RD_CFG_MOD, "ragdoll_auto_getup", 1);
 	sSetCarForce = jer_config_get_int(RD_CFG_MOD, "ragdoll_car_force_pct", 100);
 	sSetBail = jer_config_get_bool(RD_CFG_MOD, "ragdoll_bail_out", 0);
+	sSetBlood = jer_config_get_bool(RD_CFG_MOD, "ragdoll_blood", 0);
+	sSetBloodPct = jer_config_get_int(RD_CFG_MOD, "ragdoll_blood_pct", 100);
 	gJerBailOutAtSpeed = sSetBail && sSetEnabled;
 	jer_pause_menu_register(&kRmMenu);
 	jer_log("[pedhacks/ragdoll] pause page registered as menu #%d (id pedhacks.ragdoll, same API as crumple/fulltwist)\n", jer_pause_menu_count());
