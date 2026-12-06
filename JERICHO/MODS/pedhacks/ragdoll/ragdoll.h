@@ -42,6 +42,10 @@ RagdollState ragdoll_get_state(void);
 /* request a state. FULL needs the player on foot (otherwise ignored). */
 void ragdoll_set_state(RagdollState state);
 
+/* test command from outside ("on", "off", "toggle", "push fwd|back|left|right|up|spin", "bail");
+ * returns 1 when understood */
+int ragdoll_command(const char* cmd);
+
 /* register the ragdoll hooks; safe to call once from pedhacks_register */
 void ragdoll_register(JERICHO_CONTEXT* ctx);
 

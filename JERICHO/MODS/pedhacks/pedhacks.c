@@ -10,6 +10,7 @@
 
 #include "pedhacks.h"
 #include "ragdoll/ragdoll.h"
+#include "anim/anim.h"
 #include "jer_ped_archive.h"
 
 #include "driver2.h"
@@ -322,4 +323,5 @@ void pedhacks_register(JERICHO_CONTEXT* ctx)
 	 * Keeping the entry re-runnable makes module reloads safe. */
 	ctx->jer_log(ctx, "[pedhacks] registered (JMPPED asset module)\n");
 	ragdoll_register(ctx);
+	anim_register(ctx);
 }

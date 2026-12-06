@@ -684,6 +684,23 @@ void ProcessMotionLump(char* lump_ptr, int lump_size)
 	}
 }
 
+/* JERICHO: read-only view of the loaded stock motion lumps, for the pedhacks clip dumper */
+int jer_anim_motion_count(void)
+{
+	return ThisMotion;
+}
+
+const unsigned char* jer_anim_motion_lump(int idx, int* size)
+{
+	if (idx < 0 || idx >= ThisMotion || MotionCaptureData[idx] == NULL)
+		return NULL;
+
+	if (size != NULL)
+		*size = gMotionLumpSize[idx];
+
+	return (const unsigned char*)MotionCaptureData[idx];
+}
+
 // [D] [T]
 void SetupPedMotionData(LPPEDESTRIAN pPed)
 {
@@ -2438,7 +2455,10 @@ int DrawCharacter(LPPEDESTRIAN pPed)
 	iCurrBone = 0;
 	newShowTanner(pPed);
 
-	if (pUsedPeds->pNext == NULL && pPed->pedType == TANNER_MODEL)
+	/* JERICHO: the player as Jericho (cheat12) is OTHER_MODEL and was never given a
+	 * shadow; DrawTanner shadows any padId 0 ped, so do the same here */
+	if ((pUsedPeds->pNext == NULL && pPed->pedType == TANNER_MODEL)
+		|| (pPed->pedType == OTHER_MODEL && pPed->padId == 0))
 	{
 		v.vx = (pPed->position.vx - camera_position.vx) + Skel[ROOT].pvOrigPos->vx;
 		v.vz = (pPed->position.vz - camera_position.vz) + Skel[ROOT].pvOrigPos->vz;

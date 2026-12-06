@@ -155,6 +155,11 @@ void jer_anim_rotate_offset(int* px, int* pz, int heading);
  * alignment. */
 int jer_anim_aim_diff(int bodyHeading, int aimYaw);
 
+/* the stock motion-capture lumps the level loaded (clip dumper): count, and lump idx
+ * as raw bytes (size out). NULL when idx is out of range. Read-only. */
+int jer_anim_motion_count(void);
+const unsigned char* jer_anim_motion_lump(int idx, int* size);
+
 /* Civilian AI ignores the on-foot player ped (no braking/stopping for it). Default 0. */
 void jer_civ_ignore_ped(int on);
 

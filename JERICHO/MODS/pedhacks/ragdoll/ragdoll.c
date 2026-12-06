@@ -44,6 +44,7 @@
 #include "handling.h"
 
 #include "ragdoll.h"
+#include "../anim/anim.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -1459,6 +1460,50 @@ static void PollPushKeys(LPPEDESTRIAN ped)
 #endif
 }
 
+/* one-shot test commands from outside the module (anim companion): "on", "off", "toggle",
+ * "push fwd|back|left|right|up|spin", "bail". Returns 1 when understood. */
+int ragdoll_command(const char* cmd)
+{
+	LPPEDESTRIAN ped = (player[0].pPed != NULL) ? (LPPEDESTRIAN)player[0].pPed : NULL;
+	float k = (float)sSetPush * RD_PUSH_ACCEL * 20.0f;	/* one tick worth of a ~20 tick hold */
+	V3 f, side;
+
+	if (cmd == NULL)
+		return 0;
+
+	if (strcmp(cmd, "on") == 0) { ragdoll_set_state(RAGDOLL_FULL); return 1; }
+	if (strcmp(cmd, "off") == 0) { ragdoll_set_state(RAGDOLL_NONE); return 1; }
+	if (strcmp(cmd, "toggle") == 0) { ragdoll_set_state(ragdoll_get_state() == RAGDOLL_NONE ? RAGDOLL_FULL : RAGDOLL_NONE); return 1; }
+
+	if (ped == NULL || !PlayerOnFoot())
+	{
+		jer_log("[pedhacks/ragdoll] command '%s' ignored: player is not on foot\n", cmd);
+		return 0;
+	}
+
+	f = PushFwd(ped);
+	side = vcross(f, v3(0, 1, 0));
+
+	if (strcmp(cmd, "push fwd") == 0) QueuePush(vmul(f, k), 0.0f);
+	else if (strcmp(cmd, "push back") == 0) QueuePush(vmul(f, -k), 0.0f);
+	else if (strcmp(cmd, "push left") == 0) QueuePush(vmul(side, -k), 0.0f);
+	else if (strcmp(cmd, "push right") == 0) QueuePush(vmul(side, k), 0.0f);
+	else if (strcmp(cmd, "push up") == 0) QueuePush(v3(0.0f, -(float)sSetPush * 1.4f, 0.0f), 0.0f);
+	else if (strcmp(cmd, "push spin") == 0) QueuePush(v3(0, 0, 0), (float)sSetPush * RD_PUSH_SPIN * 20.0f);
+	else if (strcmp(cmd, "bail") == 0)
+	{
+		/* on-foot stand-in for the bail-out: thrown forward and up */
+		V3 v = vmul(f, k * 1.2f);
+
+		v.y -= (float)sSetPush * 1.0f;
+		QueuePush(v, (float)sSetPush * RD_PUSH_SPIN * 10.0f);
+	}
+	else
+		return 0;
+
+	return 1;
+}
+
 /* Has a moving car just struck the (animated, idle) player? Tested against a few
  * body spheres of the animated pose with the same car hulls the ragdoll uses. */
 static int CheckCarHit(LPPEDESTRIAN ped)
@@ -2318,6 +2363,7 @@ static const JER_PAUSE_MENU_ITEM kRmItems[] =
 	{ "Sound", NULL, NULL, NULL, &kRmSnd, 0 },
 	{ "Effects", NULL, NULL, NULL, &kRmFx, 0 },
 	{ "Debug", NULL, NULL, NULL, &kRmTest, 0 },
+	{ "Anim clips", NULL, NULL, NULL, &kAnimClipsMenu, 0 },
 };
 
 static const JER_PAUSE_MENU kRmMenu = { "Ragdoll", kRmItems, (int)(sizeof(kRmItems) / sizeof(kRmItems[0])), "pedhacks.ragdoll" };
