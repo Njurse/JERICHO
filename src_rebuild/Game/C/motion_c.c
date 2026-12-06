@@ -506,6 +506,42 @@ void jer_anim_restore_rotations(void* skel, const JER_BONE_ROT* in)
 	}
 }
 
+/* --- bone orientation override (ragdoll and other physics poses) ------------
+ * A module that solves bone ORIENTATIONS itself (not Euler rotations) hands
+ * newRotateBones a full 3x3 per bone for one ped. The matrix replaces the
+ * accumulated bone matrix that carries the bone's joint offset and mesh, so
+ * the stock rotation chain is bypassed for that bone. m is row-major, 4096 =
+ * 1.0, mapping the bone's local offset into the same world-oriented frame the
+ * stock path uses. Keyed by ped so the shadow pass and the main pass agree. */
+static MATRIX gJerBoneMat[NUM_BONES];
+static unsigned char gJerBoneMatOn[NUM_BONES];
+static void* gJerBoneMatPed = NULL;
+
+void jer_anim_set_bone_matrix(void* ped, int limb, const short m[9])
+{
+	int k;
+
+	if (ped == NULL || m == NULL || limb < 0 || limb >= NUM_BONES)
+		return;
+
+	if (gJerBoneMatPed != ped)
+	{
+		memset(gJerBoneMatOn, 0, sizeof(gJerBoneMatOn));
+		gJerBoneMatPed = ped;
+	}
+
+	for (k = 0; k < 9; k++)
+		gJerBoneMat[limb].m[k / 3][k % 3] = m[k];
+
+	gJerBoneMatOn[limb] = 1;
+}
+
+void jer_anim_clear_bone_matrices(void)
+{
+	memset(gJerBoneMatOn, 0, sizeof(gJerBoneMatOn));
+	gJerBoneMatPed = NULL;
+}
+
 /* fixed-point rotate (RSIN/RCOS are 4096-scaled): the offset's +Z maps to the
  * direction (RSIN(heading), RCOS(heading)). */
 void jer_anim_rotate_offset(int* px, int* pz, int heading)
@@ -1934,6 +1970,16 @@ void newRotateBones(LPPEDESTRIAN pDrawingPed, BONE* poBone)
 			_pMatrix = mStore[pBone->pParent->id & 127];
 
 			gte_MulMatrix0(&_pMatrix, &_sMatrix, &_oMatrix);
+
+			/* JERICHO: a module-solved bone orientation (jer_anim_set_bone_matrix) */
+			if (gJerBoneMatPed == pDrawingPed && gJerBoneMatOn[id & 127])
+			{
+				int mr, mc;
+
+				for (mr = 0; mr < 3; mr++)
+					for (mc = 0; mc < 3; mc++)
+						_oMatrix.m[mr][mc] = gJerBoneMat[id & 127].m[mr][mc];
+			}
 			gte_SetRotMatrix(&_oMatrix);
 
 			gte_ldv0(&_svBone[0]);

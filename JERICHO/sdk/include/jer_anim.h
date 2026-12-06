@@ -113,6 +113,20 @@ JER_BONE_POS* jer_anim_bone_pos(void* skel, int limb);
  * bone that is not being overridden keeps its stock placement. */
 const JER_BONE_POS* jer_anim_bone_rest(void* skel, int limb);
 
+/* --- bone orientation override --------------------------------------- */
+
+/* Replace one bone's orientation for ONE ped with a module-solved 3x3
+ * (row-major, 4096 = 1.0; maps the bone's rest offset into the world-oriented
+ * frame the position channel works in). Call it from JER_EVENT_PED_POSE every
+ * draw, for every bone you drive; it takes effect in newRotateBones for that
+ * ped (main pass and shadow pass). Bones you do not set keep the stock
+ * rotation chain. Setting a bone for a different ped drops the previous ped's
+ * overrides. */
+void jer_anim_set_bone_matrix(void* ped, int limb, const short m[9]);
+
+/* drop every override - physics poses call this when they stop */
+void jer_anim_clear_bone_matrices(void);
+
 /* --- skeleton queries ----------------------------------------------- */
 
 /* a bone's parent limb, or -1 for the root (and for an out-of-range limb).
