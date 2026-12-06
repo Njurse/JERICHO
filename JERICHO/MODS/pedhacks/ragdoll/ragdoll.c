@@ -32,6 +32,8 @@
 #include "driver2.h"
 #include "players.h"
 #include "main.h"
+#include "pad.h"
+#include "dr2math.h"
 #include "dr2roads.h"	/* MapHeight */
 #include "pedest.h"
 
@@ -50,6 +52,8 @@
 /* ------------------------------------------------------------------ */
 
 #define RD_TOGGLE_KEY		SDL_SCANCODE_F8
+#define RD_TOGGLE_PAD		MPAD_SELECT	/* controller: Select / Back (free on foot) */
+#define RD_MOMENTUM_MAX		25.0f	/* clamp on the carried-over speed, units / tick */
 #define RD_GRAVITY		1.3f	/* units / tick^2, +y is down */
 #define RD_DAMPING		0.992f	/* velocity kept per tick */
 #define RD_ITERATIONS		10
@@ -58,7 +62,6 @@
 #define RD_BIAS_CLAMP		30.0f	/* max trusted lowest-joint-to-ground offset */
 #define RD_SHOVE_FWD		2.2f	/* initial upper-body shove, units / tick */
 #define RD_SHOVE_SIDE		0.5f
-#define RD_SPEED_SCALE		0.12f	/* ped->speed -> units / tick */
 #define RD_MOVE_TIMEOUT		20	/* ticks without a PED_MOVE = ped is gone */
 
 /* impact sounds: speeds are the joint's downward speed (units / tick) on the
@@ -248,6 +251,9 @@ static void* sPed = NULL;
 static int sLastMoveFrame;
 static int sLastStepFrame = -1;
 static int sKeyDown;
+static int sPadDown;
+static int sStartSpeed;		/* ped speed when the ragdoll was switched on */
+static int sStartDir;		/* ... and its heading */
 static int sTouchPrev[RD_NB];
 static int sSndNextFrame;
 static unsigned int sSndRng = 12345u;
@@ -591,6 +597,8 @@ void ragdoll_set_state(RagdollState want)
 		if (sState == RD_IDLE && PlayerOnFoot())
 		{
 			sPed = player[0].pPed;
+			sStartSpeed = ((LPPEDESTRIAN)sPed)->speed;
+			sStartDir = ((LPPEDESTRIAN)sPed)->dir.vy;
 			sState = RD_WANT_OFFSETS;
 			sLastMoveFrame = FrameCnt;
 			jer_log("ragdoll: FULL (F8 again to stop)\n");
@@ -617,6 +625,21 @@ void ragdoll_set_state(RagdollState want)
 static int PlayerOnFoot(void)
 {
 	return player[0].playerCarId < 0 && player[0].pPed != NULL;
+}
+
+/* The camera follows player[].pos, which AnimatePed copies from the ped's
+ * position: keep the (invisible) ped under the ragdoll's pelvis, and write the
+ * player's pos too so the view tracks the body even on the frame the ped's own
+ * update has not run yet. */
+static void FollowCamera(LPPEDESTRIAN ped)
+{
+	int px = (int)sP[J_ROOT].x;
+	int pz = (int)sP[J_ROOT].z;
+
+	ped->position.vx = px;
+	ped->position.vz = pz;
+	player[0].pos[0] = px;
+	player[0].pos[2] = pz;
 }
 
 /* per-tick on the player ped: toggle key, freeze its own movement */
@@ -656,8 +679,7 @@ static int RagdollOnPedMove(void* userdata, void* args)
 		{
 			/* keep the (invisible) ped under the pelvis so camera and
 			 * streaming follow the body */
-			ped->position.vx = (int)sP[J_ROOT].x;
-			ped->position.vz = (int)sP[J_ROOT].z;
+			FollowCamera(ped);
 		}
 	}
 
@@ -668,10 +690,25 @@ static int RagdollOnPedMove(void* userdata, void* args)
 static int RagdollOnPedInput(void* userdata, void* args)
 {
 	JER_ARGS_PED_INPUT* a = (JER_ARGS_PED_INPUT*)args;
+	int selectDown;
 
 	(void)userdata;
 
-	if (sState != RD_IDLE && a->player == (void*)&player[0])
+	if (a->player != (void*)&player[0])
+		return JER_RESULT_CONTINUE;
+
+	/* raw pad, read before it is zeroed: Select toggles, edge-triggered */
+	selectDown = (a->pad & RD_TOGGLE_PAD) != 0;
+
+	if (selectDown && !sPadDown)
+		ragdoll_set_state(ragdoll_get_state() == RAGDOLL_NONE ? RAGDOLL_FULL : RAGDOLL_NONE);
+
+	sPadDown = selectDown;
+
+	if (selectDown)
+		a->pad &= ~RD_TOGGLE_PAD;
+
+	if (sState != RD_IDLE)
 	{
 		a->pad = 0;
 		a->stickX = 0;
@@ -739,8 +776,10 @@ static int RagdollOnPedPose(void* userdata, void* args)
 		Frest = BodyFrame(rest);
 		sFrestWorld = m3_mul(&sRdir, &Frest);
 
-		/* ped forward (+Z local, through the yaw) in rest-frame coordinates */
-		fwdRest = m3_apply(&sRdir, v3(0, 0, 1));
+		/* ped forward in rest-frame coordinates. Forward is the direction
+		 * AnimatePed walks: (RSIN, RCOS)(dir - 2048). */
+		fwdRest = v3((float)RSIN((ped->dir.vy - 2048) & 0xfff) / 4096.0f, 0.0f,
+			     (float)RCOS((ped->dir.vy - 2048) & 0xfff) / 4096.0f);
 		{
 			M3 t = m3_transpose(&sFrestWorld);
 
@@ -761,6 +800,7 @@ static int RagdollOnPedPose(void* userdata, void* args)
 	}
 
 	PublishPose();
+	FollowCamera(ped);
 	return JER_RESULT_CONTINUE;
 }
 
@@ -804,9 +844,19 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 		if (sBias > RD_BIAS_CLAMP) sBias = RD_BIAS_CLAMP;
 		if (sBias < -RD_BIAS_CLAMP) sBias = -RD_BIAS_CLAMP;
 
-		/* shove: the moving body keeps its motion, the upper body tips forward */
-		fwdW = vnorm(m3_apply(&sRdir, v3(0, 0, 1)), v3(0, 0, 1));
-		shove = vmul(fwdW, (float)ped->speed * RD_SPEED_SCALE);
+		/* momentum: the ped's walk/run velocity (speed along its heading, the
+		 * same per-tick displacement AnimatePed applies) carries into every
+		 * point; the upper body then gets a small extra shove so a standing
+		 * body does not balance */
+		fwdW = v3((float)RSIN((sStartDir - 2048) & 0xfff) / 4096.0f, 0.0f,
+			  (float)RCOS((sStartDir - 2048) & 0xfff) / 4096.0f);
+		{
+			float mv = (float)sStartSpeed;
+
+			if (mv > RD_MOMENTUM_MAX) mv = RD_MOMENTUM_MAX;
+			if (mv < -RD_MOMENTUM_MAX) mv = -RD_MOMENTUM_MAX;
+			shove = vmul(fwdW, mv);
+		}
 
 		for (i = 0; i < RD_NJ; i++)
 			sQ[i] = vsub(sP[i], shove);
@@ -850,5 +900,5 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_INPUT, RagdollOnPedInput, NULL, 0);
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_POSE, RagdollOnPedPose, NULL, 0);
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_SKELETON, RagdollOnPedSkeleton, NULL, 0);
-	ctx->jer_log(ctx, "[pedhacks/ragdoll] registered (F8: none <-> full ragdoll on foot)\n");
+	ctx->jer_log(ctx, "[pedhacks/ragdoll] registered (F8 / pad Select: none <-> full ragdoll on foot)\n");
 }
