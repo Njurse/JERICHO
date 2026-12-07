@@ -2443,7 +2443,17 @@ static void AirTick(LPPEDESTRIAN ped)
 {
 	int g = ped->position.vy;
 	int pid = (player[0].padid >= 0 && player[0].padid < 2) ? (int)player[0].padid : 0;
-	int jumpDown = (Pads[pid].mapped & MPAD_L1) != 0;
+	int jumpDown = ((Pads[pid].mapped | Pads[pid].direct) & MPAD_L1) != 0;
+	static int jumpLogs;
+
+#ifndef PSX
+	{
+		const Uint8* keys = SDL_GetKeyboardState(NULL);
+
+		if (keys != NULL && keys[SDL_SCANCODE_SPACE])
+			jumpDown = 1;
+	}
+#endif
 	float grav = RD_GRAVITY * (float)sSetGravityPct / 100.0f;
 
 	if (FrameCnt - sAirFrame > 2)
@@ -2454,6 +2464,13 @@ static void AirTick(LPPEDESTRIAN ped)
 	}
 
 	sAirFrame = FrameCnt;
+
+	if (jumpDown && !sJumpPrev && jumpLogs < 12)
+	{
+		jumpLogs++;
+		jer_log("ragdoll: jump button pressed (jump %s, air=%d, mapped=%04x direct=%04x pad=%d)\n", sSetJump ? "on" : "OFF", sAir,
+			(unsigned int)Pads[pid].mapped, (unsigned int)Pads[pid].direct, pid);
+	}
 
 	if (!sSetJump && !sSetFall)
 	{
@@ -3372,7 +3389,7 @@ static void RmLabel(void* ud, char* out, int max)
 	case RM_BAIL:	snprintf(out, (size_t)max, "Bail out at speed: %s", sSetBail ? "On" : "Off"); break;
 	case RM_ROUGH:	snprintf(out, (size_t)max, "Surface roughness: %d%%", sSetRough); break;
 	case RM_FALL:	snprintf(out, (size_t)max, "Fall ragdoll: %s", sSetFall ? "On" : "Off"); break;
-	case RM_JUMP:	snprintf(out, (size_t)max, "Jump (L1 / L-Shift): %s", sSetJump ? "On" : "Off"); break;
+	case RM_JUMP:	snprintf(out, (size_t)max, "Jump (L1 / Space): %s", sSetJump ? "On" : "Off"); break;
 	case RM_JUMPH:	snprintf(out, (size_t)max, "Jump height: %d%%", sSetJumpPct); break;
 	case RM_DEBUGMAN:	snprintf(out, (size_t)max, "Debug manual trigger: %s", sSetDebugManual ? "On" : "Off"); break;
 	case RM_WORLD:	snprintf(out, (size_t)max, "World collision: %s", sSetWorld ? "On" : "Off"); break;
