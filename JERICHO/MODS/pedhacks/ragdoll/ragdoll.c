@@ -346,6 +346,7 @@ static int sSetBouncePct = 30;		/* restitution, percent (RD_BOUNCE) */
 static int sSetTone = 1;
 static int sSetCars = 1;
 static int sSetSounds = 1;
+static int sSetRough = 100;	/* surface roughness, percent */
 static int sSetWorld = 1;	/* walls / scenery collision */
 static int sSetMeshHull = 1;	/* car hull from the car mesh instead of the box */
 static int sSetCoast = 1;	/* the car you bailed out of keeps rolling */
@@ -639,8 +640,33 @@ static void SolveJoints(V3 fwd, V3 down, V3 latL)
 
 /* ---- surface types: friction / bounce multipliers by the surface under a joint ----
  * sdGetCell()->surface (the engine's SurfaceType, also used for tyre grip and footsteps). */
+/* ground friction model (see Step): Coulomb-style decel per grounded joint that grows with
+ * how many joints lie on the ground, rolling resistance, a hard low-speed stick, and
+ * deterministic surface noise / snags */
+#define RD_MU			0.8f	/* Coulomb coefficient (times gravity) added to the slide decel */
+#define RD_DECEL_BASE		0.60f	/* slide decel scale with one joint down ... */
+#define RD_DECEL_PER_JOINT	0.20f	/* ... plus this per extra grounded joint ... */
+#define RD_DECEL_JOINT_CAP	8	/* ... up to this many */
+#define RD_BAIL_FRICTION	0.30f	/* share of the friction kept during the bail grace window */
+#define RD_ROLL_RESIST		0.08f	/* share of a grounded joint's speed relative to the pelvis lost per tick */
+#define RD_STICK_SPEED		1.0f	/* below this tangential speed (units/tick) ... */
+#define RD_STICK_KEEP		0.15f	/* ... only this share is kept: it stops */
+#define RD_JITTER		0.25f	/* +- friction jitter per joint per tick */
+#define RD_BUMP_MIN		0.5f	/* surface bump height range (units) at roughness 1 */
+#define RD_BUMP_MAX		2.0f
+#define RD_SNAG_PROB		0.045f	/* per tick, per sliding joint at speed, at roughness 1 */
+#define RD_SNAG_SPEED		6.0f	/* tangential speed a joint needs to snag */
+#define RD_SNAG_KILL		0.80f	/* share of the joint's tangential speed killed by a snag */
+#define RD_SNAG_POP		2.5f	/* upward speed given to a snagged joint's neighbours */
+
 #define RD_SURF_CONCRETE_FRIC	1.0f	/* road / pavement tiles */
 #define RD_SURF_CONCRETE_BOUNCE	1.0f
+#define RD_SURF_CONCRETE_ROUGH	0.30f	/* snag / bump roughness 0..1 */
+#define RD_SURF_ALLEY_ROUGH	1.00f
+#define RD_SURF_GRASS_ROUGH	0.90f
+#define RD_SURF_SAND_ROUGH	0.60f
+#define RD_SURF_WATER_ROUGH	0.20f
+#define RD_SURF_DEEP_ROUGH	0.10f
 #define RD_SURF_ALLEY_FRIC	1.3f	/* gravel / rough alley ground */
 #define RD_SURF_ALLEY_BOUNCE	0.8f
 #define RD_SURF_GRASS_FRIC	1.5f
@@ -653,6 +679,19 @@ static void SolveJoints(V3 fwd, V3 down, V3 latL)
 #define RD_SURF_DEEP_BOUNCE	0.1f
 
 static int sSurfLoggedFor = -1;
+static int sSnagLogs, sSnagLoggedFor = -1;
+
+/* cheap deterministic noise 0..1 from a few integers */
+static float Hash01(int a, int b, int c, int d)
+{
+	unsigned int h = (unsigned int)a * 374761393u + (unsigned int)b * 668265263u + (unsigned int)c * 2147483647u + (unsigned int)d * 40503u;
+
+	h = (h ^ (h >> 13)) * 1274126177u;
+	h ^= h >> 16;
+	return (float)(h & 0xffffu) / 65535.0f;
+}
+
+static float sSurfRough;	/* roughness of the surface found by the last SurfaceAt */
 
 static void SurfaceAt(const V3* p, float* fric, float* bounce, int* id)
 {
@@ -669,14 +708,15 @@ static void SurfaceAt(const V3* p, float* fric, float* bounce, int* id)
 	*id = sf;
 	*fric = RD_SURF_CONCRETE_FRIC;
 	*bounce = RD_SURF_CONCRETE_BOUNCE;
+	sSurfRough = RD_SURF_CONCRETE_ROUGH;
 
 	switch (sf)
 	{
-	case SURF_GRASS:	*fric = RD_SURF_GRASS_FRIC; *bounce = RD_SURF_GRASS_BOUNCE; break;
-	case SURF_ALLEY:	*fric = RD_SURF_ALLEY_FRIC; *bounce = RD_SURF_ALLEY_BOUNCE; break;
-	case SURF_SAND:		*fric = RD_SURF_SAND_FRIC; *bounce = RD_SURF_SAND_BOUNCE; break;
-	case SURF_WATER:	*fric = RD_SURF_WATER_FRIC; *bounce = RD_SURF_WATER_BOUNCE; break;
-	case SURF_DEEPWATER:	*fric = RD_SURF_DEEP_FRIC; *bounce = RD_SURF_DEEP_BOUNCE; break;
+	case SURF_GRASS:	*fric = RD_SURF_GRASS_FRIC; *bounce = RD_SURF_GRASS_BOUNCE; sSurfRough = RD_SURF_GRASS_ROUGH; break;
+	case SURF_ALLEY:	*fric = RD_SURF_ALLEY_FRIC; *bounce = RD_SURF_ALLEY_BOUNCE; sSurfRough = RD_SURF_ALLEY_ROUGH; break;
+	case SURF_SAND:		*fric = RD_SURF_SAND_FRIC; *bounce = RD_SURF_SAND_BOUNCE; sSurfRough = RD_SURF_SAND_ROUGH; break;
+	case SURF_WATER:	*fric = RD_SURF_WATER_FRIC; *bounce = RD_SURF_WATER_BOUNCE; sSurfRough = RD_SURF_WATER_ROUGH; break;
+	case SURF_DEEPWATER:	*fric = RD_SURF_DEEP_FRIC; *bounce = RD_SURF_DEEP_BOUNCE; sSurfRough = RD_SURF_DEEP_ROUGH; break;
 	default: break;
 	}
 }
@@ -1635,43 +1675,128 @@ static void Step(void)
 	}
 
 	/* ground friction: bleed horizontal velocity of grounded joints, and kill
-	 * any vertical velocity left over from the projection (no bounce) */
-	for (i = 0; i < RD_NJ; i++)
+	 * any vertical velocity left over from the projection (no bounce).
+	 * Per grounded joint: Coulomb-like slide decel that grows with the number of joints on the
+	 * ground (a body lying flat stops quickly), per-joint jitter, a hard low-speed stick, rolling
+	 * resistance against the pelvis motion, surface bumps and occasional snags. */
 	{
-		float sfFric, sfBounce;
-		int sfId;
+		int nt = 0, snagJ[RD_NJ], nSnag = 0;
+		float decelScale, rough = (float)sSetRough / 100.0f;
+		V3 rv = vsub(sP[J_ROOT], sQ[J_ROOT]);
+		float grace = (FrameCnt < sBailGraceUntil) ? RD_BAIL_FRICTION : 1.0f;
 
-		if (!touching[i])
-			continue;
+		for (i = 0; i < RD_NJ; i++)
+			nt += touching[i];
 
-		SurfaceAt(&sP[i], &sfFric, &sfBounce, &sfId);
+		decelScale = RD_DECEL_BASE + RD_DECEL_PER_JOINT * (float)(nt > RD_DECEL_JOINT_CAP ? RD_DECEL_JOINT_CAP : nt);
 
-		if (sSurfLoggedFor != sDownFrame)
+		for (i = 0; i < RD_NJ; i++)
 		{
-			sSurfLoggedFor = sDownFrame;
-			jer_log("ragdoll: ground surface id=%d friction x%.2f bounce x%.2f\n", sfId, (double)sfFric, (double)sfBounce);
-		}
+			float sfFric, sfBounce, jit;
+			int sfId, cell;
+			float tx, tz, sp;
 
-		{
-			/* slow: strong grip; fast: a Coulomb-style slide that sheds a fixed amount per tick,
-			 * so a body thrown at car speed skids and rolls instead of stopping dead */
-			float tx = sP[i].x - sQ[i].x, tz = sP[i].z - sQ[i].z;
-			float sp = sqrtf(tx * tx + tz * tz);
+			if (!touching[i])
+				continue;
+
+			SurfaceAt(&sP[i], &sfFric, &sfBounce, &sfId);
+
+			if (sSurfLoggedFor != sDownFrame)
+			{
+				sSurfLoggedFor = sDownFrame;
+				jer_log("ragdoll: ground surface id=%d friction x%.2f bounce x%.2f roughness %.2f\n", sfId, (double)sfFric, (double)sfBounce, (double)sSurfRough);
+			}
+
+			cell = ((int)sP[i].x >> 5) * 7919 + ((int)sP[i].z >> 5);
+			jit = 1.0f + RD_JITTER * (2.0f * Hash01(i, cell, FrameCnt, 1) - 1.0f);
+
+			tx = sP[i].x - sQ[i].x;
+			tz = sP[i].z - sQ[i].z;
+			sp = sqrtf(tx * tx + tz * tz);
 
 			if (sp > 1e-4f)
 			{
-				float k = sp * RD_GROUND_FRICTION / sfFric;
-				float k2 = sp - RD_SLIDE_DECEL * sfFric * (FrameCnt < sBailGraceUntil ? 0.2f : 1.0f);
+				float decel = (RD_SLIDE_DECEL * decelScale + RD_MU * RD_GRAVITY * (float)sSetGravityPct / 100.0f) * sfFric * jit * grace;
+				float k = sp * RD_GROUND_FRICTION / (sfFric * jit);
+				float k2 = sp - decel;
+				float rx, rz;
 
 				k = (k2 > k) ? k2 : k;
-				sQ[i].x = sP[i].x - tx * (k / sp);
-				sQ[i].z = sP[i].z - tz * (k / sp);
+
+				if (sp < RD_STICK_SPEED * sfFric && grace >= 1.0f)
+					k = sp * RD_STICK_KEEP;
+
+				if (k < 0.0f)
+					k = 0.0f;
+
+				tx *= k / sp;
+				tz *= k / sp;
+
+				/* rolling resistance: lose some of the motion relative to the pelvis */
+				if (i != J_ROOT)
+				{
+					rx = tx - rv.x; rz = tz - rv.z;
+					tx -= rx * RD_ROLL_RESIST * sfFric;
+					tz -= rz * RD_ROLL_RESIST * sfFric;
+				}
+
+				/* bumps: a sideways wobble of the slide and a little hop, scaled by speed and roughness */
+				if (sp > 2.0f)
+				{
+					float hb = Hash01(i, cell, FrameCnt, 2), hl = Hash01(i, cell, FrameCnt, 3) - 0.5f;
+					float r = sSurfRough * rough, side = hl * 0.12f * r * sp;
+
+					tx += -tz / sp * side;
+					tz += tx / sp * side;
+
+					if (hb > 0.6f)
+						sP[i].y -= (RD_BUMP_MIN + (RD_BUMP_MAX - RD_BUMP_MIN) * Hash01(i, cell, FrameCnt, 4)) * r;
+				}
+
+				/* snag: a sliding joint catches, most of its speed is gone and the body pivots on it */
+				if (sp > RD_SNAG_SPEED && grace >= 1.0f)
+				{
+					float p = RD_SNAG_PROB * (sp > 10.0f ? (sp > 15.0f ? 1.5f : sp / 10.0f) : sp / 10.0f) * sSurfRough * rough;
+
+					if (Hash01(i, cell, FrameCnt, 5) < p)
+					{
+						tx *= 1.0f - RD_SNAG_KILL;
+						tz *= 1.0f - RD_SNAG_KILL;
+						snagJ[nSnag++] = i;
+
+						if (sSnagLoggedFor != sDownFrame)
+						{
+							sSnagLoggedFor = sDownFrame;
+							sSnagLogs = 0;
+						}
+
+						if (sSnagLogs < 4)
+						{
+							sSnagLogs++;
+							jer_log("ragdoll: snag joint=%d speed=%d surface=%d\n", i, (int)sp, sfId);
+						}
+					}
+				}
+
+				sQ[i].x = sP[i].x - tx;
+				sQ[i].z = sP[i].z - tz;
 			}
+
+			if (fresh[i] && impact[i] > RD_BOUNCE_MIN)
+				sQ[i].y = sP[i].y + ((float)sSetBouncePct / 100.0f) * sfBounce * impact[i];	/* leaves upwards at e * impact speed */
+			else
+				sQ[i].y = sP[i].y;
 		}
-		if (fresh[i] && impact[i] > RD_BOUNCE_MIN)
-			sQ[i].y = sP[i].y + ((float)sSetBouncePct / 100.0f) * sfBounce * impact[i];	/* leaves upwards at e * impact speed */
-		else
-			sQ[i].y = sP[i].y;
+
+		/* a snag pops the joint's neighbours up a little so the body tumbles around it */
+		for (j = 0; j < nSnag; j++)
+		{
+			int sj = snagJ[j], q;
+
+			for (q = 0; q < RD_NJ; q++)
+				if (q != sj && (kPrev[q] == sj || kPrev[sj] == q))
+					sQ[q].y = sP[q].y + RD_SNAG_POP;
+		}
 	}
 
 	/* bail speed trace: car vs pelvis displacement per tick */
@@ -2950,8 +3075,8 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 
 #define RD_CFG_MOD "pedhacks"
 
-enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL, RM_WORLD, RM_COUNT };
-static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL, RM_WORLD };
+enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL, RM_WORLD, RM_ROUGH, RM_COUNT };
+static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL, RM_WORLD, RM_ROUGH };
 
 static int RmStep(int value, int dir, int step, int lo, int hi)
 {
@@ -2978,6 +3103,7 @@ static void RmSave(void)
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_coast", sSetCoast);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_mesh_hull", sSetMeshHull);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_world", sSetWorld);
+	jer_config_set_int(RD_CFG_MOD, "ragdoll_roughness_pct", sSetRough);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_blood", sSetBlood);
 	jer_config_set_int(RD_CFG_MOD, "ragdoll_blood_pct", sSetBloodPct);
 }
@@ -3009,6 +3135,7 @@ static void RmLabel(void* ud, char* out, int max)
 	case RM_BLOOD:	snprintf(out, (size_t)max, "Blood effects: %s", sSetBlood ? "On" : "Off"); break;
 	case RM_BLOODAMT:	snprintf(out, (size_t)max, "Blood amount: %d%%", sSetBloodPct); break;
 	case RM_BAIL:	snprintf(out, (size_t)max, "Bail out at speed: %s", sSetBail ? "On" : "Off"); break;
+	case RM_ROUGH:	snprintf(out, (size_t)max, "Surface roughness: %d%%", sSetRough); break;
 	case RM_WORLD:	snprintf(out, (size_t)max, "World collision: %s", sSetWorld ? "On" : "Off"); break;
 	case RM_MESHHULL:	snprintf(out, (size_t)max, "Car hull from mesh: %s", sSetMeshHull ? "On" : "Off"); break;
 	case RM_COAST:	snprintf(out, (size_t)max, "Abandoned car coasts: %s", sSetCoast ? "On" : "Off"); break;
@@ -3045,6 +3172,7 @@ static int RmActivate(void* ud, int dir)
 	case RM_BLOOD:	sSetBlood = !sSetBlood; break;
 	case RM_BLOODAMT:	sSetBloodPct = RmStep(sSetBloodPct, dir ? dir : 1, 25, 25, 200); break;
 	case RM_BAIL:	sSetBail = !sSetBail; gJerBailOutAtSpeed = sSetBail && sSetEnabled; break;
+	case RM_ROUGH:	sSetRough = RmStep(sSetRough, dir ? dir : 1, 10, 0, 200); break;
 	case RM_WORLD:	sSetWorld = !sSetWorld; break;
 	case RM_MESHHULL:	sSetMeshHull = !sSetMeshHull; break;
 	case RM_COAST:	sSetCoast = !sSetCoast; gJerBailCoast = sSetCoast; break;
@@ -3061,6 +3189,7 @@ static const JER_PAUSE_MENU_ITEM kRmPhysItems[] =
 {
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_GRAVITY], NULL, 1 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_BOUNCE], NULL, 1 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_ROUGH], NULL, 1 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_TONE], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_PUSH], NULL, 1 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_LAUNCH], NULL, 0 },
@@ -3135,6 +3264,7 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sSetCoast = jer_config_get_bool(RD_CFG_MOD, "ragdoll_coast", 1);
 	sSetMeshHull = jer_config_get_bool(RD_CFG_MOD, "ragdoll_mesh_hull", 1);
 	sSetWorld = jer_config_get_bool(RD_CFG_MOD, "ragdoll_world", 1);
+	sSetRough = jer_config_get_int(RD_CFG_MOD, "ragdoll_roughness_pct", 100);
 	gJerBailCoast = sSetCoast;
 	sSetBlood = jer_config_get_bool(RD_CFG_MOD, "ragdoll_blood", 0);
 	sSetBloodPct = jer_config_get_int(RD_CFG_MOD, "ragdoll_blood_pct", 100);
