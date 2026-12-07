@@ -361,6 +361,10 @@ static int sSetCarForce = 100;	/* car impact force, percent of RD_CAR_IMPACT_GAI
 static int sSetBail = 0;	/* leave a moving car by being thrown out of it */
 static int sHitJoint = -1;	/* the joint a car hit made contact with */
 static int sSetPush = 10;	/* test push strength, units / tick */
+static int sSetDebugManual = 0;	/* F8 / pad R1 / numpad / companion / menu launch may START a ragdoll (debug only) */
+static int sSetFall = 1;	/* a big fall ragdolls the player */
+static int sSetJump = 1;	/* on-foot jump (L1 / Left Shift) */
+static int sSetJumpPct = 100;	/* jump height, percent */
 static int sSetCarHit = 1;	/* a car that hits the on-foot player ragdolls them */
 static int sSetAutoGetUp = 1;	/* after a car hit: get up once settled */
 static V3 sPendPush;		/* queued push (world velocity change), applied in the next Step */
@@ -594,6 +598,100 @@ static void SolveHinge(int joint, int a, int b, V3 fwd, float side)
 	}
 }
 
+/* asymmetric limb limits: the direction of a limb, split into forward / outward / down
+ * components, is clamped per component (fwd >= -back, -adduct <= out <= abduct, down >= -flex)
+ * and the knee is moved to the clamped direction at the same bone length. */
+#define RD_HIP_BACK		0.34f	/* thigh extension behind the body: sin 20 deg */
+#define RD_HIP_ABDUCT		0.71f	/* outward: sin 45 deg */
+#define RD_HIP_ADDUCT		0.42f	/* inward (across the body): sin 25 deg */
+#define RD_HIP_FLEX		0.50f	/* flexion limit: thigh up to 120 deg from straight down (cos = -0.5) */
+#define RD_SH_BACK		0.60f	/* upper arm behind the body */
+#define RD_SH_UP		0.85f	/* upper arm overhead: ~148 deg from down */
+#define RD_LEG_SEP		8.0f	/* min distance between the two legs' knees / feet */
+#define RD_LEG_TRUNK		9.0f	/* knee / foot to the pelvis-neck line */
+#define RD_ARM_TRUNK		7.0f	/* elbow / hand to the pelvis-neck line */
+#define RD_SELF_STRENGTH	0.6f	/* share of an overlap removed per iteration */
+
+static void LimitLimb(int a, int b, V3 fwd, V3 out, V3 down, float back, float abduct, float adduct, float flex)
+{
+	V3 d = vsub(sP[b], sP[a]);
+	float len = vlen(d), f, l, dn, m;
+	int changed = 0;
+
+	if (len < 1e-3f)
+		return;
+
+	d = vmul(d, 1.0f / len);
+	f = vdot(d, fwd); l = vdot(d, out); dn = vdot(d, down);
+
+	if (f < -back) { f = -back; changed = 1; }
+	if (l > abduct) { l = abduct; changed = 1; }
+	if (l < -adduct) { l = -adduct; changed = 1; }
+
+	if (changed)
+	{
+		m = sqrtf(fmaxf(0.0f, 1.0f - f * f - l * l));
+		dn = (dn >= 0.0f) ? m : -m;
+	}
+
+	if (dn < -flex)
+	{
+		float r = f * f + l * l;
+
+		dn = -flex;
+		m = sqrtf(1.0f - dn * dn);
+
+		if (r > 1e-6f)
+		{
+			r = m / sqrtf(r);
+			f *= r; l *= r;
+		}
+
+		changed = 1;
+	}
+
+	if (changed)
+	{
+		V3 nd = vadd(vadd(vmul(fwd, f), vmul(out, l)), vmul(down, dn));
+		V3 target = vadd(sP[a], vmul(vnorm(nd, d), len));
+
+		sP[b] = vadd(sP[b], vmul(vsub(target, sP[b]), 0.5f));
+	}
+}
+
+/* keep point p at least r from the segment s0-s1 (moves p only) */
+static void SolveCapsule(int p, int s0, int s1, float r)
+{
+	V3 ab = vsub(sP[s1], sP[s0]), ap = vsub(sP[p], sP[s0]), q, d;
+	float l2 = vdot(ab, ab), t, l;
+
+	if (l2 < 1e-4f)
+		return;
+
+	t = vdot(ap, ab) / l2;
+	t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+	q = vadd(sP[s0], vmul(ab, t));
+	d = vsub(sP[p], q);
+	l = vlen(d);
+
+	if (l < r && l > 1e-3f)
+		sP[p] = vadd(sP[p], vmul(d, RD_SELF_STRENGTH * (r - l) / l));
+}
+
+/* keep two points at least dmin apart */
+static void SolveSep(int a, int b, float dmin)
+{
+	V3 d = vsub(sP[b], sP[a]);
+	float l = vlen(d), k;
+
+	if (l >= dmin || l < 1e-3f)
+		return;
+
+	k = RD_SELF_STRENGTH * (dmin - l) / (l * (sInvMass[a] + sInvMass[b]));
+	sP[a] = vsub(sP[a], vmul(d, k * sInvMass[a]));
+	sP[b] = vadd(sP[b], vmul(d, k * sInvMass[b]));
+}
+
 static void SolveJoints(V3 fwd, V3 down, V3 latL)
 {
 	V3 hipAxisL = vnorm(vadd(vadd(down, vmul(fwd, 0.5f)), vmul(latL, 0.2f)), down);
@@ -605,6 +703,10 @@ static void SolveJoints(V3 fwd, V3 down, V3 latL)
 	/* hips: thigh stays within ~80 degrees of the (forward-tilted) down axis */
 	SolveCone(J_LHIP, J_LKNEE, hipAxisL, RD_HIP_COS);
 	SolveCone(J_RHIP, J_RKNEE, hipAxisR, RD_HIP_COS);
+	LimitLimb(J_LHIP, J_LKNEE, fwd, latL, down, RD_HIP_BACK, RD_HIP_ABDUCT, RD_HIP_ADDUCT, RD_HIP_FLEX);
+	LimitLimb(J_RHIP, J_RKNEE, fwd, vmul(latL, -1.0f), down, RD_HIP_BACK, RD_HIP_ABDUCT, RD_HIP_ADDUCT, RD_HIP_FLEX);
+	LimitLimb(J_LSHOULDER, J_LELBOW, fwd, latL, down, RD_SH_BACK, 1.0f, 0.9f, RD_SH_UP);
+	LimitLimb(J_RSHOULDER, J_RELBOW, fwd, vmul(latL, -1.0f), down, RD_SH_BACK, 1.0f, 0.9f, RD_SH_UP);
 
 	/* shoulders: upper arm within ~115 degrees of down-and-outward */
 	SolveCone(J_LSHOULDER, J_LELBOW, shAxisL, RD_SHOULDER_COS);
@@ -636,6 +738,20 @@ static void SolveJoints(V3 fwd, V3 down, V3 latL)
 	/* neck: head within ~55 degrees of the spine's upward line */
 	axis = vnorm(vsub(sP[J_NECK], sP[J_JOINT_1]), vmul(down, -1.0f));
 	SolveCone(J_NECK, J_HEAD, axis, RD_NECK_COS);
+
+	/* soft self collision: legs apart, limbs out of the trunk capsule */
+	SolveSep(J_LKNEE, J_RKNEE, RD_LEG_SEP);
+	SolveSep(J_LFOOT, J_RFOOT, RD_LEG_SEP);
+	SolveSep(J_LKNEE, J_RFOOT, RD_LEG_SEP);
+	SolveSep(J_RKNEE, J_LFOOT, RD_LEG_SEP);
+	SolveCapsule(J_LKNEE, J_ROOT, J_NECK, RD_LEG_TRUNK);
+	SolveCapsule(J_RKNEE, J_ROOT, J_NECK, RD_LEG_TRUNK);
+	SolveCapsule(J_LFOOT, J_ROOT, J_NECK, RD_LEG_TRUNK);
+	SolveCapsule(J_RFOOT, J_ROOT, J_NECK, RD_LEG_TRUNK);
+	SolveCapsule(J_LELBOW, J_ROOT, J_NECK, RD_ARM_TRUNK);
+	SolveCapsule(J_RELBOW, J_ROOT, J_NECK, RD_ARM_TRUNK);
+	SolveCapsule(J_LHAND, J_ROOT, J_NECK, RD_ARM_TRUNK);
+	SolveCapsule(J_RHAND, J_ROOT, J_NECK, RD_ARM_TRUNK);
 }
 
 /* ---- surface types: friction / bounce multipliers by the surface under a joint ----
@@ -1983,6 +2099,14 @@ void ragdoll_set_state(RagdollState want)
 	switch (want)
 	{
 	case RAGDOLL_FULL:
+		if (sState == RD_IDLE && !sSetDebugManual && sCause != NULL &&
+		    (strcmp(sCause, "toggle-key") == 0 || strcmp(sCause, "toggle-pad") == 0 || strcmp(sCause, "push") == 0 ||
+		     strcmp(sCause, "push-key") == 0 || strcmp(sCause, "companion") == 0 || strcmp(sCause, "menu-launch") == 0))
+		{
+			sCause = NULL;	/* manual triggers only work with the debug row on */
+			break;
+		}
+
 		if (sState == RD_IDLE && sSetEnabled && PlayerOnFoot())
 		{
 			sPed = NULL;
@@ -2045,6 +2169,9 @@ static V3 PedFwd(LPPEDESTRIAN ped)
 /* queue a test push: a velocity change in world units / tick, optional spin */
 static void QueuePush(V3 v, float spin)
 {
+	if (sState == RD_IDLE && !sSetDebugManual)
+		return;	/* pushes only start (or apply to) a ragdoll with the debug row on */
+
 	sPendPush = vadd(sPendPush, v);
 	sPendSpin += spin;
 	sPendOn = 1;
@@ -2298,6 +2425,96 @@ static void GetUp(LPPEDESTRIAN ped)
 }
 
 /* per-tick on the player ped: toggle key, freeze its own movement */
+/* ---- airborne: jump and falls ----
+ * The stock ped is snapped to the ground every tick (AnimatePed: vy = -130 - MapHeight), so a
+ * step off a roof is an instant teleport down. After that snap, PED_MOVE lets this module hold
+ * the ped above the ground instead: height H above the current ground (units, up positive) with
+ * its own vertical speed and gravity. Jump = L1 / Left Shift (free on foot). A ground drop of
+ * more than RD_FALL_STEP in one tick (curbs and stairs are far smaller) starts a fall; landing
+ * after RD_FALL_DIST units of peak height above the landing ground ragdolls the player. */
+#define RD_FALL_STEP		60	/* ground drop in one tick that counts as stepping off a ledge */
+#define RD_FALL_DIST		250.0f	/* peak height above the landing ground that ragdolls (~2.5 m) */
+#define RD_JUMP_BASE		100.0f	/* jump apex height at 100% (~1 m) */
+
+static int sAir, sAirGPrev, sAirFrame = -1000, sJumpPrev, sAirSpeed, sFallPending;
+static float sAirH, sAirV, sAirPeak, sFallV;
+
+static void AirTick(LPPEDESTRIAN ped)
+{
+	int g = ped->position.vy;
+	int pid = (player[0].padid >= 0 && player[0].padid < 2) ? (int)player[0].padid : 0;
+	int jumpDown = (Pads[pid].mapped & MPAD_L1) != 0;
+	float grav = RD_GRAVITY * (float)sSetGravityPct / 100.0f;
+
+	if (FrameCnt - sAirFrame > 2)
+	{
+		sAir = 0;
+		sAirGPrev = g;
+		sJumpPrev = jumpDown;
+	}
+
+	sAirFrame = FrameCnt;
+
+	if (!sSetJump && !sSetFall)
+	{
+		sAir = 0;
+		sAirGPrev = g;
+		sJumpPrev = jumpDown;
+		return;
+	}
+
+	if (!sAir)
+	{
+		int drop = g - sAirGPrev;
+
+		if (sSetFall && drop > RD_FALL_STEP && drop < 4000)
+		{
+			sAir = 1; sAirH = (float)drop; sAirV = 0.0f; sAirPeak = sAirH; sAirSpeed = ped->speed;
+			jer_log("ragdoll: fall start, ground dropped %d\n", drop);
+		}
+		else if (sSetJump && jumpDown && !sJumpPrev)
+		{
+			sAir = 1; sAirH = 0.5f;
+			sAirV = sqrtf(2.0f * grav * RD_JUMP_BASE * (float)sSetJumpPct / 100.0f);
+			sAirPeak = 0.0f; sAirSpeed = ped->speed;
+		}
+	}
+	else
+	{
+		sAirH += (float)(g - sAirGPrev);	/* ground moved under the ped: height above it follows */
+		sAirV -= grav;
+		sAirH += sAirV;
+
+		if (sAirH > sAirPeak)
+			sAirPeak = sAirH;
+
+		if (sAirH <= 0.0f)
+		{
+			float landV = -sAirV;
+
+			sAir = 0;
+			jer_log("ragdoll: landed, peak %d above the ground, landing speed %d\n", (int)sAirPeak, (int)landV);
+
+			if (sSetFall && sAirPeak >= RD_FALL_DIST && sState == RD_IDLE)
+			{
+				sFallV = landV;
+				sFallPending = 1;
+				sCause = "fall";
+				ragdoll_set_state(RAGDOLL_FULL);
+			}
+		}
+	}
+
+	sAirGPrev = g;
+	sJumpPrev = jumpDown;
+
+	if (sAir)
+	{
+		ped->position.vy = g - (int)sAirH;
+		ped->speed = sAirSpeed;	/* momentum is kept in the air */
+	}
+}
+
 static int RagdollOnPedMove(void* userdata, void* args)
 {
 	JER_ARGS_PED_MOVE* a = (JER_ARGS_PED_MOVE*)args;
@@ -2352,6 +2569,11 @@ static int RagdollOnPedMove(void* userdata, void* args)
 	}
 
 	PollPushKeys(ped);
+
+	if (sState == RD_IDLE && PlayerOnFoot())
+		AirTick(ped);
+	else
+		sAir = 0;
 
 	/* thrown out of a moving car (handling.c): ragdoll with the car's velocity, a kick
 	 * away from the car and a little lift */
@@ -3036,6 +3258,15 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 			sHitPending = 0;
 		}
 
+		/* a fall: carry the landing speed (y is down) */
+		if (sFallPending)
+		{
+			for (i = 0; i < RD_NJ; i++)
+				sQ[i].y -= sFallV;
+
+			sFallPending = 0;
+		}
+
 		/* thrown out of a car: replace the whole seed (seat position, tucked pose, car velocity) */
 		if (sBailPending)
 		{
@@ -3075,8 +3306,8 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 
 #define RD_CFG_MOD "pedhacks"
 
-enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL, RM_WORLD, RM_ROUGH, RM_COUNT };
-static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL, RM_WORLD, RM_ROUGH };
+enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL, RM_WORLD, RM_ROUGH, RM_FALL, RM_JUMP, RM_JUMPH, RM_DEBUGMAN, RM_COUNT };
+static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL, RM_WORLD, RM_ROUGH, RM_FALL, RM_JUMP, RM_JUMPH, RM_DEBUGMAN };
 
 static int RmStep(int value, int dir, int step, int lo, int hi)
 {
@@ -3103,6 +3334,10 @@ static void RmSave(void)
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_coast", sSetCoast);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_mesh_hull", sSetMeshHull);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_world", sSetWorld);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_fall", sSetFall);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_jump", sSetJump);
+	jer_config_set_int(RD_CFG_MOD, "ragdoll_jump_pct", sSetJumpPct);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_debug_manual", sSetDebugManual);
 	jer_config_set_int(RD_CFG_MOD, "ragdoll_roughness_pct", sSetRough);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_blood", sSetBlood);
 	jer_config_set_int(RD_CFG_MOD, "ragdoll_blood_pct", sSetBloodPct);
@@ -3136,6 +3371,10 @@ static void RmLabel(void* ud, char* out, int max)
 	case RM_BLOODAMT:	snprintf(out, (size_t)max, "Blood amount: %d%%", sSetBloodPct); break;
 	case RM_BAIL:	snprintf(out, (size_t)max, "Bail out at speed: %s", sSetBail ? "On" : "Off"); break;
 	case RM_ROUGH:	snprintf(out, (size_t)max, "Surface roughness: %d%%", sSetRough); break;
+	case RM_FALL:	snprintf(out, (size_t)max, "Fall ragdoll: %s", sSetFall ? "On" : "Off"); break;
+	case RM_JUMP:	snprintf(out, (size_t)max, "Jump (L1 / L-Shift): %s", sSetJump ? "On" : "Off"); break;
+	case RM_JUMPH:	snprintf(out, (size_t)max, "Jump height: %d%%", sSetJumpPct); break;
+	case RM_DEBUGMAN:	snprintf(out, (size_t)max, "Debug manual trigger: %s", sSetDebugManual ? "On" : "Off"); break;
 	case RM_WORLD:	snprintf(out, (size_t)max, "World collision: %s", sSetWorld ? "On" : "Off"); break;
 	case RM_MESHHULL:	snprintf(out, (size_t)max, "Car hull from mesh: %s", sSetMeshHull ? "On" : "Off"); break;
 	case RM_COAST:	snprintf(out, (size_t)max, "Abandoned car coasts: %s", sSetCoast ? "On" : "Off"); break;
@@ -3173,6 +3412,10 @@ static int RmActivate(void* ud, int dir)
 	case RM_BLOODAMT:	sSetBloodPct = RmStep(sSetBloodPct, dir ? dir : 1, 25, 25, 200); break;
 	case RM_BAIL:	sSetBail = !sSetBail; gJerBailOutAtSpeed = sSetBail && sSetEnabled; break;
 	case RM_ROUGH:	sSetRough = RmStep(sSetRough, dir ? dir : 1, 10, 0, 200); break;
+	case RM_FALL:	sSetFall = !sSetFall; break;
+	case RM_JUMP:	sSetJump = !sSetJump; break;
+	case RM_JUMPH:	sSetJumpPct = RmStep(sSetJumpPct, dir ? dir : 1, 10, 50, 200); break;
+	case RM_DEBUGMAN:	sSetDebugManual = !sSetDebugManual; break;
 	case RM_WORLD:	sSetWorld = !sSetWorld; break;
 	case RM_MESHHULL:	sSetMeshHull = !sSetMeshHull; break;
 	case RM_COAST:	sSetCoast = !sSetCoast; gJerBailCoast = sSetCoast; break;
@@ -3199,6 +3442,10 @@ static const JER_PAUSE_MENU kRmPhys = { "Physics", kRmPhysItems, (int)(sizeof(kR
 static const JER_PAUSE_MENU_ITEM kRmCarItems[] =
 {
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_CARHIT], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_FALL], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_JUMP], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_JUMPH], NULL, 1 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_DEBUGMAN], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_FORCE], NULL, 1 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_GETUP], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_BAIL], NULL, 0 },
@@ -3264,6 +3511,10 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sSetCoast = jer_config_get_bool(RD_CFG_MOD, "ragdoll_coast", 1);
 	sSetMeshHull = jer_config_get_bool(RD_CFG_MOD, "ragdoll_mesh_hull", 1);
 	sSetWorld = jer_config_get_bool(RD_CFG_MOD, "ragdoll_world", 1);
+	sSetFall = jer_config_get_bool(RD_CFG_MOD, "ragdoll_fall", 1);
+	sSetJump = jer_config_get_bool(RD_CFG_MOD, "ragdoll_jump", 1);
+	sSetJumpPct = jer_config_get_int(RD_CFG_MOD, "ragdoll_jump_pct", 100);
+	sSetDebugManual = jer_config_get_bool(RD_CFG_MOD, "ragdoll_debug_manual", 0);
 	sSetRough = jer_config_get_int(RD_CFG_MOD, "ragdoll_roughness_pct", 100);
 	gJerBailCoast = sSetCoast;
 	sSetBlood = jer_config_get_bool(RD_CFG_MOD, "ragdoll_blood", 0);
