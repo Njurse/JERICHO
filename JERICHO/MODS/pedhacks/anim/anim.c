@@ -772,7 +772,9 @@ static int AnimOnPedPose(void* userdata, void* args)
 
 	(void)userdata;
 
-	if (sPlaying < 0 || ped == NULL || !a->isTanner || !IsPlayerPed(ped))
+	/* every skeleton drawn through SetupTannerSkeleton (Tanner, Jericho, JMPPED characters) has the same
+	 * 23 bones and rotation layout, so clips play on all of them; a bone without rotation data is skipped below */
+	if (sPlaying < 0 || ped == NULL || !IsPlayerPed(ped))
 		return JER_RESULT_CONTINUE;
 
 	if (ragdoll_get_state() != RAGDOLL_NONE)

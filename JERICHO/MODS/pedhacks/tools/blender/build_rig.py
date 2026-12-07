@@ -4,7 +4,7 @@
 
 --out    default ../../anims/_rig
 --models default ../../../bake/tools/ped/out/source/havana/source_models  (tanner/ + jericho/ model.obj)
-Writes ped_rig.fbx, ped_rig.blend, ped_rig_tanner_mesh.fbx, ped_rig_jericho_mesh.fbx.
+Writes ped_rig.fbx/.blend (bare), ped_rig_tanner.fbx/.blend and ped_rig_jericho.fbx/.blend (rig + that character's mesh).
 """
 import os
 import sys
@@ -40,26 +40,25 @@ def fbx(path, objs):
 def main():
     out, models = _args()
     os.makedirs(out, exist_ok=True)
+    # bare armature
     bpy.ops.wm.read_factory_settings(use_empty=True)
     rig = J.build_armature()
     fbx(os.path.join(out, "ped_rig.fbx"), [rig])
-    meshes = {}
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "ped_rig.blend"))
+    # one rig per character: the same 23 bones (identical names, order, hierarchy, rest orientation
+    # and bind offsets - the engine has ONE motion-block skeleton), skinned with that character's mesh
     for variant in ("tanner", "jericho"):
         p = os.path.join(models, variant, "model.obj")
         if not os.path.isfile(p):
-            print("no", p, "- skipping the", variant, "mesh")
+            print("no", p, "- skipping the", variant, "rig")
             continue
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        rig = J.build_armature()
+        rig.name = rig.data.name = "JERICHO_Ped_" + variant
         m = J.add_mesh(rig, p, variant, variant.capitalize() + "_mesh")
-        meshes[variant] = m
-        m.hide_viewport = False
-    for variant, m in meshes.items():
-        for o, mm in meshes.items():
-            mm.hide_set(o != variant)
-        fbx(os.path.join(out, "ped_rig_%s_mesh.fbx" % variant), [rig, m])
-    for mm in meshes.values():
-        mm.hide_set(False)
-    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "ped_rig.blend"))
-    print("wrote", os.path.join(out, "ped_rig.blend"))
+        fbx(os.path.join(out, "ped_rig_%s.fbx" % variant), [rig, m])
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "ped_rig_%s.blend" % variant))
+        print("wrote", os.path.join(out, "ped_rig_%s.blend" % variant))
 
 
 if __name__ == "__main__":

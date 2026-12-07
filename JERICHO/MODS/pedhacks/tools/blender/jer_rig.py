@@ -208,6 +208,13 @@ def build_armature(name="JERICHO_Ped"):
                 d = Vector((0, 0, 1))
             eb.tail = bpos(i) + d * 8 * SCALE
         ebs.append(eb)
+
+    # Same local-axis convention on every bone (so rotation values read alike on all of them and on
+    # both rigs): +Y along the bone, +Z up for bones that run sideways/forward, +Z forward for
+    # bones that run up or down (spine, legs, neck, head). Left/right bones therefore mirror.
+    for eb in ebs:
+        d = (eb.tail - eb.head).normalized()
+        eb.align_roll(Vector((0, -1, 0)) if abs(d.z) > 0.7 else Vector((0, 0, 1)))
     for i in range(1, 23):
         ebs[i].parent = ebs[ROUTE[i]]
         ebs[i].use_connect = False

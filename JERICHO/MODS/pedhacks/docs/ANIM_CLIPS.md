@@ -73,11 +73,22 @@ from other machines, and are trivially scriptable. Latency ~170 ms (polled every
 
 ## 5. Blender (5.0 tested) - rig, animate, export
 
-Files in `anims/_rig/`: `ped_rig.fbx` (armature only), `ped_rig_tanner_mesh.fbx`, `ped_rig_jericho_mesh.fbx`
-(armature + mesh, skinned rigidly: each part has weight 1 on the bone that turns it), `ped_rig.blend`
-(rig + both meshes). Rebuild with:
-`"C:\Program Files\Blender Foundation\Blender 5.0\blender.exe" -b -P tools/blender/build_rig.py`.
-The rig is 1 unit = 1 m at 1/160 scale (about 1.8 m tall; the bake tools' OBJ copy uses 1/1024). Meshes are untextured.
+Files in `anims/_rig/`: `ped_rig.fbx/.blend` (armature only), `ped_rig_tanner.fbx/.blend` and
+`ped_rig_jericho.fbx/.blend` (armature + that character's mesh, rigid skin: each part has weight 1 on the bone
+that turns it). Rebuild: `"C:\Program Files\Blender Foundation\Blender 5.0\blender.exe" -b -P tools/blender/build_rig.py`.
+Rig scale 1 unit = 1 m at 1/160 (about 1.8 m tall). Meshes are untextured.
+
+**Round 25 changes / which rig for which character**
+* There is ONE skeleton: the 23-bone motion-block hierarchy and bind offsets are shared by Tanner, Jericho and every
+  JMPPED character (Tanner D3 included). Only the mesh-part-to-bone binding differs (Jericho has no neck part and a long
+  torso). So both rigs have identical bones, order, parents, heads and rest orientation, and **one clip plays on all of them**;
+  use the Tanner rig for Tanner-like characters and the Jericho rig for Jericho / Tanner D3 / Driv3r-style ones (it only
+  changes the mesh you see while animating). Clips hold rotations only (root Y is the one position that matters).
+* Bones now share one local-axis convention (+Y along the bone, +Z up for sideways/forward bones, +Z forward for vertical
+  ones; left and right mirror), so rotation values read alike on hands, arms and legs. Rotation values did not change.
+* The clip player no longer skips non-Tanner models (it was gated on `isTanner`, so clips never played on Jericho/JMPPED).
+* Checks: `blender -b -P tools/blender/rig_alignment.py` (mesh part vs bone, flipped-part detection) and
+  `-P tools/blender/test_parity.py` (both rigs identical, posed joints equal the engine FK, exported rotations equal across rigs).
 
 Steps:
 1. Open `anims/_rig/ped_rig.blend` (or import an FBX). Scripting tab -> Open `tools/blender/jer_rig.py` -> Run Script.
