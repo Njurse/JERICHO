@@ -38,7 +38,8 @@
 #include "pad.h"
 #include "cars.h"
 #include "dr2math.h"
-#include "dr2roads.h"	/* MapHeight */
+#include "dr2roads.h"	/* MapHeight, sdGetCell */
+#include "objcoll.h"	/* CellScanBoxes */
 #include "pedest.h"
 #include "camera.h"
 #include "handling.h"
@@ -345,6 +346,7 @@ static int sSetBouncePct = 30;		/* restitution, percent (RD_BOUNCE) */
 static int sSetTone = 1;
 static int sSetCars = 1;
 static int sSetSounds = 1;
+static int sSetWorld = 1;	/* walls / scenery collision */
 static int sSetMeshHull = 1;	/* car hull from the car mesh instead of the box */
 static int sSetCoast = 1;	/* the car you bailed out of keeps rolling */
 static int sSetOverlay = 0;	/* debug: draw the player ped's bones */
@@ -633,6 +635,179 @@ static void SolveJoints(V3 fwd, V3 down, V3 latL)
 	/* neck: head within ~55 degrees of the spine's upward line */
 	axis = vnorm(vsub(sP[J_NECK], sP[J_JOINT_1]), vmul(down, -1.0f));
 	SolveCone(J_NECK, J_HEAD, axis, RD_NECK_COS);
+}
+
+/* ---- surface types: friction / bounce multipliers by the surface under a joint ----
+ * sdGetCell()->surface (the engine's SurfaceType, also used for tyre grip and footsteps). */
+#define RD_SURF_CONCRETE_FRIC	1.0f	/* road / pavement tiles */
+#define RD_SURF_CONCRETE_BOUNCE	1.0f
+#define RD_SURF_ALLEY_FRIC	1.3f	/* gravel / rough alley ground */
+#define RD_SURF_ALLEY_BOUNCE	0.8f
+#define RD_SURF_GRASS_FRIC	1.5f
+#define RD_SURF_GRASS_BOUNCE	0.6f
+#define RD_SURF_SAND_FRIC	1.8f
+#define RD_SURF_SAND_BOUNCE	0.4f
+#define RD_SURF_WATER_FRIC	3.0f	/* drag only, no splash */
+#define RD_SURF_WATER_BOUNCE	0.2f
+#define RD_SURF_DEEP_FRIC	3.5f
+#define RD_SURF_DEEP_BOUNCE	0.1f
+
+static int sSurfLoggedFor = -1;
+
+static void SurfaceAt(const V3* p, float* fric, float* bounce, int* id)
+{
+	VECTOR v;
+	sdPlane* pl;
+	int sf = 0;
+
+	v.vx = (int)p->x; v.vy = 0; v.vz = (int)p->z; v.pad = 0;
+	pl = sdGetCell(&v);
+
+	if (pl != NULL)
+		sf = pl->surface;
+
+	*id = sf;
+	*fric = RD_SURF_CONCRETE_FRIC;
+	*bounce = RD_SURF_CONCRETE_BOUNCE;
+
+	switch (sf)
+	{
+	case SURF_GRASS:	*fric = RD_SURF_GRASS_FRIC; *bounce = RD_SURF_GRASS_BOUNCE; break;
+	case SURF_ALLEY:	*fric = RD_SURF_ALLEY_FRIC; *bounce = RD_SURF_ALLEY_BOUNCE; break;
+	case SURF_SAND:		*fric = RD_SURF_SAND_FRIC; *bounce = RD_SURF_SAND_BOUNCE; break;
+	case SURF_WATER:	*fric = RD_SURF_WATER_FRIC; *bounce = RD_SURF_WATER_BOUNCE; break;
+	case SURF_DEEPWATER:	*fric = RD_SURF_DEEP_FRIC; *bounce = RD_SURF_DEEP_BOUNCE; break;
+	default: break;
+	}
+}
+
+/* ---- world collision: scenery boxes from the engine's cell objects (CellScanBoxes) ----
+ * Boxes are 2D (x/z, rotated); a joint is kept out of every box that stands within reach of
+ * its height above the ground, and a fast joint's path prev -> now is swept against the
+ * box (slab test) so a bail-out cannot tunnel through a wall. */
+#define RD_WALL_RANGE	450
+#define RD_WALL_MAX	48
+#define RD_WALL_HEIGHT	260.0f	/* only joints lower than this above the ground see scenery */
+#define RD_WALL_BOUNCE	0.25f
+#define RD_WALL_KEEP	0.8f	/* tangential speed kept after a wall hit */
+
+static int sWall[RD_WALL_MAX * 6];
+static int sWallN;
+static int sWallLoggedFor = -1;
+
+static void ScanWalls(V3 centre)
+{
+	VECTOR c;
+
+	sWallN = 0;
+
+	if (!sSetWorld)
+		return;
+
+	c.vx = (int)centre.x; c.vy = 0; c.vz = (int)centre.z; c.pad = 0;
+	sWallN = CellScanBoxes(&c, RD_WALL_RANGE, sWall, RD_WALL_MAX);
+}
+
+/* returns 1 and the horizontal outward normal when the joint was moved */
+static int WallPush(V3* p, V3 prev, float r, V3* nrm, int* boxOut)
+{
+	int k, hit = 0;
+
+	for (k = 0; k < sWallN; k++)
+	{
+		const int* w = &sWall[k * 6];
+		float t = (float)w[4] * 6.2831853f / 4096.0f;
+		float cs = cosf(t), sn = sinf(t);
+		float ax = cs, ay = -sn;	/* local x axis in (x, z) */
+		float bx = sn, by = cs;		/* local z axis */
+		float hx = (float)w[2] + r, hz = (float)w[3] + r;
+		float lx = (p->x - (float)w[0]) * ax + (p->z - (float)w[1]) * ay;
+		float lz = (p->x - (float)w[0]) * bx + (p->z - (float)w[1]) * by;
+		float px = (prev.x - (float)w[0]) * ax + (prev.z - (float)w[1]) * ay;
+		float pz = (prev.x - (float)w[0]) * bx + (prev.z - (float)w[1]) * by;
+		float n_lx = 0.0f, n_lz = 0.0f, tEnter = -1.0f;
+		int moved = 0;
+
+		/* sweep: slab test of prev -> now against the inflated box */
+		if (fabsf(px) >= hx || fabsf(pz) >= hz)
+		{
+			float dx = lx - px, dz = lz - pz;
+			float t0 = 0.0f, t1 = 1.0f;
+			float axisN[2] = { 0.0f, 0.0f };
+			int ok = 1, a;
+
+			for (a = 0; a < 2 && ok; a++)
+			{
+				float o = a ? pz : px, d = a ? dz : dx, h = a ? hz : hx;
+
+				if (fabsf(d) < 1e-5f)
+				{
+					if (fabsf(o) >= h)
+						ok = 0;
+				}
+				else
+				{
+					float ta = (-h - o) / d, tb = (h - o) / d, tn = ta, nsg = -1.0f;
+
+					if (ta > tb) { float tmp = ta; ta = tb; tb = tmp; nsg = 1.0f; tn = ta; }
+					if (ta > t0)
+					{
+						t0 = ta;
+						axisN[0] = a ? 0.0f : nsg * (d > 0 ? -1.0f : 1.0f) * -1.0f;
+						axisN[1] = a ? nsg * (d > 0 ? -1.0f : 1.0f) * -1.0f : 0.0f;
+					}
+					if (tb < t1) t1 = tb;
+					(void)tn;
+					if (t0 > t1) ok = 0;
+				}
+			}
+
+			if (ok && t0 > 0.0f && t0 <= 1.0f && (axisN[0] != 0.0f || axisN[1] != 0.0f))
+			{
+				/* entry point; step back out along the entry face normal (toward prev) */
+				float ex = px + dx * t0, ez = pz + dz * t0;
+
+				n_lx = (px >= 0.0f ? 1.0f : -1.0f) * (axisN[0] != 0.0f ? 1.0f : 0.0f);
+				n_lz = (pz >= 0.0f ? 1.0f : -1.0f) * (axisN[1] != 0.0f ? 1.0f : 0.0f);
+				lx = ex + n_lx * 0.5f;
+				lz = ez + n_lz * 0.5f;
+				tEnter = t0;
+				moved = 1;
+			}
+		}
+
+		if (!moved && fabsf(lx) < hx && fabsf(lz) < hz)
+		{
+			float penx = hx - fabsf(lx), penz = hz - fabsf(lz);
+
+			if (penx < penz)
+			{
+				n_lx = lx >= 0.0f ? 1.0f : -1.0f;
+				lx = n_lx * hx;
+			}
+			else
+			{
+				n_lz = lz >= 0.0f ? 1.0f : -1.0f;
+				lz = n_lz * hz;
+			}
+
+			moved = 1;
+		}
+
+		if (moved)
+		{
+			float nx = n_lx * ax + n_lz * bx, nz = n_lx * ay + n_lz * by;
+
+			p->x = (float)w[0] + lx * ax + lz * bx;
+			p->z = (float)w[1] + lx * ay + lz * by;
+			*nrm = v3(nx, 0.0f, nz);
+			*boxOut = k;
+			hit = 1;
+			(void)tEnter;
+		}
+	}
+
+	return hit;
 }
 
 static float GroundY(const V3* p)
@@ -1164,6 +1339,8 @@ static void Step(void)
 	int fresh[RD_NJ];
 	V3 hitN[RD_NJ];
 	int hitBox[RD_NJ];
+	int wallBox[RD_NJ];
+	V3 wallN[RD_NJ];
 	V3 hitV[RD_NJ];
 	int hitSet[RD_NJ];
 
@@ -1190,6 +1367,7 @@ static void Step(void)
 		impact[i] = sP[i].y - sQ[i].y;	/* downward speed this tick */
 		velPre[i] = vsub(sP[i], sQ[i]);
 		hitBox[i] = -1;
+		wallBox[i] = -1;
 		hitSet[i] = 0;
 		fresh[i] = 0;
 	}
@@ -1217,6 +1395,7 @@ static void Step(void)
 	}
 
 	GatherCars();
+	ScanWalls(sP[J_ROOT]);
 
 	tone = sSetTone ? 1.0f - (float)sToneAge / (float)RD_TONE_TICKS : 0.0f;
 
@@ -1279,6 +1458,57 @@ static void Step(void)
 					hitN[i] = n;
 				}
 			}
+		}
+
+		/* scenery: keep joints out of walls, sweep fast ones */
+		if (sWallN > 0)
+		{
+			for (i = 0; i < RD_NJ; i++)
+			{
+				V3 wn;
+				int wb;
+
+				if (ground[i] - sP[i].y > RD_WALL_HEIGHT && ground[i] - sQ[i].y > RD_WALL_HEIGHT)
+					continue;
+
+				if (WallPush(&sP[i], sQ[i], RD_LIMB_THICKNESS, &wn, &wb))
+				{
+					wallBox[i] = wb;
+					wallN[i] = wn;
+				}
+			}
+		}
+	}
+
+	/* walls: reflect the part of the velocity going into the wall, rub the rest */
+	for (i = 0; i < RD_NJ; i++)
+	{
+		V3 v, n;
+		float vn;
+
+		if (wallBox[i] < 0)
+			continue;
+
+		n = wallN[i];
+		v = vsub(sP[i], sQ[i]);
+		vn = vdot(v, n);
+
+		if (wallBox[i] >= 0 && sWallLoggedFor != sDownFrame)
+		{
+			const int* w = &sWall[wallBox[i] * 6];
+
+			sWallLoggedFor = sDownFrame;
+			jer_log("ragdoll: first wall hit: joint=%d box=(%d,%d half %d,%d theta=%d flags=%d) into-wall speed=%d (cell objects, model id not exposed by CellScanBoxes)\n",
+				i, w[0], w[1], w[2], w[3], w[4], w[5], (int)(-vn));
+		}
+
+		if (vn < 0.0f)
+		{
+			v = vsub(v, vmul(n, vn));
+			v = vmul(v, RD_WALL_KEEP);
+			if (-vn > RD_BOUNCE_MIN)
+				v = vadd(v, vmul(n, -vn * RD_WALL_BOUNCE));
+			sQ[i] = vsub(sP[i], v);
 		}
 	}
 
@@ -1408,8 +1638,19 @@ static void Step(void)
 	 * any vertical velocity left over from the projection (no bounce) */
 	for (i = 0; i < RD_NJ; i++)
 	{
+		float sfFric, sfBounce;
+		int sfId;
+
 		if (!touching[i])
 			continue;
+
+		SurfaceAt(&sP[i], &sfFric, &sfBounce, &sfId);
+
+		if (sSurfLoggedFor != sDownFrame)
+		{
+			sSurfLoggedFor = sDownFrame;
+			jer_log("ragdoll: ground surface id=%d friction x%.2f bounce x%.2f\n", sfId, (double)sfFric, (double)sfBounce);
+		}
 
 		{
 			/* slow: strong grip; fast: a Coulomb-style slide that sheds a fixed amount per tick,
@@ -1419,8 +1660,8 @@ static void Step(void)
 
 			if (sp > 1e-4f)
 			{
-				float k = sp * RD_GROUND_FRICTION;
-				float k2 = sp - RD_SLIDE_DECEL * (FrameCnt < sBailGraceUntil ? 0.2f : 1.0f);
+				float k = sp * RD_GROUND_FRICTION / sfFric;
+				float k2 = sp - RD_SLIDE_DECEL * sfFric * (FrameCnt < sBailGraceUntil ? 0.2f : 1.0f);
 
 				k = (k2 > k) ? k2 : k;
 				sQ[i].x = sP[i].x - tx * (k / sp);
@@ -1428,7 +1669,7 @@ static void Step(void)
 			}
 		}
 		if (fresh[i] && impact[i] > RD_BOUNCE_MIN)
-			sQ[i].y = sP[i].y + ((float)sSetBouncePct / 100.0f) * impact[i];	/* leaves upwards at e * impact speed */
+			sQ[i].y = sP[i].y + ((float)sSetBouncePct / 100.0f) * sfBounce * impact[i];	/* leaves upwards at e * impact speed */
 		else
 			sQ[i].y = sP[i].y;
 	}
@@ -2709,8 +2950,8 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 
 #define RD_CFG_MOD "pedhacks"
 
-enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL, RM_COUNT };
-static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL };
+enum { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL, RM_WORLD, RM_COUNT };
+static int kRmIds[RM_COUNT] = { RM_ENABLED, RM_KEYS, RM_GRAVITY, RM_BOUNCE, RM_TONE, RM_CARS, RM_SOUNDS, RM_VOLUME, RM_TRAFFIC, RM_OVERLAY, RM_PUSH, RM_LAUNCH, RM_CARHIT, RM_GETUP, RM_FORCE, RM_BAIL, RM_BLOOD, RM_BLOODAMT, RM_COAST, RM_MESHHULL, RM_WORLD };
 
 static int RmStep(int value, int dir, int step, int lo, int hi)
 {
@@ -2736,6 +2977,7 @@ static void RmSave(void)
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_bail_out", sSetBail);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_coast", sSetCoast);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_mesh_hull", sSetMeshHull);
+	jer_config_set_bool(RD_CFG_MOD, "ragdoll_world", sSetWorld);
 	jer_config_set_bool(RD_CFG_MOD, "ragdoll_blood", sSetBlood);
 	jer_config_set_int(RD_CFG_MOD, "ragdoll_blood_pct", sSetBloodPct);
 }
@@ -2767,6 +3009,7 @@ static void RmLabel(void* ud, char* out, int max)
 	case RM_BLOOD:	snprintf(out, (size_t)max, "Blood effects: %s", sSetBlood ? "On" : "Off"); break;
 	case RM_BLOODAMT:	snprintf(out, (size_t)max, "Blood amount: %d%%", sSetBloodPct); break;
 	case RM_BAIL:	snprintf(out, (size_t)max, "Bail out at speed: %s", sSetBail ? "On" : "Off"); break;
+	case RM_WORLD:	snprintf(out, (size_t)max, "World collision: %s", sSetWorld ? "On" : "Off"); break;
 	case RM_MESHHULL:	snprintf(out, (size_t)max, "Car hull from mesh: %s", sSetMeshHull ? "On" : "Off"); break;
 	case RM_COAST:	snprintf(out, (size_t)max, "Abandoned car coasts: %s", sSetCoast ? "On" : "Off"); break;
 	case RM_GETUP:	snprintf(out, (size_t)max, "Auto get up after hit: %s", sSetAutoGetUp ? "On" : "Off"); break;
@@ -2802,6 +3045,7 @@ static int RmActivate(void* ud, int dir)
 	case RM_BLOOD:	sSetBlood = !sSetBlood; break;
 	case RM_BLOODAMT:	sSetBloodPct = RmStep(sSetBloodPct, dir ? dir : 1, 25, 25, 200); break;
 	case RM_BAIL:	sSetBail = !sSetBail; gJerBailOutAtSpeed = sSetBail && sSetEnabled; break;
+	case RM_WORLD:	sSetWorld = !sSetWorld; break;
 	case RM_MESHHULL:	sSetMeshHull = !sSetMeshHull; break;
 	case RM_COAST:	sSetCoast = !sSetCoast; gJerBailCoast = sSetCoast; break;
 	case RM_TRAFFIC:	sSetTrafficIgnore = !sSetTrafficIgnore; jer_civ_ignore_ped(sSetTrafficIgnore); break;
@@ -2831,6 +3075,7 @@ static const JER_PAUSE_MENU_ITEM kRmCarItems[] =
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_BAIL], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_COAST], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_MESHHULL], NULL, 0 },
+	{ NULL, RmLabel, RmActivate, &kRmIds[RM_WORLD], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_TRAFFIC], NULL, 0 },
 	{ NULL, RmLabel, RmActivate, &kRmIds[RM_CARS], NULL, 0 },
 };
@@ -2889,6 +3134,7 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sSetBail = jer_config_get_bool(RD_CFG_MOD, "ragdoll_bail_out", 0);
 	sSetCoast = jer_config_get_bool(RD_CFG_MOD, "ragdoll_coast", 1);
 	sSetMeshHull = jer_config_get_bool(RD_CFG_MOD, "ragdoll_mesh_hull", 1);
+	sSetWorld = jer_config_get_bool(RD_CFG_MOD, "ragdoll_world", 1);
 	gJerBailCoast = sSetCoast;
 	sSetBlood = jer_config_get_bool(RD_CFG_MOD, "ragdoll_blood", 0);
 	sSetBloodPct = jer_config_get_int(RD_CFG_MOD, "ragdoll_blood_pct", 100);
