@@ -6,7 +6,7 @@
  */
 
 #include "alleycat_menu_priv.h"
-#include "alleycat_behavior.h"
+#include "behavior/alleycat_behavior.h"
 
 #include "jer_config.h"
 #include "jer_net.h"	/* jer_net_is_active: the target row only exists in a session */

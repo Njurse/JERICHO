@@ -8,7 +8,7 @@
  */
 
 #include "alleycat_internal.h"
-#include "alleycat_behavior.h"
+#include "behavior/alleycat_behavior.h"
 
 #include "pad.h"	/* CAR_PAD_* , for the pad probe */
 

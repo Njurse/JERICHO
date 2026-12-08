@@ -15,7 +15,7 @@
 
 #include "alleycat_internal.h"
 #include "alleycat_behavior_priv.h"
-#include "alleycat_drive.h"
+#include "drive/alleycat_drive.h"
 
 #include <math.h>
 

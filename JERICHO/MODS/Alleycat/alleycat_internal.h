@@ -7,50 +7,53 @@
  *
  * FILE MAP
  *
- *   module
- *     alleycat.c             entry: registers the module, the hooks, the shared state
- *     alleycat_config.c      the tunables (read from / written to Alleycat.ini)
- *     alleycat_log.c         the state line and the steer/drive traces
- *     alleycat_hud.c         the top-left HUD corner
- *     alleycat_immune.c      immunity (no damage, no wanted level)
- *     alleycat_viz.c         debug drawing: grid / path / road graph
+ *   root
+ *     alleycat.h                  public config keys and mode constants
+ *     alleycat_internal.h         shared live state + cross-subsystem declarations
  *
- *   the world and the planner (the first four are PURE: no engine, host-tested)
- *     alleycat_map.{h,c}     the occupancy grid, built from engine probes (world-anchored)
- *     alleycat_mapgrid.c     the pure grid queries + cost model + polyline geometry
- *     alleycat_star.{h,c}    A* over the grid, smoothed by line of sight
- *     alleycat_local.{h,c}   the local search ("get back to a road", bolt-holes)
- *     alleycat_road.{h,c}    the engine road graph (surfaces + ConnectIdx) as nodes/edges
- *     alleycat_dump.c        writes the road graph to a file
+ *   core/ (module entry, config, HUD, logging, immunity, debug viz)
+ *     core/alleycat.c             entry: registers the module, the hooks, the shared state
+ *     core/alleycat_config.c      the tunables (read from / written to Alleycat.ini)
+ *     core/alleycat_log.c         the state line and the steer/drive traces
+ *     core/alleycat_hud.c         the top-left HUD corner
+ *     core/alleycat_immune.c      immunity (no damage, no wanted level)
+ *     core/alleycat_rand.c        the run RNG
+ *     core/alleycat_viz.c         debug drawing: grid / path / road graph
  *
- *   the driver (alleycat_drive.h is what a behavior calls; alleycat_drive_priv.h
- *   is the seams between these)
- *     alleycat_plan.c        the window, the route, the corners ahead, the aim
- *     alleycat_speed.c       corner/braking model + the grip learner
- *     alleycat_feel.c        feelers and the traffic probe
- *     alleycat_pad.c         the pad: steering, throttle, brake, stuck recovery
- *     alleycat_traction.c    counter-steer and traction (what to do about a slide)
- *     alleycat_car.c         the player's car and what it is doing (speed, slip)
- *     alleycat_roadinfo.c    the road under the car: speed limit, traffic lights
- *     alleycat_rand.c        the run RNG
- *     alleycat_drive.c       the per-level reset
+ *   nav/ (the world and the planner; mapgrid / star / local are PURE, host-tested)
+ *     nav/alleycat_map.{h,c}      the occupancy grid, built from engine probes (world-anchored)
+ *     nav/alleycat_mapgrid.c      the pure grid queries + cost model + polyline geometry
+ *     nav/alleycat_star.{h,c}     A* over the grid, smoothed by line of sight
+ *     nav/alleycat_local.{h,c}    the local search ("get back to a road", bolt-holes)
+ *     nav/alleycat_road.{h,c}     the engine road graph (surfaces + ConnectIdx) as nodes/edges
+ *     nav/alleycat_roadinfo.c     the road under the car: speed limit, traffic lights
+ *     nav/alleycat_dump.c         writes the road graph to a file
  *
- *   the behaviors (alleycat_behavior.h; alleycat_behavior_priv.h is the seams)
- *     alleycat_behavior.c    the table: mode id -> name -> tick
- *     alleycat_goal.c        destinations, bolt-holes, arrival
- *     alleycat_wander.c      Joyride and Pursuit
- *     alleycat_evade.c       Evade
- *     alleycat_driveto.c     Drive to: a map destination, Traffic or Fast
- *     alleycat_lights.c      stopping for a red light (Evade and Drive to)
- *     alleycat_dest.c        the destination: bounds, road snap, arrival
- *     alleycat_mappick.c     the map cursor that picks it, and its blip
- *     alleycat_follow.{h,c}  who the AI chases in multiplayer; the police Evade keeps clear of
- *     alleycat_target.c      the target-player setting: who a player behavior is about
+ *   drive/ (alleycat_drive.h is what a behavior calls; alleycat_drive_priv.h is the seams)
+ *     drive/alleycat_plan.c       the window, the route, the corners ahead, the aim
+ *     drive/alleycat_speed.c      corner/braking model + the grip learner
+ *     drive/alleycat_feel.c       feelers and the traffic probe
+ *     drive/alleycat_pad.c        the pad: steering, throttle, brake, stuck recovery
+ *     drive/alleycat_traction.c   counter-steer and traction (what to do about a slide)
+ *     drive/alleycat_car.c        the player's car and what it is doing (speed, slip)
+ *     drive/alleycat_drive.c      the per-level reset
  *
- *   the settings page (alleycat_menu_priv.h)
- *     alleycat_menu.c        L2 opens it (if menu_shortcut is on); the keys that closed it stay off the car
- *     alleycat_menu_pages.c  what is on the pages, in what order
- *     alleycat_menu_rows.c   how a number / switch / choice row behaves
+ *   behavior/ (alleycat_behavior.h; alleycat_behavior_priv.h is the seams)
+ *     behavior/alleycat_behavior.c  the table: mode id -> name -> tick
+ *     behavior/alleycat_goal.c      destinations, bolt-holes, arrival
+ *     behavior/alleycat_wander.c    Joyride and Pursuit
+ *     behavior/alleycat_evade.c     Evade
+ *     behavior/alleycat_driveto.c   Drive to: a map destination, Traffic or Fast
+ *     behavior/alleycat_lights.c    stopping for a red light (Evade and Drive to)
+ *     behavior/alleycat_dest.c      the destination: bounds, road snap, arrival
+ *     behavior/alleycat_mappick.c   the map cursor that picks it, and its blip
+ *     behavior/alleycat_follow.{h,c} who the AI chases in multiplayer; the police Evade keeps clear of
+ *     behavior/alleycat_target.c    the target-player setting: who a player behavior is about
+ *
+ *   menu/ (alleycat_menu_priv.h)
+ *     menu/alleycat_menu.c        L2 opens it (if menu_shortcut is on); the keys that closed it stay off the car
+ *     menu/alleycat_menu_pages.c  what is on the pages, in what order
+ *     menu/alleycat_menu_rows.c   how a number / switch / choice row behaves
  */
 
 #ifndef ALLEYCAT_INTERNAL_H
@@ -60,12 +63,12 @@
 #include "driver2.h"	/* CAR_DATA, VECTOR, ... */
 
 #include "alleycat.h"
-#include "alleycat_map.h"
-#include "alleycat_star.h"
-#include "alleycat_local.h"
-#include "alleycat_road.h"
-#include "alleycat_drive.h"
-#include "alleycat_follow.h"
+#include "nav/alleycat_map.h"
+#include "nav/alleycat_star.h"
+#include "nav/alleycat_local.h"
+#include "nav/alleycat_road.h"
+#include "drive/alleycat_drive.h"
+#include "behavior/alleycat_follow.h"
 
 /* ------------------------------------------------------------------ */
 /* the module's single live state                                       */

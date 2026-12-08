@@ -2,7 +2,7 @@
  * alleycat_rand.c -- the run RNG. See alleycat_drive.h.
  */
 
-#include "alleycat_drive.h"
+#include "drive/alleycat_drive.h"
 
 static unsigned int sRng = 0x12345678u;
 

@@ -8,8 +8,8 @@
  *
  *   gcc -std=c99 -Wall -Wextra -I JERICHO/MODS/Alleycat -o /tmp/test_alleycat_path \
  *       src_rebuild/Game/C/JERICHO/test/test_alleycat_path.c \
- *       JERICHO/MODS/Alleycat/alleycat_mapgrid.c JERICHO/MODS/Alleycat/alleycat_star.c \
- *       JERICHO/MODS/Alleycat/alleycat_local.c -lm && /tmp/test_alleycat_path
+ *       JERICHO/MODS/Alleycat/nav/alleycat_mapgrid.c JERICHO/MODS/Alleycat/nav/alleycat_star.c \
+ *       JERICHO/MODS/Alleycat/nav/alleycat_local.c -lm && /tmp/test_alleycat_path
  *
  *   (and once with a 32-bit `long`, the way Windows has it, so the driver's
  *   polyline math is proven not to wrap: add -m32, or `zig cc -target x86-linux-gnu`)
@@ -20,9 +20,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../../../../../JERICHO/MODS/Alleycat/alleycat_map.h"
-#include "../../../../../JERICHO/MODS/Alleycat/alleycat_star.h"
-#include "../../../../../JERICHO/MODS/Alleycat/alleycat_local.h"
+#include "../../../../../JERICHO/MODS/Alleycat/nav/alleycat_map.h"
+#include "../../../../../JERICHO/MODS/Alleycat/nav/alleycat_star.h"
+#include "../../../../../JERICHO/MODS/Alleycat/nav/alleycat_local.h"
 
 static int gFails, gChecks;
 

@@ -20,8 +20,8 @@
  */
 
 #include "alleycat_internal.h"
-#include "alleycat_drive.h"
-#include "alleycat_behavior.h"
+#include "drive/alleycat_drive.h"
+#include "behavior/alleycat_behavior.h"
 
 #include "jer_events.h"
 

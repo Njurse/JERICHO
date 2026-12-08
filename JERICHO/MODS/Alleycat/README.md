@@ -546,47 +546,49 @@ the seams between the parts.
 
 | File | Purpose |
 |------|---------|
-| **module** | |
-| `alleycat.c/.h` | module entry, the hooks (car pad, frame, game start), the shared state; `alleycat.h` is the config key contract |
+| **root** | |
+| `alleycat.h` | public config key contract and mode constants |
 | `alleycat_internal.h` | the shared state struct + the file map |
-| `alleycat_config.c` | the tunables: read from / written to `Alleycat.ini` |
-| `alleycat_log.c` | the state line, the steer trace and the drive line |
-| `alleycat_hud.c` | the top-left HUD corner |
-| `alleycat_immune.c` | immunity: no damage, no wanted level |
-| `alleycat_viz.c` | debug drawing |
-| **the world and the planner** (the first four are pure: no engine, host-tested) | |
-| `alleycat_map.*` | the occupancy grid (engine probes: `CellEmpty`, `JerRoadAt`, `MapHeight`), world-anchored |
-| `alleycat_mapgrid.c` | the pure grid queries, cost model and polyline geometry |
-| `alleycat_star.*` | A\* over the grid, smoothed by line of sight with a clearance margin |
-| `alleycat_local.*` | the local search ("get back to a road", bolt-holes) |
-| `alleycat_road.*` | the engine road graph (surfaces + `ConnectIdx`) as nodes/edges |
-| `alleycat_dump.c` | the offline road-graph export |
-| **the driver** (`alleycat_drive.h` is the public face, `alleycat_drive_priv.h` the seams, `alleycat_engine.h` the engine includes) | |
-| `alleycat_plan.c` | the window, the route, the corners ahead, the aim (clipped to line of sight) |
-| `alleycat_speed.c` | the corner/braking model and the grip learner |
-| `alleycat_feel.c` | feelers and the traffic probe |
-| `alleycat_pad.c` | the pad: steering, throttle, brake, stuck recovery |
-| `alleycat_traction.c` | counter-steer and traction: what to do about a slide |
-| `alleycat_car.c` | the player's car and what it is doing (speed, slip) |
-| `alleycat_roadinfo.c` | the road under the car: speed limit, traffic lights |
-| `alleycat_rand.c` | the run RNG |
-| `alleycat_drive.c` | the per-level reset |
-| **the behaviors** (`alleycat_behavior.h` is the contract, `alleycat_behavior_priv.h` the seams) | |
-| `alleycat_behavior.c` | the table: mode id -> name -> tick |
-| `alleycat_goal.c` | destinations, bolt-holes, arrival, clamping a far target to the window |
-| `alleycat_wander.c` | Joyride and Pursuit |
-| `alleycat_evade.c` | Evade |
-| `alleycat_driveto.c` | Drive to: a map destination, Traffic or Fast |
-| `alleycat_dest.c` | the destination: bounds, road snap, arrival |
-| `alleycat_mappick.c` | the map cursor that picks it, and its blip on the map |
-| `alleycat_lights.c` | stopping for a red light (Evade and Drive to) |
-| `alleycat_target.c` | the target-player setting |
-| `alleycat_follow.*` | who the AI chases in multiplayer (the mp host, or the nearest player on a dedicated server) + the clearance; the police Evade keeps clear of |
-| **the settings page** (`alleycat_menu_priv.h`) | |
-| `alleycat_menu.c` | L2 opens the page; the keys that closed it stay off the car |
-| `alleycat_menu_pages.c` | what is on the pages, in what order |
-| `alleycat_menu_rows.c` | how a number / switch / choice row behaves |
-| **tools** | |
+| **core/** (module entry, config, HUD, logging, immunity, debug viz) | |
+| `core/alleycat.c` | module entry, the hooks (car pad, frame, game start), the shared state |
+| `core/alleycat_config.c` | the tunables: read from / written to `Alleycat.ini` |
+| `core/alleycat_log.c` | the state line, the steer trace and the drive line |
+| `core/alleycat_hud.c` | the top-left HUD corner |
+| `core/alleycat_immune.c` | immunity: no damage, no wanted level |
+| `core/alleycat_rand.c` | the run RNG |
+| `core/alleycat_viz.c` | debug drawing |
+| **nav/** (the world and the planner; mapgrid / star / local are pure: no engine, host-tested) | |
+| `nav/alleycat_map.*` | the occupancy grid (engine probes: `CellEmpty`, `JerRoadAt`, `MapHeight`), world-anchored |
+| `nav/alleycat_mapgrid.c` | the pure grid queries, cost model and polyline geometry |
+| `nav/alleycat_star.*` | A\* over the grid, smoothed by line of sight with a clearance margin |
+| `nav/alleycat_local.*` | the local search ("get back to a road", bolt-holes) |
+| `nav/alleycat_road.*` | the engine road graph (surfaces + `ConnectIdx`) as nodes/edges |
+| `nav/alleycat_roadinfo.c` | the road under the car: speed limit, traffic lights |
+| `nav/alleycat_dump.c` | the offline road-graph export |
+| **drive/** (`drive/alleycat_drive.h` is the public face, `alleycat_drive_priv.h` the seams, `alleycat_engine.h` the engine includes) | |
+| `drive/alleycat_plan.c` | the window, the route, the corners ahead, the aim (clipped to line of sight) |
+| `drive/alleycat_speed.c` | the corner/braking model and the grip learner |
+| `drive/alleycat_feel.c` | feelers and the traffic probe |
+| `drive/alleycat_pad.c` | the pad: steering, throttle, brake, stuck recovery |
+| `drive/alleycat_traction.c` | counter-steer and traction: what to do about a slide |
+| `drive/alleycat_car.c` | the player's car and what it is doing (speed, slip) |
+| `drive/alleycat_drive.c` | the per-level reset |
+| **behavior/** (`behavior/alleycat_behavior.h` is the contract, `alleycat_behavior_priv.h` the seams) | |
+| `behavior/alleycat_behavior.c` | the table: mode id -> name -> tick |
+| `behavior/alleycat_goal.c` | destinations, bolt-holes, arrival, clamping a far target to the window |
+| `behavior/alleycat_wander.c` | Joyride and Pursuit |
+| `behavior/alleycat_evade.c` | Evade |
+| `behavior/alleycat_driveto.c` | Drive to: a map destination, Traffic or Fast |
+| `behavior/alleycat_dest.c` | the destination: bounds, road snap, arrival |
+| `behavior/alleycat_mappick.c` | the map cursor that picks it, and its blip on the map |
+| `behavior/alleycat_lights.c` | stopping for a red light (Evade and Drive to) |
+| `behavior/alleycat_target.c` | the target-player setting |
+| `behavior/alleycat_follow.*` | who the AI chases in multiplayer (the mp host, or the nearest player on a dedicated server) + the clearance; the police Evade keeps clear of |
+| **menu/** (`menu/alleycat_menu_priv.h`) | |
+| `menu/alleycat_menu.c` | L2 opens the page; the keys that closed it stay off the car |
+| `menu/alleycat_menu_pages.c` | what is on the pages, in what order |
+| `menu/alleycat_menu_rows.c` | how a number / switch / choice row behaves |
+| **tools/** | |
 | `tools/follow_host.*` | join a match on localhost as an extra player that follows the host |
 | `tools/alleycat_steer_stats.py` | summarise a `steer_trace` log (the steering loop's own numbers, and the handling ones) |
 

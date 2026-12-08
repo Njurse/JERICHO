@@ -3,7 +3,7 @@
  * lights (Evade). See alleycat_drive.h.
  */
 
-#include "alleycat_drive_priv.h"
+#include "drive/alleycat_drive_priv.h"
 
 /* The road surface under a world point, probed at the ground there (the same
  * way the occupancy grid reads JerRoadAt). 0 off the level or off the road. */

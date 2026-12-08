@@ -5,7 +5,7 @@
 
 #include "alleycat_internal.h"
 #include "alleycat_behavior_priv.h"
-#include "alleycat_drive.h"
+#include "drive/alleycat_drive.h"
 
 #include "cop_ai.h"	/* copsAreInPursuit - Evade's "they are after us" */
 #include "felony.h"	/* CopsCanSeePlayer */
