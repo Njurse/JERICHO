@@ -557,12 +557,13 @@ the seams between the parts.
 | `core/alleycat_immune.c` | immunity: no damage, no wanted level |
 | `core/alleycat_rand.c` | the run RNG |
 | `core/alleycat_viz.c` | debug drawing |
-| **nav/** (the world and the planner; mapgrid / star / local are pure: no engine, host-tested) | |
+| **nav/** (the world and the planner; mapgrid / star / local / route are pure: no engine, host-tested) | |
 | `nav/alleycat_map.*` | the occupancy grid (engine probes: `CellEmpty`, `JerRoadAt`, `MapHeight`), world-anchored |
 | `nav/alleycat_mapgrid.c` | the pure grid queries, cost model and polyline geometry |
 | `nav/alleycat_star.*` | A\* over the grid, smoothed by line of sight with a clearance margin |
 | `nav/alleycat_local.*` | the local search ("get back to a road", bolt-holes) |
-| `nav/alleycat_road.*` | the engine road graph (surfaces + `ConnectIdx`) as nodes/edges |
+| `nav/alleycat_road.*` | the engine road graph (surfaces + `ConnectIdx`) + CSR adjacency |
+| `nav/alleycat_route.*` | pure city-wide A\* road-graph router (snapping, macro plan, flee, wander, horizon) |
 | `nav/alleycat_roadinfo.c` | the road under the car: speed limit, traffic lights |
 | `nav/alleycat_dump.c` | the offline road-graph export |
 | **drive/** (`drive/alleycat_drive.h` is the public face, `alleycat_drive_priv.h` the seams, `alleycat_engine.h` the engine includes) | |

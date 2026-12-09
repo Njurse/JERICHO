@@ -167,13 +167,19 @@ static int AlleycatOnFrame(void* userdata, void* args)
 	/* the road graph is valid only while a level is loaded; drop it between
 	 * levels so it is rebuilt for the next one */
 	if (!AlleycatMapWorldLoaded())
-		gAlleycat.roadBuilt = 0;
+	{
+		if (gAlleycat.roadBuilt)
+		{
+			gAlleycat.roadBuilt = 0;
+			AlleycatRouteClear(&gAlleycat.macroRoute);
+			AlleycatRouteBlacklistClear(&gAlleycat.routeBlacklist);
+		}
+	}
 
-	/* the road-graph layer needs the graph: build it once per level when that
-	 * layer is on (it used to be built only by a dump, so the layer - on by
-	 * default - never drew). A failed build retries twice a second, not every
-	 * frame. */
-	if (gAlleycat.enabled && gAlleycat.vizRoad && !gAlleycat.roadBuilt && (gAlleycat.tick % 15) == 0)
+	/* build the city road graph automatically once per level whenever Alleycat
+	 * is enabled (used by both macro navigation and viz_road). A failed build
+	 * retries twice a second, not every frame. */
+	if (gAlleycat.enabled && !gAlleycat.roadBuilt && (gAlleycat.tick % 15) == 0)
 		AlleycatEnsureRoadGraph();
 
 	/* a dump the menu or the config asked for. Handled before the enabled gate:
@@ -230,6 +236,8 @@ static int AlleycatOnGameStart(void* userdata, void* args)
 	AlleycatDriveResetRun();
 	AlleycatBehaviorResetRun();
 	gAlleycat.roadBuilt = 0;
+	AlleycatRouteClear(&gAlleycat.macroRoute);
+	AlleycatRouteBlacklistClear(&gAlleycat.routeBlacklist);
 	AlleycatHudClear();
 
 	gAlleycat.ctx->jer_log(gAlleycat.ctx, "[Alleycat] run seed = %u\n", seed);
@@ -249,6 +257,8 @@ JER_MODULE_ENTRY(jer_module_Alleycat_entry)(JERICHO_CONTEXT* ctx)
 	gAlleycat.mapBuiltAt = -1;
 	gAlleycat.prevDir = -1;	/* no last heading yet: the first frame has no yaw */
 	gAlleycat.gripLearned = 100;	/* the learner starts from the configured grip */
+	AlleycatRouteClear(&gAlleycat.macroRoute);
+	AlleycatRouteBlacklistClear(&gAlleycat.routeBlacklist);
 	AlleycatRandSeed(0x12345678u);
 
 	ctx->jer_register_module(ctx,

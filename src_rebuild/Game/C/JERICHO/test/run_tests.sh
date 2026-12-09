@@ -96,6 +96,8 @@ pure test_ai_path "$mods/mp" \
     "$mods/mp/ai/aimapgrid.c" "$mods/mp/ai/aistar.c" "$mods/mp/ai/ailocal.c"
 pure test_alleycat_path "$mods/Alleycat" \
     "$mods/Alleycat/nav/alleycat_mapgrid.c" "$mods/Alleycat/nav/alleycat_star.c" "$mods/Alleycat/nav/alleycat_local.c"
+pure test_alleycat_route "$mods/Alleycat" \
+    "$mods/Alleycat/nav/alleycat_route.c"
 pure test_world_reload ""
 pure test_d1cars "$src_rebuild/Game/C/JERICHO/include" "$src_rebuild/Game/C/JERICHO/src/jer_d1cars.c"
 pure test_joinplan "$src_rebuild/Game/C/JERICHO/include" "$src_rebuild/Game/C/JERICHO/src/jer_joinplan.c"

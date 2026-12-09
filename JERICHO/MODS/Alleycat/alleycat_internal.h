@@ -25,7 +25,8 @@
  *     nav/alleycat_mapgrid.c      the pure grid queries + cost model + polyline geometry
  *     nav/alleycat_star.{h,c}     A* over the grid, smoothed by line of sight
  *     nav/alleycat_local.{h,c}    the local search ("get back to a road", bolt-holes)
- *     nav/alleycat_road.{h,c}     the engine road graph (surfaces + ConnectIdx) as nodes/edges
+ *     nav/alleycat_road.{h,c}     the engine road graph (surfaces + ConnectIdx) + CSR adjacency
+ *     nav/alleycat_route.{h,c}    PURE city-wide A* road-graph router (macro navigation)
  *     nav/alleycat_roadinfo.c     the road under the car: speed limit, traffic lights
  *     nav/alleycat_dump.c         writes the road graph to a file
  *
@@ -67,6 +68,7 @@
 #include "nav/alleycat_star.h"
 #include "nav/alleycat_local.h"
 #include "nav/alleycat_road.h"
+#include "nav/alleycat_route.h"
 #include "drive/alleycat_drive.h"
 #include "behavior/alleycat_follow.h"
 
@@ -211,9 +213,11 @@ typedef struct ALLEYCAT_STATE
 	int	tanX, tanZ;
 	int	tanActive;
 
-	/* the engine road graph (built on demand; see alleycat_road.c) */
-	ALLEYCAT_ROAD_GRAPH road;
-	int	roadBuilt;
+	/* the engine road graph + city-wide macro route (built automatically per level) */
+	ALLEYCAT_ROAD_GRAPH	road;
+	int			roadBuilt;
+	ALLEYCAT_ROUTE		macroRoute;
+	ALLEYCAT_ROUTE_BLACKLIST routeBlacklist;
 
 	/* the road's own speed limit where the car is (civ_ai.c speedLimits[] for
 	 * the surface's ROAD_SPEED_LIMIT id), re-read by Evade every frame; the
