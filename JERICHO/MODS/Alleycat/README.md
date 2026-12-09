@@ -123,7 +123,7 @@ Every file has a single responsibility:
 | `drive/alleycat_plan.c` | Occupancy-grid rebuild throttling, local A\* invocation, speed-limiting curve scan, LOS-clipped aim |
 | `drive/alleycat_speed.c` | Lateral-g corner speed + braking-distance model and per-car `grip_learn` adapter |
 | `drive/alleycat_traction.c` | Slip-angle counter-steer and throttle/brake traction lifts |
-| `drive/alleycat_feel.c` | 5-ray short-range scenery feelers (with hold & slew) and swept traffic-dodge corridors |
+| `drive/alleycat_feel.c` | 7-ray speed-scaled scenery feelers (with hold & slew) and world-frame multi-car capsule avoidance |
 | `drive/alleycat_pad.c` | Wheel-angle / hysteresis steering, throttle duty-cycle, wall-evasion handbrake, inverted-steer stuck recovery |
 | `drive/alleycat_car.c` | Reads player car kinematics (speed, heading yaw rate, velocity slip angle) |
 | **`behavior/`** | **Driving modes, goal selection, map picker, and multiplayer targeting** |
@@ -191,8 +191,8 @@ Three engine invariants in `handling.c` shape how Alleycat drives:
 
 - **Pure-pursuit aim (`drive/alleycat_plan.c`):** Projects the car onto the planned polyline (`AlleycatPathProjectArc`, 64-bit safe on Windows LLP64) and walks forward by `look_ahead + |speed| * 8` (plus `panic_lookahead` when chased), ignoring points behind a ~110° forward gate.
 - **Line-of-sight aim clipping:** If the straight line from the car to the aim point crosses a blocked grid sample (e.g., around a building corner), look-ahead shortens immediately (`100% -> 70% -> 50% -> 35%`) until visible and lengthens back slowly (`+3%/frame`) to prevent wheel sawing.
-- **Short-range feelers (`drive/alleycat_feel.c`):** Five fresh scenery probes fanned ahead of the nose (`±512`, `±256`, `0`) with a 6-frame release hold and a `120`/frame bias slew nudge the aim away from thin poles/walls and trigger braking if the nose is blocked.
-- **Traffic dodge & squeeze:** Scans `car_data` ahead within `avoid_dist` (capped at `1200`), sweeps left/right corridors clear of both scenery and cars (`AlleycatDodgeBias`), and yields to wall-feeler priority. When chased — or boxed in at `<20` speed for ~0.7 s — **squeeze mode** stops lifting/braking for traffic and pushes through the gap.
+- **Short-range feelers (`drive/alleycat_feel.c`):** Seven speed-scaled fresh scenery probes fanned ahead of the nose (`±512`, `±256`, overlapping inner shoulders `±128`, and `0` nose) with a 6-frame release hold and a `160`/frame bias slew deflect the car around poles, barriers, and corners before the nose brake fires.
+- **World-frame capsule vehicle avoidance (`AlleycatTrafficAvoid`):** Evaluates candidate headings around the planned `aimDir` in world space using continuous 64-bit line-segment capsules against all nearby cars' current, half-horizon, and full-horizon `FIXEDH(linearVelocity)` positions simultaneously (with side-pass commitment hysteresis and front-fender clearance). Active obstacle/traffic swerves automatically unlock high-speed front-wheel lock authority and `CAR_PAD_FASTSTEER` response. When compound traffic pinches all corridors (`boxed`), the controller scrubs speed immediately to let the widest gap open; when chased or wedged below speed `20` for ~0.7 s, **squeeze mode** pushes through without yielding.
 - **Stuck recovery (`drive/alleycat_pad.c`):** After ~1.3 s (`40` frames) below speed `15` — or immediately when barely moving with scenery right on the nose — Alleycat reverses with **inverted steering** (so the nose swings *toward* the aim while backing up), stops early if a rear feeler detects a wall behind, discards the failed plan, and requests a fresh destination.
 
 ### Speed, Slip & Per-Car Grip Learning
@@ -233,7 +233,15 @@ Alleycat
   Close
 ```
 
-- **Skill presets:** Selecting `Novice`, `Casual`, `Balanced` (defaults), `Expert`, or `Inhuman` sets `speed_scale`, `look_ahead`, `max_steer`, `corner_g`, `slip_lift`, `wheel_lift`, and `slip_gain` together; adjusting any of the seven individually switches the label to `Custom`.
+- **Skill presets:** Selecting `Novice`, `Casual`, `Balanced` (defaults), `Expert`, or `Inhuman` sets `speed_scale`, `corner_g`, `slip_lift`, `wheel_lift`, `slip_gain`, `look_ahead`, and `max_steer` together; adjusting any of the seven individually switches the label to `Custom`.
+
+  | Preset | `speed_scale` | `corner_g` | `slip_lift` | `wheel_lift` | `slip_gain` | `look_ahead` | `max_steer` |
+  |--------|---------------|------------|-------------|--------------|-------------|--------------|-------------|
+  | **Novice** | `80%` | `2` | `150` | `220` | `40%` | `1600` | `288` |
+  | **Casual** | `90%` | `2` | `180` | `280` | `50%` | `1400` | `320` |
+  | **Balanced** | `100%` | `2` | `220` | `320` | `60%` | `1400` | `512` (no cap) |
+  | **Expert** | `105%` | `3` | `270` | `340` | `80%` | `1200` | `512` (no cap) |
+  | **Inhuman** | `115%` | `3` | `330` | `380` | `90%` | `1200` | `512` (no cap) |
 - **Clean exit masking:** Whichever button closed the menu (`Cross`, `Triangle`, `Start`, `L2`) is masked off `JER_EVENT_CAR_PAD` until released so closing never triggers accidental throttle, car exit, or control-mode cycling.
 
 ### Top-Left HUD (`viz_hud = 1`)

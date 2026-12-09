@@ -210,14 +210,22 @@ typedef struct ALLEYCAT_FEEL
 	int		speedScale, cornerG, slipLift, wheelLift, slipGain, lookAhead, maxSteer;
 } ALLEYCAT_FEEL;
 
+/* Calibrated five-step skill ladder (Balanced matches boot defaults in alleycat_config.c):
+ *   - cornerG & speedScale progress smoothly (90-deg turn speeds ~36 -> 41 -> 45 -> 58 -> 64)
+ *     so Novice never stalls near the stuck threshold and Inhuman does not overshoot 90-deg walls;
+ *   - slipGain INCREASES with skill (40% -> 90%) so higher-slip drifts get stronger counter-steer;
+ *   - base lookAhead tightens slightly as speed rises (1600 -> 1200) so `lookAhead + speed*8`
+ *     stays in the ~2050..2400 sweet spot instead of twitching at 900 or cutting blocks at 2000;
+ *   - maxSteer on Novice/Casual (288/320) sits below regular engine lock (352) on exact 32-unit
+ *     menu stops, and wheelLift stays aligned to real regular/fast-steer lock ranges. */
 static const ALLEYCAT_FEEL sFeels[] =
 {
-	/* name       speed g  slip  wheel gain look steer   (Balanced is the defaults) */
-	{ "Novice",   70,  1, 140, 220, 90,  900, 380 },
-	{ "Casual",   85,  2, 170, 270, 75, 1100, 450 },
-	{ "Balanced", 100, 2, 220, 320, 60, 1400, 512 },
-	{ "Expert",   115, 3, 300, 400, 40, 1700, 512 },
-	{ "Inhuman",  135, 4, 380, 480, 30, 2000, 512 },
+	/* name       speed g  slip  wheel gain  look steer   (Balanced is the defaults) */
+	{ "Novice",    80,  2, 150,  220,  40,  1600, 288 },
+	{ "Casual",    90,  2, 180,  280,  50,  1400, 320 },
+	{ "Balanced", 100,  2, 220,  320,  60,  1400, 512 },
+	{ "Expert",   105,  3, 270,  340,  80,  1200, 512 },
+	{ "Inhuman",  115,  3, 330,  380,  90,  1200, 512 },
 };
 
 #define ALLEYCAT_FEEL_COUNT	((int)(sizeof(sFeels) / sizeof(sFeels[0])))
