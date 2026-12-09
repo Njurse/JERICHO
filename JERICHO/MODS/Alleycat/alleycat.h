@@ -2,7 +2,8 @@
  * alleycat.h — public contract of the Alleycat module.
  *
  * Alleycat drives the player's car with A* pathfinding over an engine occupancy
- * grid, plus a small set of modular behaviors (joyride, pursuit, evade).
+ * grid and city road graph, plus a modular set of behaviors (joyride, evade,
+ * pursuit, drive-to).
  * It is a COMPILED-IN (deep) module: it reads the game's car/player globals,
  * the compiled-in road graph (JerRoadInfoAt) and draws 3D debug lines
  * (Debug_AddLineDepth) directly, like the mp module it borrows the AI search
