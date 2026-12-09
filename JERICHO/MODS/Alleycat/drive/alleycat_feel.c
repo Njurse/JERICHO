@@ -19,7 +19,7 @@
  * squared distance and which side it sits on, for steering around it. */
 int AlleycatCarAhead(CAR_DATA* car, long long* dist2Out, int* relOut)
 {
-	int i;
+	int i, spd;
 	int cx = car->hd.where.t[0];
 	int cz = car->hd.where.t[2];
 	int range = gAlleycat.avoidDist;
@@ -47,6 +47,11 @@ int AlleycatCarAhead(CAR_DATA* car, long long* dist2Out, int* relOut)
 
 		range = ALLEYCAT_AVOID_MAX;
 	}
+
+	/* Scale forward detection with speed so a fast car spots traffic early
+	 * enough to swerve around it instead of reacting 6 frames before impact. */
+	spd = car->hd.speed < 0 ? -car->hd.speed : car->hd.speed;
+	range += spd * 12;
 
 	range2 = (long long)range * range;
 
@@ -241,9 +246,15 @@ void AlleycatFeelReset(void)
 
 static int AlleycatCorridorFree(CAR_DATA* car, int off)
 {
-	static const int probe[3] = { 600, 1000, 1400 };
+	int spd = car->hd.speed < 0 ? -car->hd.speed : car->hd.speed;
+	int reach = (spd > 60) ? (spd - 60) * 5 : 0;
+	int probe[3];
 	int dir = (car->hd.direction + off) & 0xfff;
 	int p, i;
+
+	probe[0] = 600;
+	probe[1] = 1000 + reach / 2;
+	probe[2] = 1400 + reach;
 
 	for (p = 0; p < 3; p++)
 	{
@@ -258,7 +269,7 @@ static int AlleycatCorridorFree(CAR_DATA* car, int off)
 			const CAR_DATA* o = &car_data[i];
 			long long dx, dz;
 
-			if (o == car || o->controlType == CONTROL_TYPE_NONE)
+			if (o == car || o->controlType == CONTROL_TYPE_NONE || i == gAlleycat.followCarId)
 				continue;
 
 			dx = (long long)o->hd.where.t[0] - x;
@@ -274,10 +285,12 @@ static int AlleycatCorridorFree(CAR_DATA* car, int off)
 
 int AlleycatDodgeBias(CAR_DATA* car, int aheadRel)
 {
-	static const int offs[3] = { 256, 512, 768 };
+	/* Fine-grained angles (~14..70 deg) so the car can thread between vehicles
+	 * with minimal swerve when a narrow gap is open, or veer hard when needed. */
+	static const int offs[5] = { 160, 320, 480, 640, 800 };
 	int k;
 
-	for (k = 0; k < 3; k++)
+	for (k = 0; k < 5; k++)
 	{
 		int r = AlleycatCorridorFree(car, offs[k]);
 		int l = AlleycatCorridorFree(car, -offs[k]);

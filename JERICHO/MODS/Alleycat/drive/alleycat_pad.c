@@ -135,10 +135,9 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		int carBias = AlleycatDodgeBias(car, aheadRel);
 
 		/* PRIORITY: scenery beats traffic. A car can be hit-and-run past; a wall
-		 * cannot. When the feelers are already pushing off a wall, a dodge that
-		 * would push back toward it is dropped (the lift / brake below still deal
-		 * with the car) instead of the two cancelling into a straight run at both. */
-		if (bias != 0 && ((bias > 0) != (carBias > 0)))
+		 * cannot. Only drop an opposing dodge when the wall feeler is strong
+		 * (> 150); a mild edge feeler should not paralyse a verified swerve. */
+		if ((bias > 150 && carBias < 0) || (bias < -150 && carBias > 0))
 			carBias = 0;
 
 		bias += squeeze ? carBias / 2 : carBias;	/* squeezing: still aim for the gap, less hard */
@@ -383,7 +382,10 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	 * backstop for when there is nowhere to go around. */
 	if (ahead != ALLEYCAT_AHEAD_NONE && !squeeze)
 	{
-		pad &= ~(unsigned int)CAR_PAD_ACCEL;
+		long long liftRange = (long long)(gAlleycat.avoidDist > ALLEYCAT_AVOID_MAX ? ALLEYCAT_AVOID_MAX : gAlleycat.avoidDist);
+
+		if (aheadD2 >= 0 && aheadD2 <= liftRange * liftRange)
+			pad &= ~(unsigned int)CAR_PAD_ACCEL;
 
 		if (aheadD2 >= 0 && aheadD2 < 750LL * 750LL)
 			pad |= CAR_PAD_BRAKE;
