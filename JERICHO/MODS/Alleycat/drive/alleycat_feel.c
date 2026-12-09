@@ -204,7 +204,7 @@ int AlleycatFeelers(CAR_DATA* car, int* frontBlocked)
  * traffic bias then adds another 220 on top, so the TOTAL is moved toward its new
  * value by at most ALLEYCAT_BIAS_SLEW a frame rather than assigned. A step into the
  * aim is a step into the heading loop, and that is what the wheel saws on. */
-#define ALLEYCAT_BIAS_SLEW	120	/* aim units per frame */
+#define ALLEYCAT_BIAS_SLEW	150	/* aim units per frame */
 
 static int sBiasApplied;
 
@@ -244,13 +244,24 @@ void AlleycatFeelReset(void)
  * dodge: a small one is a gentle veer, a big one a sharp swerve. */
 #define ALLEYCAT_DODGE_CAR_RADIUS	480	/* a car's half-width plus ours, with room */
 
-static int AlleycatCorridorFree(CAR_DATA* car, int off)
+/* Returns 1 if corridor `off` is clear of scenery and both current &
+ * short-horizon predicted positions of other cars (using exact world-unit
+ * velocity = linearVelocity >> 12). Writes min squared car distance. */
+static int AlleycatCorridorClear(CAR_DATA* car, int off, long long* minCarD2Out)
 {
 	int spd = car->hd.speed < 0 ? -car->hd.speed : car->hd.speed;
 	int reach = (spd > 60) ? (spd - 60) * 5 : 0;
+	int wvx = FIXEDH(car->st.n.linearVelocity[0]);
+	int wvz = FIXEDH(car->st.n.linearVelocity[2]);
+	int worldSpd = (wvx < 0 ? -wvx : wvx) + (wvz < 0 ? -wvz : wvz);
 	int probe[3];
 	int dir = (car->hd.direction + off) & 0xfff;
 	int p, i;
+	long long minD2 = 1000000000000LL;
+	int clear = 1;
+
+	if (worldSpd < 32)
+		worldSpd = 32;
 
 	probe[0] = 600;
 	probe[1] = 1000 + reach / 2;
@@ -260,40 +271,73 @@ static int AlleycatCorridorFree(CAR_DATA* car, int off)
 	{
 		int x = car->hd.where.t[0] + (int)((long long)probe[p] * RSIN(dir) / 4096);
 		int z = car->hd.where.t[2] + (int)((long long)probe[p] * RCOS(dir) / 4096);
+		int tFrames = probe[p] / worldSpd;
+
+		if (tFrames < 1) tFrames = 1;
+		if (tFrames > 8) tFrames = 8;
 
 		if (!AlleycatFeelClear(car, off, probe[p], ALLEYCAT_FEEL_RADIUS_SIDE))
+		{
+			if (minCarD2Out) *minCarD2Out = -1;
 			return 0;
+		}
 
 		for (i = 0; i < MAX_CARS; i++)
 		{
 			const CAR_DATA* o = &car_data[i];
-			long long dx, dz;
+			long long dx, dz, d2;
+			int ovx, ovz;
 
 			if (o == car || o->controlType == CONTROL_TYPE_NONE || i == gAlleycat.followCarId)
 				continue;
 
 			dx = (long long)o->hd.where.t[0] - x;
 			dz = (long long)o->hd.where.t[2] - z;
+			d2 = dx * dx + dz * dz;
+			if (d2 < minD2)
+				minD2 = d2;
+			if (d2 < (long long)ALLEYCAT_DODGE_CAR_RADIUS * ALLEYCAT_DODGE_CAR_RADIUS)
+				clear = 0;
 
-			if (dx * dx + dz * dz < (long long)ALLEYCAT_DODGE_CAR_RADIUS * ALLEYCAT_DODGE_CAR_RADIUS)
-				return 0;
+			/* Exact world-units/frame = linearVelocity >> 12 (FIXEDH) */
+			ovx = FIXEDH(o->st.n.linearVelocity[0]);
+			ovz = FIXEDH(o->st.n.linearVelocity[2]);
+			if (ovx != 0 || ovz != 0)
+			{
+				dx = (long long)(o->hd.where.t[0] + ovx * tFrames) - x;
+				dz = (long long)(o->hd.where.t[2] + ovz * tFrames) - z;
+				d2 = dx * dx + dz * dz;
+				if (d2 < minD2)
+					minD2 = d2;
+				if (d2 < (long long)ALLEYCAT_DODGE_CAR_RADIUS * ALLEYCAT_DODGE_CAR_RADIUS)
+					clear = 0;
+			}
 		}
 	}
 
-	return 1;
+	if (minCarD2Out) *minCarD2Out = minD2;
+	return clear;
 }
 
 int AlleycatDodgeBias(CAR_DATA* car, int aheadRel)
 {
-	/* Fine-grained angles (~14..70 deg) so the car can thread between vehicles
-	 * with minimal swerve when a narrow gap is open, or veer hard when needed. */
-	static const int offs[5] = { 160, 320, 480, 640, 800 };
+	/* Fine-grained angles (~11..56 deg) so the car can thread between vehicles
+	 * with minimal swerve when a narrow gap is open, or veer firmly when needed. */
+	static const int offs[5] = { 128, 256, 384, 512, 640 };
 	int k;
+	int bestOff = (aheadRel > 0) ? -512 : 512;
+	long long bestD2 = -1;
+
+	/* If the trigger car is off-centre and straight ahead is clear of all cars
+	 * (e.g. threading a gap between a passed car and a crossing car), hold straight. */
+	if ((aheadRel >= 180 || aheadRel <= -180) && AlleycatCorridorClear(car, 0, NULL))
+		return 0;
 
 	for (k = 0; k < 5; k++)
 	{
-		int r = AlleycatCorridorFree(car, offs[k]);
-		int l = AlleycatCorridorFree(car, -offs[k]);
+		long long rD2 = -1, lD2 = -1;
+		int r = AlleycatCorridorClear(car, offs[k], &rD2);
+		int l = AlleycatCorridorClear(car, -offs[k], &lD2);
 
 		if (r && !l)
 			return offs[k];
@@ -303,7 +347,13 @@ int AlleycatDodgeBias(CAR_DATA* car, int aheadRel)
 
 		if (r && l)
 			return (aheadRel > 0) ? -offs[k] : offs[k];	/* both open: away from the car */
+
+		if (offs[k] <= 512)
+		{
+			if (rD2 > bestD2) { bestD2 = rD2; bestOff = offs[k]; }
+			if (lD2 > bestD2) { bestD2 = lD2; bestOff = -offs[k]; }
+		}
 	}
 
-	return (aheadRel > 0) ? -512 : 512;	/* nowhere clear: the way AWAY from it, firmly */
+	return bestOff;	/* compound squeeze: widest scenery-clear corridor (<= 512) */
 }
