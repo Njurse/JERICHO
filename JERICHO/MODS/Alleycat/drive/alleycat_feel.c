@@ -143,16 +143,21 @@ int AlleycatFeelers(CAR_DATA* car, int* frontBlocked)
 	return bias;
 }
 
-#define ALLEYCAT_BIAS_SLEW	160	/* aim units per frame */
+/* Slew-limit the aim bias: gentle (70/frame) for normal wall feelers so minor
+ * curb/pole ticks never cause lane weaving, faster (140/frame) during an
+ * active vehicle dodge so swerves commit cleanly. */
+#define ALLEYCAT_BIAS_SLEW_CALM		70
+#define ALLEYCAT_BIAS_SLEW_DODGE	140
 
-int AlleycatBiasSlew(int want)
+int AlleycatBiasSlew(int want, int urgent)
 {
 	int d = want - sBiasApplied;
+	int step = urgent ? ALLEYCAT_BIAS_SLEW_DODGE : ALLEYCAT_BIAS_SLEW_CALM;
 
-	if (d > ALLEYCAT_BIAS_SLEW)
-		d = ALLEYCAT_BIAS_SLEW;
-	else if (d < -ALLEYCAT_BIAS_SLEW)
-		d = -ALLEYCAT_BIAS_SLEW;
+	if (d > step)
+		d = step;
+	else if (d < -step)
+		d = -step;
 
 	sBiasApplied += d;
 
@@ -324,7 +329,7 @@ static int AlleycatEvalWorldCorridor(CAR_DATA* car, int worldDir, int worldSpd, 
 
 int AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* closeD2Out, int* boxedOut)
 {
-	static const int sOffs[11] = { 0, -112, 112, -224, 224, -336, 336, -448, 448, -576, 576 };
+	static const int sOffs[13] = { 0, -112, 112, -224, 224, -336, 336, -448, 448, -576, 576, -704, 704 };
 	int worldSpd = AlleycatWorldSpeed(car);
 	int baseRange = gAlleycat.avoidDist;
 	int corridorLen, carDir;
@@ -407,8 +412,10 @@ int AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* clo
 	aimClear = AlleycatEvalWorldCorridor(car, aimClampedDir, worldSpd, corridorLen, &aimReach, &aimMinD2, &threatRel);
 	noseClear = AlleycatEvalWorldCorridor(car, carDir, worldSpd, corridorLen, &noseReach, &noseMinD2, &noseThreatRel);
 
-	/* No threat on either our planned line or our nose, and no car beside our fender */
-	if (aimClear && noseClear && !fenderBusy)
+	/* Only trigger a dodge if our planned path (aimClampedDir) is threatened, a
+	 * car is close on our actual nose (<= 1400), or a car is beside our fender.
+	 * Prevents unnecessary lane-hopping for distant cars off our planned line. */
+	if (aimClear && (noseClear || (closestCarAheadD2 < 0 || closestCarAheadD2 > 1400LL * 1400LL)) && !fenderBusy)
 	{
 		if (sDodgeHold > 0)
 			sDodgeHold--;
@@ -425,7 +432,7 @@ int AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* clo
 		long long bestPinchD2 = -1;
 		int primaryRel = !aimClear ? threatRel : noseThreatRel;
 
-		for (k = 0; k < 11; k++)
+		for (k = 0; k < 13; k++)
 		{
 			int off = sOffs[k];
 			int candDir = (aimClampedDir + off) & 0xfff;
@@ -435,7 +442,7 @@ int AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* clo
 			int free;
 
 			/* Keep candidate within physically steerable range of current nose */
-			if (noseDiff > 640 || noseDiff < -640)
+			if (noseDiff > 720 || noseDiff < -720)
 				continue;
 
 			free = AlleycatEvalWorldCorridor(car, candDir, worldSpd, corridorLen, &reach, &minD2, &dummyRel);
@@ -455,9 +462,9 @@ int AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* clo
 
 				cost = absOff * 2 + absNose / 2 + (1450 - reach) * 2 - roomBonus;
 
-				/* Side commitment hysteresis: hold chosen pass side unless blocked */
+				/* Strong side-commitment hysteresis: hold chosen pass side until past */
 				if (sDodgeSide != 0 && side == sDodgeSide)
-					cost -= 180;
+					cost -= 320;
 				else if (sDodgeSide == 0 && side != 0 && primaryRel != 0)
 				{
 					/* Tie-break away from the primary obstacle */
@@ -472,7 +479,7 @@ int AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* clo
 					bestFreeSide = side;
 				}
 			}
-			else if (ALLEYCAT_ABS(off) <= 512 && minD2 > bestPinchD2)
+			else if (ALLEYCAT_ABS(off) <= 576 && minD2 > bestPinchD2)
 			{
 				bestPinchD2 = minD2;
 				bestPinchDir = candDir;
@@ -484,7 +491,7 @@ int AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* clo
 			if (bestFreeSide != 0)
 			{
 				sDodgeSide = bestFreeSide;
-				sDodgeHold = 10;
+				sDodgeHold = 22;
 			}
 			if (biasOut != NULL)
 				*biasOut = AlleycatAngleDiff(bestFreeDir, aimDir);
@@ -499,7 +506,7 @@ int AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* clo
 		{
 			int pinchOff = AlleycatAngleDiff(bestPinchDir, aimDir);
 			sDodgeSide = (pinchOff > 0) ? 1 : ((pinchOff < 0) ? -1 : sDodgeSide);
-			sDodgeHold = 10;
+			sDodgeHold = 22;
 			if (biasOut != NULL)
 				*biasOut = pinchOff;
 		}

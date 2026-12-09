@@ -60,7 +60,7 @@ int  AlleycatFeelClear(CAR_DATA* car, int off, int dist, int radius);
 int  AlleycatFeelClearDir(CAR_DATA* car, int worldDir, int dist, int radius);
 int  AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* closeD2Out, int* boxedOut);
 int  AlleycatFeelers(CAR_DATA* car, int* frontBlocked);
-int  AlleycatBiasSlew(int want);
+int  AlleycatBiasSlew(int want, int urgent);
 void AlleycatFeelReset(void);
 
 /* ---- alleycat_traction.c ---- */

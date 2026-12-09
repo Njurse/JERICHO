@@ -147,7 +147,7 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 
 	/* nudge the aim around what the plan could not see (the feelers + traffic).
 	 * SLEWED, not assigned - see AlleycatBiasSlew. */
-	bias = AlleycatBiasSlew(bias);
+	bias = AlleycatBiasSlew(bias, dodging);
 	gAlleycat.lastBias = bias;
 
 	want = (want + bias) & 0xfff;
@@ -323,7 +323,8 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	 * and the pad is tapped only while the wheel is short of it - the release does
 	 * the rest. 0 is the old hysteresis relay: lock until the error closes. */
 	{
-		int pred = diff - gAlleycat.carState.yaw * gAlleycat.yawLead + AlleycatSlipSteer(car);
+		int lead = (dodging && !boxed) ? (gAlleycat.yawLead / 2) : gAlleycat.yawLead;
+		int pred = diff - gAlleycat.carState.yaw * lead + AlleycatSlipSteer(car);
 		int apred = pred < 0 ? -pred : pred;
 		int dir = pred > 0 ? 1 : -1;
 		int fast = 0;
@@ -412,8 +413,8 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		}
 		else if (aheadD2 >= 0)
 		{
-			long long liftR = dodging ? 850LL : (long long)(gAlleycat.avoidDist > ALLEYCAT_AVOID_MAX ? ALLEYCAT_AVOID_MAX : gAlleycat.avoidDist);
-			long long brakeR = dodging ? 580LL : 750LL;
+			long long liftR = dodging ? 580LL : (long long)(gAlleycat.avoidDist > ALLEYCAT_AVOID_MAX ? ALLEYCAT_AVOID_MAX : gAlleycat.avoidDist);
+			long long brakeR = dodging ? 420LL : 750LL;
 
 			if (aheadD2 <= liftR * liftR)
 				pad &= ~(unsigned int)CAR_PAD_ACCEL;
