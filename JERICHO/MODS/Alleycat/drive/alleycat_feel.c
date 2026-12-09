@@ -211,7 +211,7 @@ static int AlleycatEvalWorldCorridor(CAR_DATA* car, int worldDir, int worldSpd, 
 	if (sceneryReachOut != NULL)
 		*sceneryReachOut = sceneryReach;
 
-	if (sceneryReach < 720)
+	if (sceneryReach < 1080)
 	{
 		if (minCarD2Out != NULL) *minCarD2Out = -1;
 		if (firstThreatRelOut != NULL) *firstThreatRelOut = 0;
@@ -219,10 +219,10 @@ static int AlleycatEvalWorldCorridor(CAR_DATA* car, int worldDir, int worldSpd, 
 	}
 
 	checkLen = corridorLen;
-	if (sceneryReach < 1450 && checkLen > sceneryReach + 350)
-		checkLen = sceneryReach + 350;
-	if (checkLen < 720)
-		checkLen = 720;
+	if (sceneryReach < 1450 && checkLen > sceneryReach + 250)
+		checkLen = sceneryReach + 250;
+	if (checkLen < 900)
+		checkLen = 900;
 
 	ax = cx + (int)(180LL * dirSin / 4096);
 	az = cz + (int)(180LL * dirCos / 4096);
@@ -259,20 +259,33 @@ static int AlleycatEvalWorldCorridor(CAR_DATA* car, int worldDir, int worldSpd, 
 		ovx = FIXEDH(o->st.n.linearVelocity[0]);
 		ovz = FIXEDH(o->st.n.linearVelocity[2]);
 
-		d0 = AlleycatSegDist2(ax, az, bx, bz, o->hd.where.t[0], o->hd.where.t[2]);
-		best = d0;
-
-		if (ovx != 0 || ovz != 0)
+		/* Check both front (+260) and rear (-260) of the other vehicle along its
+		 * heading so angled, crossing, or slightly offset cars are caught accurately. */
 		{
-			d1 = AlleycatSegDist2(ax, az, bx, bz,
-				o->hd.where.t[0] + ovx * (tFrames / 2),
-				o->hd.where.t[2] + ovz * (tFrames / 2));
-			d2 = AlleycatSegDist2(ax, az, bx, bz,
-				o->hd.where.t[0] + ovx * tFrames,
-				o->hd.where.t[2] + ovz * tFrames);
+			int oDir = o->hd.direction & 0xfff;
+			int hfx = (int)(260LL * RSIN(oDir) / 4096);
+			int hfz = (int)(260LL * RCOS(oDir) / 4096);
+			int cx0 = o->hd.where.t[0], cz0 = o->hd.where.t[2];
 
-			if (d1 < best) best = d1;
-			if (d2 < best) best = d2;
+			d0 = AlleycatSegDist2(ax, az, bx, bz, cx0 + hfx, cz0 + hfz);
+			d1 = AlleycatSegDist2(ax, az, bx, bz, cx0 - hfx, cz0 - hfz);
+			best = (d0 < d1) ? d0 : d1;
+
+			if (ovx != 0 || ovz != 0)
+			{
+				int px1 = cx0 + ovx * (tFrames / 2), pz1 = cz0 + ovz * (tFrames / 2);
+				int px2 = cx0 + ovx * tFrames,       pz2 = cz0 + ovz * tFrames;
+
+				d0 = AlleycatSegDist2(ax, az, bx, bz, px1 + hfx, pz1 + hfz);
+				d1 = AlleycatSegDist2(ax, az, bx, bz, px1 - hfx, pz1 - hfz);
+				if (d0 < best) best = d0;
+				if (d1 < best) best = d1;
+
+				d0 = AlleycatSegDist2(ax, az, bx, bz, px2 + hfx, pz2 + hfz);
+				d2 = AlleycatSegDist2(ax, az, bx, bz, px2 - hfx, pz2 - hfz);
+				if (d0 < best) best = d0;
+				if (d2 < best) best = d2;
+			}
 		}
 
 		/* Side-fender guard: never steer toward a car right beside our front fender */
@@ -377,8 +390,12 @@ int AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* clo
 
 			if (fwd > 0)
 			{
-				int rel = AlleycatAngleDiff(ratan2((int)dx, (int)dz) & 0xfff, carDir);
-				if (rel > -260 && rel < 260 && (closestCarAheadD2 < 0 || d2 < closestCarAheadD2))
+				/* Lateral offset from our nose centerline: catches cars slightly
+				 * offset from center at close range that an angle cone misses. */
+				long long lat = (dx * fwdZ - dz * fwdX) / 4096;
+				if (lat < 0) lat = -lat;
+
+				if (lat < 480 && (closestCarAheadD2 < 0 || d2 < closestCarAheadD2))
 					closestCarAheadD2 = d2;
 			}
 		}

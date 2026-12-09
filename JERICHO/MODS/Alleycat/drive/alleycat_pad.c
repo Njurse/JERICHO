@@ -132,11 +132,11 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	{
 		int effCarBias = squeeze ? (carBias * 3 / 4) : carBias;
 
-		/* carBias already verified scenery clearance along its chosen corridor.
-		 * Only let an immediate outer body wall feeler override an opposing dodge;
-		 * when both push the same way, take the stronger rather than double-summing. */
-		if ((wallBias >= 260 && effCarBias < 0) || (wallBias <= -260 && effCarBias > 0))
-			bias = wallBias / 2;
+		/* AlleycatTrafficAvoid already verified scenery clearance along effCarBias's
+		 * chosen corridor, so do not overwrite it with a mild opposing wall feeler.
+		 * Only blend when both push the same way or an immediate wall emergency hits. */
+		if ((wallBias >= 420 && effCarBias < 0) || (wallBias <= -420 && effCarBias > 0))
+			bias = (wallBias + effCarBias) / 2;
 		else if (wallBias > 0 && effCarBias >= 0)
 			bias = (wallBias > effCarBias) ? wallBias : effCarBias;
 		else if (wallBias < 0 && effCarBias <= 0)
