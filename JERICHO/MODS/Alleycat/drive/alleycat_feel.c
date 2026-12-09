@@ -1,169 +1,102 @@
 /*
- * alleycat_feel.c -- the short-range senses: the traffic probe and the feelers.
+ * alleycat_feel.c -- short-range obstacle feelers and capsule vehicle avoidance.
  *
- * The A* plan is made on a coarse grid that is up to a re-plan old; these look
- * at the REAL scenery and traffic just ahead and turn it into a steering bias and
- * a "nose blocked" flag. See alleycat_drive_priv.h.
+ * The A* plan runs on a 256-unit grid refreshed every replan_ms and does not
+ * contain moving cars. This file provides two real-time local layers:
+ *
+ *   1. AlleycatFeelers: speed-scaled 7-ray scenery probes (outer ±512, mid ±256,
+ *      overlapping inner shoulders ±128, and nose 0) with release hysteresis so
+ *      poles, barriers and building corners are deflected smoothly before impact.
+ *   2. AlleycatTrafficAvoid: continuous 64-bit capsule evaluation in WORLD
+ *      heading space (matching `aimDir + bias`, avoiding the nose-vs-aim frame
+ *      mismatch on corners), checking all nearby vehicles' current and
+ *      linearVelocity-predicted positions simultaneously, with side-pass
+ *      commitment hysteresis and boxed-in pinch detection.
  */
 
 #include "alleycat_drive_priv.h"
 
-/* ------------------------------------------------------------------ */
-/* traffic                                                              */
-/* ------------------------------------------------------------------ */
+#include <math.h>
 
-/* is a car roughly ahead of us, close enough to matter? returns its heading
- * offset (signed) when it is, or a sentinel when it is not. Only the cars that
- * are truly close, and roughly in our lane, count: a wider net brakes for
- * oncoming traffic and makes the car crawl. Also reports the CLOSEST one's
- * squared distance and which side it sits on, for steering around it. */
-int AlleycatCarAhead(CAR_DATA* car, long long* dist2Out, int* relOut)
+static int AlleycatAngleDiff(int a, int b)
 {
-	int i, spd;
-	int cx = car->hd.where.t[0];
-	int cz = car->hd.where.t[2];
-	int range = gAlleycat.avoidDist;
-	long long range2;
-	long long bestD2 = -1;
-	int bestRel = 0;
+	return ((a - b + 2048) & 0xfff) - 2048;
+}
 
-	if (dist2Out) *dist2Out = -1;
-	if (relOut) *relOut = 0;
+static int AlleycatWorldSpeed(const CAR_DATA* car)
+{
+	int vx = FIXEDH(car->st.n.linearVelocity[0]);
+	int vz = FIXEDH(car->st.n.linearVelocity[2]);
 
-	if (range > ALLEYCAT_AVOID_MAX)
+	return (int)(sqrt((double)vx * (double)vx + (double)vz * (double)vz) + 0.5);
+}
+
+/* Squared distance from point (px, pz) to segment (ax, az)->(bx, bz), 64-bit safe. */
+static long long AlleycatSegDist2(int ax, int az, int bx, int bz, int px, int pz)
+{
+	long long dx = (long long)bx - (long long)ax;
+	long long dz = (long long)bz - (long long)az;
+	long long len2 = dx * dx + dz * dz;
+	long long qx = ax, qz = az;
+
+	if (len2 > 0)
 	{
-		/* The cap is deliberate - a car does not brake for traffic half a street
-		 * away - but it used to be SILENT, so `avoid_dist = 1800` in the config
-		 * did nothing at all and looked broken. Say so once. */
-		static int warned;
+		long long t = ((long long)px - (long long)ax) * dx + ((long long)pz - (long long)az) * dz;
 
-		if (!warned && gAlleycat.ctx != NULL)
-		{
-			gAlleycat.ctx->jer_log(gAlleycat.ctx,
-				"[Alleycat] avoid_dist %d exceeds the %d cap; using %d\n",
-				range, ALLEYCAT_AVOID_MAX, ALLEYCAT_AVOID_MAX);
-			warned = 1;
-		}
+		if (t < 0) t = 0;
+		if (t > len2) t = len2;
 
-		range = ALLEYCAT_AVOID_MAX;
+		qx = (long long)ax + (dx * t) / len2;
+		qz = (long long)az + (dz * t) / len2;
 	}
 
-	/* Scale forward detection with speed so a fast car spots traffic early
-	 * enough to swerve around it instead of reacting 6 frames before impact. */
-	spd = car->hd.speed < 0 ? -car->hd.speed : car->hd.speed;
-	range += spd * 12;
-
-	range2 = (long long)range * range;
-
-	for (i = 0; i < MAX_CARS; i++)
 	{
-		CAR_DATA* o = &car_data[i];
-		int ox, oz, rel;
-		long long d2;
-
-		if (o == car || o->controlType == CONTROL_TYPE_NONE)
-			continue;
-
-		/* A car we are FOLLOWING (or running from) is the destination, not
-		 * traffic: swerving around it and braking for it is what made a follower
-		 * try to overtake the car it was told to tail. The follow clearance is
-		 * what keeps the two apart. */
-		if (i == gAlleycat.followCarId)
-			continue;
-
-		ox = o->hd.where.t[0] - cx;
-		oz = o->hd.where.t[2] - cz;
-		/* 64-bit: with a 32-bit long a car ~46,000+ units away wrapped NEGATIVE,
-		 * passed this gate and counted as right in front (phantom brake/swerve) */
-		d2 = (long long)ox * ox + (long long)oz * oz;
-
-		if (d2 > range2)
-			continue;
-
-		rel = ((ratan2(ox, oz) - car->hd.direction + 2048) & 0xfff) - 2048;
-
-		if (rel <= -450 || rel >= 450)
-			continue;	/* not within ~40 deg of our nose */
-
-		/* keep the CLOSEST one, not the first found */
-		if (bestD2 < 0 || d2 < bestD2)
-		{
-			bestD2 = d2;
-			bestRel = rel;
-		}
+		long long ex = (long long)px - qx;
+		long long ez = (long long)pz - qz;
+		return ex * ex + ez * ez;
 	}
-
-	if (bestD2 < 0)
-		return ALLEYCAT_AHEAD_NONE;
-
-	if (dist2Out) *dist2Out = bestD2;
-	if (relOut) *relOut = bestRel;
-
-	return bestRel;
 }
 
 /* ------------------------------------------------------------------ */
-/* feelers                                                             */
+/* scenery feelers                                                     */
 /* ------------------------------------------------------------------ */
-/* Short, fresh, thin CellEmpty probes fanned in front of the car. The A* grid is
- * coarse (512-unit samples), the window is only rebuilt every replan_ms, and
- * CellEmpty deliberately ignores smashables - so there are places the plan does
- * not have the full picture. These feelers look at the REAL scenery just ahead
- * and produce a steering bias (and a nose-blocked flag), which nudges the pursuit
- * aim around what the plan missed. They are short on purpose: a long probe reacts
- * to walls the car would have turned before reaching.
- *
- * A wall on the LEFT pushes the aim RIGHT (a negative angle) and the reverse,
- * so a street with walls both sides cancels out and only a genuine drift toward
- * one is corrected. */
 
-int AlleycatFeelClear(CAR_DATA* car, int off, int dist, int radius)
+int AlleycatFeelClearDir(CAR_DATA* car, int worldDir, int dist, int radius)
 {
-	int dir = (car->hd.direction + off) & 0xfff;
+	int dir = worldDir & 0xfff;
 	VECTOR v;
 
 	v.vx = car->hd.where.t[0] + (int)((long long)dist * RSIN(dir) / 4096);
 	v.vz = car->hd.where.t[2] + (int)((long long)dist * RCOS(dir) / 4096);
 
-	/* OUTSIDE the loaded level is never "clear": CellEmpty reads an out-of-level
-	 * cell as EMPTY, so a feeler beyond the map edge would otherwise wave the car
-	 * straight off it. The ground is only read once we know it is in-bounds. */
 	if (v.vx + units_across_halved < 0 || v.vx - units_across_halved >= 0 ||
 	    v.vz + units_down_halved < 0 || v.vz - units_down_halved >= 0)
 		return 0;
 
-	v.vy = MapHeight(&v);	/* probe at the ground THERE, not at our own height */
+	v.vy = MapHeight(&v);
 
 	if (!CellEmpty(&v, radius))
 		return 0;
 
-	/* ...and the SAME probe again, this time also counting the smashable props
-	 * CellEmpty skips (light posts, fencing). SHARED with the occupancy grid: the
-	 * grid marks a sample with those in it as blocked, so the A* routes around
-	 * them and the feelers are the short-range backstop for anything the grid is
-	 * too coarse to see. */
 	if (AlleycatMapCellHasSmashable(&v, radius))
 		return 0;
 
 	return 1;
 }
 
-/* RELEASE HYSTERESIS - the obstacle response needs its own, and this is where.
- *
- * A probe that has read blocked keeps counting for a few frames after it first
- * reads clear. Without it the bias has hard edges: pass a pole and the 300 (or
- * 150) that feeler contributed vanishes the SAME frame the probe clears, which
- * steps the aim by up to 26 deg and hands the heading loop a step input - the
- * wheel saws and the car fishtails. Holding the edge turns the step into a ramp.
- *
- * The NOSE is held too, on purpose: its only consumer is a brake, and a brake
- * that outlives the obstacle by 0.2 s is strictly safer than stamping back on
- * the throttle the instant the grille clears. (The wall-evasion and the
- * nose-on-scenery-at-a-standstill probes below are deliberately NOT held - they
- * are the emergency paths, and there a fresh reading is the honest one.) */
-#define ALLEYCAT_FEEL_HOLD	6	/* frames a cleared feeler keeps counting */
+int AlleycatFeelClear(CAR_DATA* car, int off, int dist, int radius)
+{
+	return AlleycatFeelClearDir(car, (car->hd.direction + off) & 0xfff, dist, radius);
+}
 
-static int sFeelHold[5];	/* [0..3] the four side feelers, [4] the nose */
+/* Release hysteresis: hold a triggered probe for a few frames after it clears so
+ * passing a lamp post ramps the aim smoothly instead of stepping it. */
+#define ALLEYCAT_FEEL_HOLD	6
+
+static int sFeelHold[7];	/* [0..5] right/left outer, mid, inner shoulder; [6] nose */
+static int sBiasApplied;
+static int sDodgeSide;		/* -1 = committed left pass, +1 = committed right pass, 0 = none */
+static int sDodgeHold;		/* frames remaining on side commitment after a threat clears */
 
 static int AlleycatFeelBlocked(int which, int clear)
 {
@@ -184,29 +117,33 @@ static int AlleycatFeelBlocked(int which, int clear)
 
 int AlleycatFeelers(CAR_DATA* car, int* frontBlocked)
 {
+	int wspd = AlleycatWorldSpeed(car);
+	int boost = wspd * 4;
 	int bias = 0;
+
+	if (boost > 420)
+		boost = 420;
 
 	*frontBlocked = 0;
 
-	/* left feelers push right (negative), right feelers push left (positive) */
-	if (AlleycatFeelBlocked(0, AlleycatFeelClear(car, 512, 900, ALLEYCAT_FEEL_RADIUS_SIDE)))	bias -= 300;
-	if (AlleycatFeelBlocked(1, AlleycatFeelClear(car, 256, 1200, ALLEYCAT_FEEL_RADIUS_SIDE)))	bias -= 150;
-	if (AlleycatFeelBlocked(2, AlleycatFeelClear(car, -256, 1200, ALLEYCAT_FEEL_RADIUS_SIDE)))	bias += 150;
-	if (AlleycatFeelBlocked(3, AlleycatFeelClear(car, -512, 900, ALLEYCAT_FEEL_RADIUS_SIDE)))	bias += 300;
+	/* Note: +off is RIGHT of the nose (CAR_PAD_RIGHT increases direction), so a
+	 * blocked +off probe subtracts from `want` (steering LEFT), and vice versa.
+	 * The ±128 inner shoulders (~11 deg) overlap across the centreline so a pole
+	 * or corner dead ahead deflects asymmetrically before the nose brake fires. */
+	if (AlleycatFeelBlocked(0, AlleycatFeelClear(car,  512,  880 + boost / 2, ALLEYCAT_FEEL_RADIUS_SIDE))) bias -= 280;
+	if (AlleycatFeelBlocked(1, AlleycatFeelClear(car,  256, 1150 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) bias -= 170;
+	if (AlleycatFeelBlocked(2, AlleycatFeelClear(car,  128, 1050 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) bias -= 220;
+	if (AlleycatFeelBlocked(3, AlleycatFeelClear(car, -128, 1050 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) bias += 220;
+	if (AlleycatFeelBlocked(4, AlleycatFeelClear(car, -256, 1150 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) bias += 170;
+	if (AlleycatFeelBlocked(5, AlleycatFeelClear(car, -512,  880 + boost / 2, ALLEYCAT_FEEL_RADIUS_SIDE))) bias += 280;
 
-	if (AlleycatFeelBlocked(4, AlleycatFeelClear(car, 0, 800, ALLEYCAT_FEEL_RADIUS_NOSE)))	*frontBlocked = 1;
+	if (AlleycatFeelBlocked(6, AlleycatFeelClear(car, 0, 760 + boost / 2, ALLEYCAT_FEEL_RADIUS_NOSE)))
+		*frontBlocked = 1;
 
 	return bias;
 }
 
-/* SLEW LIMIT on the aim nudge. The hold above ramps a single feeler, but several
- * can still flip in one frame (a gap between two probes opens and closes) and the
- * traffic bias then adds another 220 on top, so the TOTAL is moved toward its new
- * value by at most ALLEYCAT_BIAS_SLEW a frame rather than assigned. A step into the
- * aim is a step into the heading loop, and that is what the wheel saws on. */
-#define ALLEYCAT_BIAS_SLEW	150	/* aim units per frame */
-
-static int sBiasApplied;
+#define ALLEYCAT_BIAS_SLEW	160	/* aim units per frame */
 
 int AlleycatBiasSlew(int want)
 {
@@ -222,138 +159,341 @@ int AlleycatBiasSlew(int want)
 	return sBiasApplied;
 }
 
-/* A new level (JER_EVENT_GAME_START): the held readings describe the last one. */
 void AlleycatFeelReset(void)
 {
 	int i;
 
-	for (i = 0; i < 5; i++)
+	for (i = 0; i < 7; i++)
 		sFeelHold[i] = 0;
 
 	sBiasApplied = 0;
+	sDodgeSide = 0;
+	sDodgeHold = 0;
 }
 
 /* ------------------------------------------------------------------ */
-/* the dodge sweep                                                      */
+/* world-frame capsule traffic & compound-threat avoidance             */
 /* ------------------------------------------------------------------ */
 
-/* The feelers above read SCENERY: a car is not scenery, so "room to the right" used
- * to mean "no wall there" while a car sat in it. This sweeps candidate headings
- * either side of the nose - narrow first - and takes the first that is clear of
- * BOTH scenery and other cars along its corridor. The offset it returns is the
- * dodge: a small one is a gentle veer, a big one a sharp swerve. */
-#define ALLEYCAT_DODGE_CAR_RADIUS	480	/* a car's half-width plus ours, with room */
+#define ALLEYCAT_DODGE_CAR_RADIUS	520	/* safe centre-to-centre car clearance */
+#define ALLEYCAT_FENDER_RADIUS		460	/* immediate side-fender clearance while passing */
 
-/* Returns 1 if corridor `off` is clear of scenery and both current &
- * short-horizon predicted positions of other cars (using exact world-unit
- * velocity = linearVelocity >> 12). Writes min squared car distance. */
-static int AlleycatCorridorClear(CAR_DATA* car, int off, long long* minCarD2Out)
+/* Evaluate a world heading `worldDir`:
+ *   - checks scenery at 380, 720, 1080, 1450 units (`*sceneryReachOut`);
+ *   - measures continuous capsule clearance against ALL nearby vehicles (current,
+ *     half-horizon and full-horizon positions using exact linearVelocity >> 12).
+ * Returns 1 when scenery is open past 720 units AND every vehicle clears
+ * ALLEYCAT_DODGE_CAR_RADIUS along the corridor. */
+static int AlleycatEvalWorldCorridor(CAR_DATA* car, int worldDir, int worldSpd, int corridorLen,
+	int* sceneryReachOut, long long* minCarD2Out, int* firstThreatRelOut)
 {
-	int spd = car->hd.speed < 0 ? -car->hd.speed : car->hd.speed;
-	int reach = (spd > 60) ? (spd - 60) * 5 : 0;
-	int wvx = FIXEDH(car->st.n.linearVelocity[0]);
-	int wvz = FIXEDH(car->st.n.linearVelocity[2]);
-	int worldSpd = (wvx < 0 ? -wvx : wvx) + (wvz < 0 ? -wvz : wvz);
-	int probe[3];
-	int dir = (car->hd.direction + off) & 0xfff;
-	int p, i;
+	static const int sProbes[4] = { 380, 720, 1080, 1450 };
+	int cx = car->hd.where.t[0];
+	int cz = car->hd.where.t[2];
+	int carDir = car->hd.direction & 0xfff;
+	int carFwdX = RSIN(carDir), carFwdZ = RCOS(carDir);
+	int dir = worldDir & 0xfff;
+	int dirSin = RSIN(dir), dirCos = RCOS(dir);
+	int sceneryReach = 0, p, i;
+	int checkLen, ax, az, bx, bz;
 	long long minD2 = 1000000000000LL;
-	int clear = 1;
+	long long nearestThreatCarD2 = -1;
+	int nearestThreatRel = 0;
+	int effSpd = (worldSpd > 35) ? worldSpd : 35;
 
-	if (worldSpd < 32)
-		worldSpd = 32;
-
-	probe[0] = 600;
-	probe[1] = 1000 + reach / 2;
-	probe[2] = 1400 + reach;
-
-	for (p = 0; p < 3; p++)
+	for (p = 0; p < 4; p++)
 	{
-		int x = car->hd.where.t[0] + (int)((long long)probe[p] * RSIN(dir) / 4096);
-		int z = car->hd.where.t[2] + (int)((long long)probe[p] * RCOS(dir) / 4096);
-		int tFrames = probe[p] / worldSpd;
+		if (!AlleycatFeelClearDir(car, dir, sProbes[p], ALLEYCAT_FEEL_RADIUS_SIDE))
+			break;
+		sceneryReach = sProbes[p];
+	}
 
+	if (sceneryReachOut != NULL)
+		*sceneryReachOut = sceneryReach;
+
+	if (sceneryReach < 720)
+	{
+		if (minCarD2Out != NULL) *minCarD2Out = -1;
+		if (firstThreatRelOut != NULL) *firstThreatRelOut = 0;
+		return 0;
+	}
+
+	checkLen = corridorLen;
+	if (sceneryReach < 1450 && checkLen > sceneryReach + 350)
+		checkLen = sceneryReach + 350;
+	if (checkLen < 720)
+		checkLen = 720;
+
+	ax = cx + (int)(180LL * dirSin / 4096);
+	az = cz + (int)(180LL * dirCos / 4096);
+	bx = cx + (int)((long long)checkLen * dirSin / 4096);
+	bz = cz + (int)((long long)checkLen * dirCos / 4096);
+
+	for (i = 0; i < MAX_CARS; i++)
+	{
+		const CAR_DATA* o = &car_data[i];
+		long long rdx, rdz, carDist2, maxR;
+		long long d0, d1, d2, best;
+		int ovx, ovz, carDist, tFrames;
+
+		if (o == car || o->controlType == CONTROL_TYPE_NONE || i == gAlleycat.followCarId)
+			continue;
+
+		rdx = (long long)o->hd.where.t[0] - cx;
+		rdz = (long long)o->hd.where.t[2] - cz;
+		maxR = (long long)checkLen + 1200LL;
+		carDist2 = rdx * rdx + rdz * rdz;
+
+		if (carDist2 > maxR * maxR)
+			continue;
+
+		/* Ignore cars behind our front axle */
+		if (rdx * carFwdX + rdz * carFwdZ < -140LL * 4096LL)
+			continue;
+
+		carDist = (int)(sqrt((double)carDist2) + 0.5);
+		tFrames = carDist / effSpd;
 		if (tFrames < 1) tFrames = 1;
-		if (tFrames > 8) tFrames = 8;
+		if (tFrames > 12) tFrames = 12;
 
-		if (!AlleycatFeelClear(car, off, probe[p], ALLEYCAT_FEEL_RADIUS_SIDE))
+		ovx = FIXEDH(o->st.n.linearVelocity[0]);
+		ovz = FIXEDH(o->st.n.linearVelocity[2]);
+
+		d0 = AlleycatSegDist2(ax, az, bx, bz, o->hd.where.t[0], o->hd.where.t[2]);
+		best = d0;
+
+		if (ovx != 0 || ovz != 0)
 		{
-			if (minCarD2Out) *minCarD2Out = -1;
-			return 0;
+			d1 = AlleycatSegDist2(ax, az, bx, bz,
+				o->hd.where.t[0] + ovx * (tFrames / 2),
+				o->hd.where.t[2] + ovz * (tFrames / 2));
+			d2 = AlleycatSegDist2(ax, az, bx, bz,
+				o->hd.where.t[0] + ovx * tFrames,
+				o->hd.where.t[2] + ovz * tFrames);
+
+			if (d1 < best) best = d1;
+			if (d2 < best) best = d2;
 		}
 
-		for (i = 0; i < MAX_CARS; i++)
+		/* Side-fender guard: never steer toward a car right beside our front fender */
+		if (carDist < 540)
 		{
-			const CAR_DATA* o = &car_data[i];
-			long long dx, dz, d2;
-			int ovx, ovz;
+			int relCar = AlleycatAngleDiff(ratan2((int)rdx, (int)rdz) & 0xfff, carDir);
+			int steerStep = AlleycatAngleDiff(dir, carDir);
 
-			if (o == car || o->controlType == CONTROL_TYPE_NONE || i == gAlleycat.followCarId)
-				continue;
-
-			dx = (long long)o->hd.where.t[0] - x;
-			dz = (long long)o->hd.where.t[2] - z;
-			d2 = dx * dx + dz * dz;
-			if (d2 < minD2)
-				minD2 = d2;
-			if (d2 < (long long)ALLEYCAT_DODGE_CAR_RADIUS * ALLEYCAT_DODGE_CAR_RADIUS)
-				clear = 0;
-
-			/* Exact world-units/frame = linearVelocity >> 12 (FIXEDH) */
-			ovx = FIXEDH(o->st.n.linearVelocity[0]);
-			ovz = FIXEDH(o->st.n.linearVelocity[2]);
-			if (ovx != 0 || ovz != 0)
+			if ((relCar > 0 && steerStep > 80) || (relCar < 0 && steerStep < -80))
 			{
-				dx = (long long)(o->hd.where.t[0] + ovx * tFrames) - x;
-				dz = (long long)(o->hd.where.t[2] + ovz * tFrames) - z;
-				d2 = dx * dx + dz * dz;
-				if (d2 < minD2)
-					minD2 = d2;
-				if (d2 < (long long)ALLEYCAT_DODGE_CAR_RADIUS * ALLEYCAT_DODGE_CAR_RADIUS)
-					clear = 0;
+				if (carDist2 < (long long)ALLEYCAT_FENDER_RADIUS * ALLEYCAT_FENDER_RADIUS && carDist2 < best)
+					best = carDist2;
+			}
+		}
+
+		if (best < minD2)
+			minD2 = best;
+
+		if (best < (long long)ALLEYCAT_DODGE_CAR_RADIUS * ALLEYCAT_DODGE_CAR_RADIUS)
+		{
+			if (nearestThreatCarD2 < 0 || carDist2 < nearestThreatCarD2)
+			{
+				nearestThreatCarD2 = carDist2;
+				nearestThreatRel = AlleycatAngleDiff(ratan2((int)rdx, (int)rdz) & 0xfff, dir);
 			}
 		}
 	}
 
-	if (minCarD2Out) *minCarD2Out = minD2;
-	return clear;
+	if (minCarD2Out != NULL)
+		*minCarD2Out = minD2;
+	if (firstThreatRelOut != NULL)
+		*firstThreatRelOut = nearestThreatRel;
+
+	return minD2 >= (long long)ALLEYCAT_DODGE_CAR_RADIUS * ALLEYCAT_DODGE_CAR_RADIUS;
 }
 
-int AlleycatDodgeBias(CAR_DATA* car, int aheadRel)
+int AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* closeD2Out, int* boxedOut)
 {
-	/* Fine-grained angles (~11..56 deg) so the car can thread between vehicles
-	 * with minimal swerve when a narrow gap is open, or veer firmly when needed. */
-	static const int offs[5] = { 128, 256, 384, 512, 640 };
-	int k;
-	int bestOff = (aheadRel > 0) ? -512 : 512;
-	long long bestD2 = -1;
+	static const int sOffs[11] = { 0, -112, 112, -224, 224, -336, 336, -448, 448, -576, 576 };
+	int worldSpd = AlleycatWorldSpeed(car);
+	int baseRange = gAlleycat.avoidDist;
+	int corridorLen, carDir;
+	int aimReach = 0, noseReach = 0, threatRel = 0, noseThreatRel = 0;
+	long long aimMinD2 = -1, noseMinD2 = -1;
+	int aimClampedDir, aimClear, noseClear;
+	int fenderBusy = 0, i, k;
+	long long closestCarAheadD2 = -1;
 
-	/* If the trigger car is off-centre and straight ahead is clear of all cars
-	 * (e.g. threading a gap between a passed car and a crossing car), hold straight. */
-	if ((aheadRel >= 180 || aheadRel <= -180) && AlleycatCorridorClear(car, 0, NULL))
-		return 0;
+	if (biasOut != NULL) *biasOut = 0;
+	if (closeD2Out != NULL) *closeD2Out = -1;
+	if (boxedOut != NULL) *boxedOut = 0;
 
-	for (k = 0; k < 5; k++)
+	if (baseRange > ALLEYCAT_AVOID_MAX)
 	{
-		long long rD2 = -1, lD2 = -1;
-		int r = AlleycatCorridorClear(car, offs[k], &rD2);
-		int l = AlleycatCorridorClear(car, -offs[k], &lD2);
+		static int warned;
 
-		if (r && !l)
-			return offs[k];
-
-		if (l && !r)
-			return -offs[k];
-
-		if (r && l)
-			return (aheadRel > 0) ? -offs[k] : offs[k];	/* both open: away from the car */
-
-		if (offs[k] <= 512)
+		if (!warned && gAlleycat.ctx != NULL)
 		{
-			if (rD2 > bestD2) { bestD2 = rD2; bestOff = offs[k]; }
-			if (lD2 > bestD2) { bestD2 = lD2; bestOff = -offs[k]; }
+			gAlleycat.ctx->jer_log(gAlleycat.ctx,
+				"[Alleycat] avoid_dist %d exceeds the %d cap; using %d\n",
+				baseRange, ALLEYCAT_AVOID_MAX, ALLEYCAT_AVOID_MAX);
+			warned = 1;
+		}
+		baseRange = ALLEYCAT_AVOID_MAX;
+	}
+
+	corridorLen = baseRange + worldSpd * 15;
+	if (corridorLen < 1300) corridorLen = 1300;
+	if (corridorLen > 3200) corridorLen = 3200;
+
+	carDir = car->hd.direction & 0xfff;
+	aimClampedDir = aimDir & 0xfff;
+	{
+		int d = AlleycatAngleDiff(aimClampedDir, carDir);
+		if (d > 560) aimClampedDir = (carDir + 560) & 0xfff;
+		if (d < -560) aimClampedDir = (carDir - 560) & 0xfff;
+	}
+
+	/* Check closest car directly in front of the nose (for pedal backstop)
+	 * and whether any car is still alongside our front fenders during a pass. */
+	{
+		int cx = car->hd.where.t[0], cz = car->hd.where.t[2];
+		int fwdX = RSIN(carDir), fwdZ = RCOS(carDir);
+
+		for (i = 0; i < MAX_CARS; i++)
+		{
+			const CAR_DATA* o = &car_data[i];
+			long long dx, dz, d2, fwd;
+
+			if (o == car || o->controlType == CONTROL_TYPE_NONE || i == gAlleycat.followCarId)
+				continue;
+
+			dx = (long long)o->hd.where.t[0] - cx;
+			dz = (long long)o->hd.where.t[2] - cz;
+			d2 = dx * dx + dz * dz;
+			if (d2 > (long long)corridorLen * corridorLen)
+				continue;
+
+			fwd = (dx * fwdX + dz * fwdZ) / 4096;
+			if (fwd > -120 && fwd < 580 && d2 < 560LL * 560LL)
+				fenderBusy = 1;
+
+			if (fwd > 0)
+			{
+				int rel = AlleycatAngleDiff(ratan2((int)dx, (int)dz) & 0xfff, carDir);
+				if (rel > -260 && rel < 260 && (closestCarAheadD2 < 0 || d2 < closestCarAheadD2))
+					closestCarAheadD2 = d2;
+			}
 		}
 	}
 
-	return bestOff;	/* compound squeeze: widest scenery-clear corridor (<= 512) */
+	if (closeD2Out != NULL)
+		*closeD2Out = closestCarAheadD2;
+
+	aimClear = AlleycatEvalWorldCorridor(car, aimClampedDir, worldSpd, corridorLen, &aimReach, &aimMinD2, &threatRel);
+	noseClear = AlleycatEvalWorldCorridor(car, carDir, worldSpd, corridorLen, &noseReach, &noseMinD2, &noseThreatRel);
+
+	/* No threat on either our planned line or our nose, and no car beside our fender */
+	if (aimClear && noseClear && !fenderBusy)
+	{
+		if (sDodgeHold > 0)
+			sDodgeHold--;
+		else
+			sDodgeSide = 0;
+
+		return 0;
+	}
+
+	/* Sweep candidate headings around aimClampedDir in world space */
+	{
+		int bestFreeDir = -1, bestFreeCost = 0x7fffffff, bestFreeSide = 0;
+		int bestPinchDir = aimClampedDir;
+		long long bestPinchD2 = -1;
+		int primaryRel = !aimClear ? threatRel : noseThreatRel;
+
+		for (k = 0; k < 11; k++)
+		{
+			int off = sOffs[k];
+			int candDir = (aimClampedDir + off) & 0xfff;
+			int noseDiff = AlleycatAngleDiff(candDir, carDir);
+			int reach = 0, dummyRel = 0;
+			long long minD2 = -1;
+			int free;
+
+			/* Keep candidate within physically steerable range of current nose */
+			if (noseDiff > 640 || noseDiff < -640)
+				continue;
+
+			free = AlleycatEvalWorldCorridor(car, candDir, worldSpd, corridorLen, &reach, &minD2, &dummyRel);
+			if (reach < 720)
+				continue;	/* blocked by immediate wall */
+
+			if (free)
+			{
+				int absOff = off < 0 ? -off : off;
+				int absNose = noseDiff < 0 ? -noseDiff : noseDiff;
+				int side = (off > 0) ? 1 : ((off < 0) ? -1 : 0);
+				int clearDist = (minD2 >= 1600LL * 1600LL) ? 1600 : (int)sqrt((double)minD2);
+				int roomBonus = (clearDist - ALLEYCAT_DODGE_CAR_RADIUS) / 3;
+				int cost;
+
+				if (roomBonus > 150) roomBonus = 150;
+
+				cost = absOff * 2 + absNose / 2 + (1450 - reach) * 2 - roomBonus;
+
+				/* Side commitment hysteresis: hold chosen pass side unless blocked */
+				if (sDodgeSide != 0 && side == sDodgeSide)
+					cost -= 180;
+				else if (sDodgeSide == 0 && side != 0 && primaryRel != 0)
+				{
+					/* Tie-break away from the primary obstacle */
+					if ((primaryRel > 0 && side < 0) || (primaryRel < 0 && side > 0))
+						cost -= 90;
+				}
+
+				if (cost < bestFreeCost)
+				{
+					bestFreeCost = cost;
+					bestFreeDir = candDir;
+					bestFreeSide = side;
+				}
+			}
+			else if (ALLEYCAT_ABS(off) <= 512 && minD2 > bestPinchD2)
+			{
+				bestPinchD2 = minD2;
+				bestPinchDir = candDir;
+			}
+		}
+
+		if (bestFreeDir >= 0)
+		{
+			if (bestFreeSide != 0)
+			{
+				sDodgeSide = bestFreeSide;
+				sDodgeHold = 10;
+			}
+			if (biasOut != NULL)
+				*biasOut = AlleycatAngleDiff(bestFreeDir, aimDir);
+			if (boxedOut != NULL)
+				*boxedOut = 0;
+			return 1;
+		}
+
+		/* Compound pinch: no corridor is 100% car-free; aim for widest scenery-safe
+		 * gap and signal `boxed = 1` so the pedal controller scrubs speed immediately. */
+		if (bestPinchD2 >= 0)
+		{
+			int pinchOff = AlleycatAngleDiff(bestPinchDir, aimDir);
+			sDodgeSide = (pinchOff > 0) ? 1 : ((pinchOff < 0) ? -1 : sDodgeSide);
+			sDodgeHold = 10;
+			if (biasOut != NULL)
+				*biasOut = pinchOff;
+		}
+		else if (biasOut != NULL)
+		{
+			*biasOut = (primaryRel > 0) ? -384 : 384;
+		}
+
+		if (boxedOut != NULL)
+			*boxedOut = 1;
+
+		return 1;
+	}
 }

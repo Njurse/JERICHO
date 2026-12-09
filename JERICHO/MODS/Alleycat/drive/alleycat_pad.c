@@ -83,11 +83,12 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	int dz = aimZ - car->hd.where.t[2];
 	int want = ratan2(dx, dz) & 0xfff;
 	int frontBlocked = 0;
-	int bias = AlleycatFeelers(car, &frontBlocked);
+	int wallBias = AlleycatFeelers(car, &frontBlocked);
+	int bias = wallBias;
+	int carBias = 0, dodging = 0, boxed = 0;
 	int diff, spd;
-	int ahead, squeeze;
+	int squeeze;
 	long long aheadD2 = -1;
-	int aheadRel = 0;
 	unsigned int pad = 0;
 
 	/* what the car is doing right now - speed, yaw rate, slide. The controller
@@ -108,11 +109,9 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	gAlleycat.targetSpeed = AlleycatSpeedTarget();
 	gAlleycat.gripPct = AlleycatGripPct();
 
-	/* Another car close ahead in our lane: steer around it AND be ready to brake.
-	 * The steer bias picks the side with room (or the side AWAY from the car), so
-	 * it goes around rather than into it; the brake in the pedal section below is
-	 * the backstop for when there is no room to go around at all. */
-	ahead = AlleycatCarAhead(car, &aheadD2, &aheadRel);
+	/* World-frame multi-car capsule avoidance: evaluates candidate swerve corridors
+	 * around `want` against scenery and all nearby cars' current + predicted paths. */
+	dodging = AlleycatTrafficAvoid(car, want, &carBias, &aheadD2, &boxed);
 
 	/* SQUEEZE. Scenery is a hard no; a car is not. Chased, or boxed in by cars
 	 * (crawling with one in the way for ~2/3 s), the bigger win is the gap even if it
@@ -121,27 +120,29 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	{
 		int aspd = car->hd.speed < 0 ? -car->hd.speed : car->hd.speed;
 
-		if (ahead != ALLEYCAT_AHEAD_NONE && aspd < 20)
+		if ((dodging || aheadD2 >= 0) && aspd < 20)
 			sCornered++;
-		else if (ahead == ALLEYCAT_AHEAD_NONE || aspd >= 40)
+		else if ((!dodging && aheadD2 < 0) || aspd >= 40)
 			sCornered = 0;
 
 		squeeze = gAlleycat.panicFlee || sCornered >= 20;
 	}
 
-	if (ahead != ALLEYCAT_AHEAD_NONE)
+	if (dodging)
 	{
-		/* the dodge: a swept corridor, clear of scenery AND cars (see AlleycatDodgeBias) */
-		int carBias = AlleycatDodgeBias(car, aheadRel);
+		int effCarBias = squeeze ? (carBias * 3 / 4) : carBias;
 
-		/* PRIORITY: scenery beats traffic. A car can be hit-and-run past; a wall
-		 * cannot. Only drop an opposing dodge when the wall feeler is strong
-		 * (> 150); a mild edge feeler should not paralyse a verified swerve. */
-		if ((bias > 150 && carBias < 0) || (bias < -150 && carBias > 0))
-			carBias = 0;
-
-		bias += squeeze ? carBias / 2 : carBias;	/* squeezing: still aim for the gap, less hard */
-
+		/* carBias already verified scenery clearance along its chosen corridor.
+		 * Only let an immediate outer body wall feeler override an opposing dodge;
+		 * when both push the same way, take the stronger rather than double-summing. */
+		if ((wallBias >= 260 && effCarBias < 0) || (wallBias <= -260 && effCarBias > 0))
+			bias = wallBias / 2;
+		else if (wallBias > 0 && effCarBias >= 0)
+			bias = (wallBias > effCarBias) ? wallBias : effCarBias;
+		else if (wallBias < 0 && effCarBias <= 0)
+			bias = (wallBias < effCarBias) ? wallBias : effCarBias;
+		else
+			bias = effCarBias;
 	}
 
 	/* nudge the aim around what the plan could not see (the feelers + traffic).
@@ -228,8 +229,10 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	 * feeler at walking pace is not worth a handbrake turn) */
 	if (spd > 12 && spd <= gAlleycat.handbrakeMax && !AlleycatFeelClear(car, 0, 500 + spd * 8, ALLEYCAT_FEEL_RADIUS_NOSE))
 	{
-		int rightClear = AlleycatFeelClear(car, 512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
-		int leftClear = AlleycatFeelClear(car, -512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
+		int rightClear = AlleycatFeelClear(car, 320, 1050, ALLEYCAT_FEEL_RADIUS_SIDE) &&
+			AlleycatFeelClear(car, 512, 950, ALLEYCAT_FEEL_RADIUS_SIDE);
+		int leftClear = AlleycatFeelClear(car, -320, 1050, ALLEYCAT_FEEL_RADIUS_SIDE) &&
+			AlleycatFeelClear(car, -512, 950, ALLEYCAT_FEEL_RADIUS_SIDE);
 
 		gAlleycat.wantHandbrake = 1;
 		pad = 0;	/* a handbrake turn drives no throttle */
@@ -250,8 +253,10 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	 * (a locked wheel steers nothing). */
 	if (spd > gAlleycat.handbrakeMax && !AlleycatFeelClear(car, 0, 1100, ALLEYCAT_FEEL_RADIUS_NOSE))
 	{
-		int rightClear = AlleycatFeelClear(car, 512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
-		int leftClear = AlleycatFeelClear(car, -512, 1100, ALLEYCAT_FEEL_RADIUS_SIDE);
+		int rightClear = AlleycatFeelClear(car, 320, 1050, ALLEYCAT_FEEL_RADIUS_SIDE) &&
+			AlleycatFeelClear(car, 512, 950, ALLEYCAT_FEEL_RADIUS_SIDE);
+		int leftClear = AlleycatFeelClear(car, -320, 1050, ALLEYCAT_FEEL_RADIUS_SIDE) &&
+			AlleycatFeelClear(car, -512, 950, ALLEYCAT_FEEL_RADIUS_SIDE);
 
 		pad = AlleycatTurnSide(diff, rightClear, leftClear);
 
@@ -328,19 +333,27 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 		if (gAlleycat.steerMode)
 		{
 			int wheel = car->wheel_angle;
+			int absBias = ALLEYCAT_ABS(bias);
+			int evadeFloor = 160 + absBias / 2;
 			int lim = 511 - (spd > 30 ? (spd - 30) * 3 : 0);
-			int want = apred < ALLEYCAT_STEER_DEAD ? 0 : apred * 3 / 2;
+			int wantAngle = apred < ALLEYCAT_STEER_DEAD ? 0 : apred * 3 / 2;
 			int aw = wheel < 0 ? -wheel : wheel;
+			int signedWheel = (wheel * dir < 0) ? -aw : aw;
 
-			if (lim < 160) lim = 160;
-			if (gAlleycat.steerCap > 0 && lim > gAlleycat.steerCap) lim = gAlleycat.steerCap;
-			if (want > lim) want = lim;
+			/* Unlock front-wheel lock authority during active obstacle/vehicle swerves
+			 * so high-speed `lim = 160` does not starve an urgent dodge of steering. */
+			if (evadeFloor > 352) evadeFloor = 352;
+			if (lim < evadeFloor) lim = evadeFloor;
+			if (gAlleycat.steerCap > 0 && !dodging && absBias < 180 && lim > gAlleycat.steerCap)
+				lim = gAlleycat.steerCap;
+			if (wantAngle > lim) wantAngle = lim;
 
 			/* short of the target, or on the wrong side of centre: tap toward it */
-			if (want > 0 && (wheel * dir < 0 || aw < want))
+			if (wantAngle > 0 && (wheel * dir < 0 || aw < wantAngle))
 			{
+				int gap = wantAngle - signedWheel;
 				gAlleycat.lastSteerDir = dir;
-				fast = (want - (wheel * dir < 0 ? -aw : aw)) > ALLEYCAT_FASTSTEER_BAND;
+				fast = gap > ALLEYCAT_FASTSTEER_BAND || (absBias >= 180 && gap > 96);
 			}
 			else
 				gAlleycat.lastSteerDir = 0;
@@ -357,9 +370,11 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 			fast = apred > ALLEYCAT_FASTSTEER_BAND;
 		}
 
-		/* TIGHT TURN: a real error gets the fast lock rate (see ALLEYCAT_FASTSTEER_BAND) */
+		/* TIGHT TURN: a real error (or an active obstacle dodge when not sliding)
+		 * gets the fast lock rate (64/frame instead of 32/frame). */
 		if (gAlleycat.lastSteerDir != 0 && fast &&
-		    (spd <= gAlleycat.fastSteerMax || apred > ALLEYCAT_FASTSTEER_BAND * 3))
+		    (spd <= gAlleycat.fastSteerMax || apred > ALLEYCAT_FASTSTEER_BAND * 3 ||
+		     (ALLEYCAT_ABS(bias) >= 180 && ALLEYCAT_ABS(gAlleycat.carState.slip) < gAlleycat.slipLift)))
 			pad |= (unsigned int)CAR_PAD_FASTSTEER;
 	}
 
@@ -380,15 +395,32 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	/* Another car in our lane: lift, and brake if it is genuinely close. Going
 	 * around is the steer bias above; this is the "absolutely do not hit it"
 	 * backstop for when there is nowhere to go around. */
-	if (ahead != ALLEYCAT_AHEAD_NONE && !squeeze)
+	/* Traffic pedal discipline:
+	 *   - when a clean swerve corridor exists (!boxed), keep momentum through the
+	 *     dodge and only lift/brake if a car gets very close on the actual nose;
+	 *   - when pinched by compound traffic (boxed), scrub speed immediately so the
+	 *     gap opens and the car can thread it cleanly. */
+	if (!squeeze)
 	{
-		long long liftRange = (long long)(gAlleycat.avoidDist > ALLEYCAT_AVOID_MAX ? ALLEYCAT_AVOID_MAX : gAlleycat.avoidDist);
-
-		if (aheadD2 >= 0 && aheadD2 <= liftRange * liftRange)
+		if (dodging && boxed)
+		{
 			pad &= ~(unsigned int)CAR_PAD_ACCEL;
 
-		if (aheadD2 >= 0 && aheadD2 < 750LL * 750LL)
-			pad |= CAR_PAD_BRAKE;
+			if ((aheadD2 < 0 || aheadD2 < 1250LL * 1250LL) &&
+			    ALLEYCAT_ABS(gAlleycat.carState.slip) < gAlleycat.slipLift * 3 / 2)
+				pad |= CAR_PAD_BRAKE;
+		}
+		else if (aheadD2 >= 0)
+		{
+			long long liftR = dodging ? 850LL : (long long)(gAlleycat.avoidDist > ALLEYCAT_AVOID_MAX ? ALLEYCAT_AVOID_MAX : gAlleycat.avoidDist);
+			long long brakeR = dodging ? 580LL : 750LL;
+
+			if (aheadD2 <= liftR * liftR)
+				pad &= ~(unsigned int)CAR_PAD_ACCEL;
+
+			if (aheadD2 < brakeR * brakeR)
+				pad |= CAR_PAD_BRAKE;
+		}
 	}
 
 	/* The nose is genuinely blocked - a FRESH probe, not the coarse grid: brake.
@@ -446,7 +478,8 @@ unsigned int AlleycatDriveSteerPad(CAR_DATA* car, int aimX, int aimZ)
 	 * applied to the emergency paths (the wall-evasion handbrake turn, the
 	 * reverse burst), which need the whole lock. */
 	if (car != NULL && gAlleycat.steerCap > 0 && gAlleycat.steerCap < 352 &&
-	    !gAlleycat.wantHandbrake && gAlleycat.recoverFrames == 0)
+	    !gAlleycat.wantHandbrake && gAlleycat.recoverFrames == 0 &&
+	    ALLEYCAT_ABS(gAlleycat.lastBias) < 180)
 	{
 		if ((pad & CAR_PAD_RIGHT) && car->wheel_angle >= gAlleycat.steerCap)
 			pad &= ~(unsigned int)CAR_PAD_RIGHT;

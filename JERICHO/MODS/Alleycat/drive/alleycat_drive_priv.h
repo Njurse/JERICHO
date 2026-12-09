@@ -53,12 +53,12 @@ void AlleycatSpeedReset(void);
 #define ALLEYCAT_AHEAD_NONE	0x7fffffff
 
 /* The SAFE ZONE the feelers ask the scenery probe for, in world units. */
-#define ALLEYCAT_FEEL_RADIUS_SIDE	320	/* the four side feelers */
-#define ALLEYCAT_FEEL_RADIUS_NOSE	460	/* the nose probe */
+#define ALLEYCAT_FEEL_RADIUS_SIDE	300	/* side and dodge corridor probes */
+#define ALLEYCAT_FEEL_RADIUS_NOSE	420	/* the nose probe */
 
-int  AlleycatCarAhead(CAR_DATA* car, long long* dist2Out, int* relOut);
 int  AlleycatFeelClear(CAR_DATA* car, int off, int dist, int radius);
-int  AlleycatDodgeBias(CAR_DATA* car, int aheadRel);	/* signed aim offset around the traffic ahead */
+int  AlleycatFeelClearDir(CAR_DATA* car, int worldDir, int dist, int radius);
+int  AlleycatTrafficAvoid(CAR_DATA* car, int aimDir, int* biasOut, long long* closeD2Out, int* boxedOut);
 int  AlleycatFeelers(CAR_DATA* car, int* frontBlocked);
 int  AlleycatBiasSlew(int want);
 void AlleycatFeelReset(void);
