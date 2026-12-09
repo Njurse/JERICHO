@@ -81,6 +81,7 @@ void AlleycatRefreshConfig(void)
 	gAlleycat.vizGrid = jer_config_get_int("Alleycat", ALLEYCAT_CFG_VIZ_GRID, 0);
 	gAlleycat.vizRoad = jer_config_get_int("Alleycat", ALLEYCAT_CFG_VIZ_ROAD, 1);
 	gAlleycat.vizPath = jer_config_get_int("Alleycat", ALLEYCAT_CFG_VIZ_PATH, 1);
+	gAlleycat.vizFeel = jer_config_get_int("Alleycat", ALLEYCAT_CFG_VIZ_FEEL, 0);
 	gAlleycat.vizHud = jer_config_get_int("Alleycat", ALLEYCAT_CFG_VIZ_HUD, 1);
 
 	/* a one-shot dump request: latch it and clear the key so it fires once */
@@ -150,5 +151,6 @@ void AlleycatWriteConfigDefaults(void)
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_VIZ_GRID, gAlleycat.vizGrid);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_VIZ_ROAD, gAlleycat.vizRoad);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_VIZ_PATH, gAlleycat.vizPath);
+	jer_config_set_int("Alleycat", ALLEYCAT_CFG_VIZ_FEEL, gAlleycat.vizFeel);
 	jer_config_set_int("Alleycat", ALLEYCAT_CFG_VIZ_HUD, gAlleycat.vizHud);
 }

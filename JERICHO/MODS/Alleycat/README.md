@@ -227,8 +227,9 @@ Alleycat
   Drive to         Pick destination on map  |  Style (Traffic / Fast)
                    [Destination readout]  |  Cancel destination
   Evade settings   Pace  |  Red lights (Run / Stop)  |  Cop clearance  |  Max steer  |  [Road limit]
-  Display          Road view  |  Path view  |  Grid view  |  HUD lines
-  Debug            Steer trace (off / every N frames)  |  Dump road graph
+  Display          Road view  |  Path view  |  Feelers & dodge  |  Grid view  |  HUD lines
+  Debug            Steer trace (off / every N frames)  |  Plan log  |  Dump road graph
+                   [Steer/bias/dodge readout]  |  [Aim/clip readout]  |  [Viz/graph readout]
   L2 shortcut      On / Off
   Close
 ```
@@ -257,6 +258,7 @@ Uses dedicated `jer_hud_panel` slots `6..9` (refreshed 3×/sec; never collides w
 
 - `viz_road` (`1`): Depth-sorted road graph around the car — blue edges, yellow straight crosses, orange curve-midpoint crosses, green junction crosses.
 - `viz_path` (`1`): Current A\* route (red), goal cross (yellow), and pure-pursuit aim line (green).
+- `viz_feel` (`0`): The 7 scenery feeler rays ahead of the nose (cyan = clear, red = blocked, amber = nose blocked) plus the active steered dodge vector (magenta = clear bypass, yellow = boxed/pinched).
 - `viz_grid` (`0`): Nearby occupancy-grid samples — blocked walls/props (red) and drivable road cells (green).
 - **Road-graph dump:** Trigger **Debug -> Dump road graph** (or `dump_now = 1`) while a level is loaded to write `Alleycat_roadgraph.json` (raw world coords) and `Alleycat_roadgraph.obj` (`world / 4096`, X-mirrored for DriverLevelTool) to the working directory.
 
@@ -350,6 +352,7 @@ All keys live under `[Alleycat]` and are defined in `alleycat.h` with defaults i
 |-----|---------|-------------|
 | `viz_road` | `1` | Draw 3D road-graph nodes and edges around the car |
 | `viz_path` | `1` | Draw 3D local A\* path, goal cross, and aim vector |
+| `viz_feel` | `0` | Draw 3D scenery feeler rays and active traffic-dodge vector |
 | `viz_grid` | `0` | Draw 3D occupancy-grid blocked and road samples |
 | `viz_hud` | `1` | Show the 4-line top-left HUD readout |
 | `steer_trace` | `0` | Log `[Alleycat] steer` every `N` frames (`0` = off) plus 1 Hz `drive` lines |

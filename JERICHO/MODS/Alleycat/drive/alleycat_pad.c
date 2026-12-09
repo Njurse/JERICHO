@@ -149,6 +149,10 @@ static unsigned int AlleycatSteerPadImpl(CAR_DATA* car, int aimX, int aimZ)
 	 * SLEWED, not assigned - see AlleycatBiasSlew. */
 	bias = AlleycatBiasSlew(bias, dodging);
 	gAlleycat.lastBias = bias;
+	gAlleycat.lastWant = want;
+	gAlleycat.dodgeActive = dodging;
+	gAlleycat.dodgeSide = (bias > 20) ? 1 : ((bias < -20) ? -1 : 0);
+	gAlleycat.dodgeBoxed = boxed;
 
 	want = (want + bias) & 0xfff;
 

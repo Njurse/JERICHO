@@ -127,6 +127,7 @@
 #define ALLEYCAT_CFG_VIZ_GRID          "viz_grid"
 #define ALLEYCAT_CFG_VIZ_ROAD          "viz_road"
 #define ALLEYCAT_CFG_VIZ_PATH          "viz_path"
+#define ALLEYCAT_CFG_VIZ_FEEL          "viz_feel"
 #define ALLEYCAT_CFG_VIZ_HUD           "viz_hud"
 
 /* dump the road graph to a file the next chance the world is loaded (0/1);

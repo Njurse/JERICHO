@@ -198,6 +198,37 @@ void AlleycatMenuLabelCarGrip(void* ud, char* out, int max)
 	snprintf(out, max, "This car's grip: %d%%", gAlleycat.gripLearned);
 }
 
+void AlleycatMenuLabelDebugSteer(void* ud, char* out, int max)
+{
+	const char* dodge = "off";
+
+	(void)ud;
+	if (gAlleycat.dodgeBoxed)
+		dodge = "BOXED";
+	else if (gAlleycat.dodgeActive)
+		dodge = gAlleycat.dodgeSide > 0 ? "right" : (gAlleycat.dodgeSide < 0 ? "left" : "active");
+
+	snprintf(out, max, "Steer: diff %d  bias %d  dodge %s",
+		gAlleycat.lastDiff, gAlleycat.lastBias, dodge);
+}
+
+void AlleycatMenuLabelDebugAim(void* ud, char* out, int max)
+{
+	(void)ud;
+	snprintf(out, max, "Aim: dist %d  off %d  clip %d%%",
+		gAlleycat.aimDist, gAlleycat.aimOff, gAlleycat.aimClip);
+}
+
+void AlleycatMenuLabelDebugViz(void* ud, char* out, int max)
+{
+	(void)ud;
+	if (gAlleycat.roadBuilt)
+		snprintf(out, max, "Viz: %d/512 lines  graph %d/%d",
+			AlleycatVizLines(), gAlleycat.road.nodeCount, gAlleycat.road.edgeCount);
+	else
+		snprintf(out, max, "Viz: %d/512 lines  graph not built", AlleycatVizLines());
+}
+
 /* ------------------------------------------------------------------ */
 /* driving feel: a five-step skill ladder over the tunables that already exist     */
 /* ------------------------------------------------------------------ */

@@ -120,6 +120,7 @@ int AlleycatFeelers(CAR_DATA* car, int* frontBlocked)
 	int wspd = AlleycatWorldSpeed(car);
 	int boost = wspd * 4;
 	int bias = 0;
+	int mask = 0;
 
 	if (boost > 420)
 		boost = 420;
@@ -130,16 +131,20 @@ int AlleycatFeelers(CAR_DATA* car, int* frontBlocked)
 	 * blocked +off probe subtracts from `want` (steering LEFT), and vice versa.
 	 * The ±128 inner shoulders (~11 deg) overlap across the centreline so a pole
 	 * or corner dead ahead deflects asymmetrically before the nose brake fires. */
-	if (AlleycatFeelBlocked(0, AlleycatFeelClear(car,  512,  880 + boost / 2, ALLEYCAT_FEEL_RADIUS_SIDE))) bias -= 280;
-	if (AlleycatFeelBlocked(1, AlleycatFeelClear(car,  256, 1150 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) bias -= 170;
-	if (AlleycatFeelBlocked(2, AlleycatFeelClear(car,  128, 1050 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) bias -= 220;
-	if (AlleycatFeelBlocked(3, AlleycatFeelClear(car, -128, 1050 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) bias += 220;
-	if (AlleycatFeelBlocked(4, AlleycatFeelClear(car, -256, 1150 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) bias += 170;
-	if (AlleycatFeelBlocked(5, AlleycatFeelClear(car, -512,  880 + boost / 2, ALLEYCAT_FEEL_RADIUS_SIDE))) bias += 280;
+	if (AlleycatFeelBlocked(0, AlleycatFeelClear(car,  512,  880 + boost / 2, ALLEYCAT_FEEL_RADIUS_SIDE))) { bias -= 280; mask |= (1 << 0); }
+	if (AlleycatFeelBlocked(1, AlleycatFeelClear(car,  256, 1150 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) { bias -= 170; mask |= (1 << 1); }
+	if (AlleycatFeelBlocked(2, AlleycatFeelClear(car,  128, 1050 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) { bias -= 220; mask |= (1 << 2); }
+	if (AlleycatFeelBlocked(3, AlleycatFeelClear(car, -128, 1050 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) { bias += 220; mask |= (1 << 3); }
+	if (AlleycatFeelBlocked(4, AlleycatFeelClear(car, -256, 1150 + boost,     ALLEYCAT_FEEL_RADIUS_SIDE))) { bias += 170; mask |= (1 << 4); }
+	if (AlleycatFeelBlocked(5, AlleycatFeelClear(car, -512,  880 + boost / 2, ALLEYCAT_FEEL_RADIUS_SIDE))) { bias += 280; mask |= (1 << 5); }
 
 	if (AlleycatFeelBlocked(6, AlleycatFeelClear(car, 0, 760 + boost / 2, ALLEYCAT_FEEL_RADIUS_NOSE)))
+	{
 		*frontBlocked = 1;
+		mask |= (1 << 6);
+	}
 
+	gAlleycat.feelerMask = mask;
 	return bias;
 }
 
@@ -174,6 +179,10 @@ void AlleycatFeelReset(void)
 	sBiasApplied = 0;
 	sDodgeSide = 0;
 	sDodgeHold = 0;
+	gAlleycat.feelerMask = 0;
+	gAlleycat.dodgeActive = 0;
+	gAlleycat.dodgeSide = 0;
+	gAlleycat.dodgeBoxed = 0;
 }
 
 /* ------------------------------------------------------------------ */

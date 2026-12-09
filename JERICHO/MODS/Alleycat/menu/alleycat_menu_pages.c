@@ -61,8 +61,12 @@ static ALLEYCAT_MENU_INT sCopClearance = { "Cop clearance", ALLEYCAT_CFG_COP_CLE
 /* Display */
 static ALLEYCAT_MENU_TOGGLE sRoadView = { "Road view", ALLEYCAT_CFG_VIZ_ROAD, &gAlleycat.vizRoad, NULL, NULL };
 static ALLEYCAT_MENU_TOGGLE sPathView = { "Path view", ALLEYCAT_CFG_VIZ_PATH, &gAlleycat.vizPath, NULL, NULL };
+static ALLEYCAT_MENU_TOGGLE sFeelView = { "Feelers & dodge", ALLEYCAT_CFG_VIZ_FEEL, &gAlleycat.vizFeel, NULL, NULL };
 static ALLEYCAT_MENU_TOGGLE sGridView = { "Grid view", ALLEYCAT_CFG_VIZ_GRID, &gAlleycat.vizGrid, NULL, NULL };
 static ALLEYCAT_MENU_TOGGLE sHud = { "HUD lines", ALLEYCAT_CFG_VIZ_HUD, &gAlleycat.vizHud, NULL, NULL };
+
+/* Debug */
+static ALLEYCAT_MENU_TOGGLE sPlanLog = { "Plan log", ALLEYCAT_CFG_PLAN_LOG, &gAlleycat.planLog, NULL, NULL };
 
 /* ------------------------------------------------------------------ */
 /* the pages                                                            */
@@ -137,6 +141,7 @@ static const JER_PAUSE_MENU_ITEM sDisplayItems[] =
 {
 	ROW_TOGGLE(sRoadView),
 	ROW_TOGGLE(sPathView),
+	ROW_TOGGLE(sFeelView),
 	ROW_TOGGLE(sGridView),
 	ROW_TOGGLE(sHud),
 	ROW_BACK,
@@ -146,7 +151,11 @@ PAGE(sDisplayMenu, "Display", sDisplayItems, "alleycat.display");
 static const JER_PAUSE_MENU_ITEM sDebugItems[] =
 {
 	{ NULL, AlleycatMenuLabelTrace, AlleycatMenuActTrace, NULL, NULL, 1 },
+	ROW_TOGGLE(sPlanLog),
 	{ NULL, AlleycatMenuLabelDump, AlleycatMenuActDump, NULL, NULL, 0 },
+	{ NULL, AlleycatMenuLabelDebugSteer, NULL, NULL, NULL, 0 },
+	{ NULL, AlleycatMenuLabelDebugAim, NULL, NULL, NULL, 0 },
+	{ NULL, AlleycatMenuLabelDebugViz, NULL, NULL, NULL, 0 },
 	ROW_BACK,
 };
 PAGE(sDebugMenu, "Debug", sDebugItems, "alleycat.debug");

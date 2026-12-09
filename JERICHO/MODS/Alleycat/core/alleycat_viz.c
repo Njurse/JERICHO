@@ -24,6 +24,7 @@
 #include "behavior/alleycat_behavior.h"
 
 #include "jer_events.h"
+#include "dr2math.h"	/* RSIN, RCOS */
 
 /* the engine's depth-sorted world line (DebugOverlay.cpp, always linked) */
 extern void Debug_AddLineDepth(VECTOR& pointA, VECTOR& pointB, CVECTOR& color);
@@ -151,6 +152,56 @@ static void AlleycatDrawPath(CAR_DATA* car)
 		 gAlleycat.aimX, y, gAlleycat.aimZ, cAim);
 }
 
+/* ---- the 7 scenery feelers & active dodge vector -------------------- */
+
+static void AlleycatDrawFeelers(CAR_DATA* car)
+{
+	static const int sOffs[7] = { 512, 256, 128, -128, -256, -512, 0 };
+	static const int sBase[7] = { 880, 1150, 1050, 1050, 1150, 880, 760 };
+	static const int sHalfBoost[7] = { 1, 0, 0, 0, 0, 1, 1 };
+	CVECTOR cClear = { 60, 230, 230 };
+	CVECTOR cBlocked = { 255, 60, 40 };
+	CVECTOR cNoseBlk = { 255, 190, 40 };
+	CVECTOR cDodge = { 255, 80, 255 };
+	CVECTOR cBoxed = { 255, 220, 40 };
+	int cx = car->hd.where.t[0];
+	int y = car->hd.where.t[1] + 55;
+	int cz = car->hd.where.t[2];
+	int vx = FIXEDH(car->st.n.linearVelocity[0]);
+	int vz = FIXEDH(car->st.n.linearVelocity[2]);
+	int boost = (vx < 0 ? -vx : vx) + (vz < 0 ? -vz : vz);
+	int i;
+
+	boost *= 4;
+	if (boost > 420)
+		boost = 420;
+
+	for (i = 0; i < 7; i++)
+	{
+		int dir = (car->hd.direction + sOffs[i]) & 0xfff;
+		int dist = sBase[i] + (sHalfBoost[i] ? boost / 2 : boost);
+		int ex = cx + (int)((long long)dist * RSIN(dir) / 4096);
+		int ez = cz + (int)((long long)dist * RCOS(dir) / 4096);
+		int hit = (gAlleycat.feelerMask & (1 << i)) != 0;
+		CVECTOR col = hit ? (i == 6 ? cNoseBlk : cBlocked) : cClear;
+
+		AlleycatSeg(cx, y, cz, ex, y, ez, col);
+	}
+
+	/* Draw the steered dodge heading when active */
+	if (gAlleycat.dodgeActive || gAlleycat.lastBias != 0)
+	{
+		int steerDir = (gAlleycat.lastWant + gAlleycat.lastBias) & 0xfff;
+		int len = gAlleycat.dodgeBoxed ? 1200 : 1800;
+		int ex = cx + (int)((long long)len * RSIN(steerDir) / 4096);
+		int ez = cz + (int)((long long)len * RCOS(steerDir) / 4096);
+		CVECTOR col = gAlleycat.dodgeBoxed ? cBoxed : cDodge;
+
+		AlleycatSeg(cx, y + 25, cz, ex, y + 25, ez, col);
+		AlleycatCross(ex, y + 25, ez, 140, col);
+	}
+}
+
 /* ---- the hook ------------------------------------------------------ */
 
 int AlleycatOnDrawWorld(void* userdata, void* args)
@@ -178,6 +229,9 @@ int AlleycatOnDrawWorld(void* userdata, void* args)
 
 	if (gAlleycat.vizPath && gAlleycat.havePlan)
 		AlleycatDrawPath(car);
+
+	if (gAlleycat.vizFeel)
+		AlleycatDrawFeelers(car);
 
 	return JER_RESULT_CONTINUE;
 }

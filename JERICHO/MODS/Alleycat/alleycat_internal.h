@@ -144,6 +144,7 @@ typedef struct ALLEYCAT_STATE
 	int	vizGrid;
 	int	vizRoad;
 	int	vizPath;
+	int	vizFeel;
 	int	vizHud;
 
 	/* the current plan. Single-threaded, one plan at a time. */
@@ -166,6 +167,11 @@ typedef struct ALLEYCAT_STATE
 	int	aimOff;		/* how far the car is OFF the planned line (cross-track) */
 	int	lastSteerDir;		/* -1/0/+1: hysteresis on the steer command */
 	int	wantHandbrake;		/* set for a wall-evasion tight turn (applied via handled) */
+	int	feelerMask;		/* bits 0..6: active hold state of the 7 scenery feelers */
+	int	dodgeActive;		/* 1 while AlleycatTrafficAvoid is steering around traffic */
+	int	dodgeSide;		/* -1 left, +1 right, 0 none */
+	int	dodgeBoxed;		/* 1 when compound traffic pinched all corridors */
+	int	lastWant;		/* base aim heading (0..4095) before bias */
 
 	/* car handling (alleycat_pad.c, alleycat_traction.c, alleycat_speed.c) */
 	int	slipGain;		/* percent of the slip beyond a normal angle added to the steer error */
