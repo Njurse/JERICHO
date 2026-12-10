@@ -66,9 +66,20 @@ static int sStmSwing;			/* -1 = double support, 0 = left swinging, 1 = right swi
 static int sStmLastLeg;			/* last leg that completed a step */
 static int sStmStepAge;
 static int sStmStepDur;
+/* explicit exit: lean urgency, balance-point drift and hip speed all stay under these for STM_CALM_TICKS in a row
+ * -> the balance phase ends and control comes back (not run to a timer). The ragdoll settle gate (STM_SETTLE_MUL)
+ * is a separate path (ragdoll.c, sSettle) and does not hold a stumble open. */
+#define STM_CALM_URG	0.30f
+#define STM_CALM_DRIFT	14.0f
+#define STM_CALM_SPEED	1.1f
+#define STM_CALM_TICKS	10
+#define STM_STEP_LATCH	26	/* ticks after a step during which an opposite-direction step is held back ... */
+#define STM_STEP_REVERSE 28.0f	/* ... unless the capture point is this far (units) from the stance centre */
 #define STM_STEP_NEED	9.0f	/* capture point this far (units) outside the stance centre starts a catch step */
 #define STM_STEP_HOLD	3	/* ... for this many ticks in a row (reaction time) */
 static int sStmDown;			/* this ragdoll started as a stumble: uses STM_SETTLE_MUL */
+static V3 sStmDirLatch;		/* direction of the last catch step */
+static int sStmDirTick = -1000;	/* sStmAge when it was chosen */
 static V3 sStmCapRaw;			/* unfiltered capture point (trigger); the filtered one only aims the landing */
 static int sStmNeedHold;		/* ticks the step trigger has held (reaction delay) */
 static int sStmCooldown;		/* brief double-support beat between catch steps */
@@ -241,6 +252,8 @@ static void StumbleBalance(void)
 		sStmCooldown = 0;
 		sStmStable = 0;
 		sStmRecovered = 0;
+		sStmDirTick = -1000;
+		sStmDirLatch = v3(0, 0, 0);
 
 		/* pick sStmLastLeg so the FIRST catch-step uses the outer leg on side shoves, or trailing leg on fore/aft shoves */
 		latShove = vdot(sStmDir, latL);
@@ -385,6 +398,20 @@ static void StumbleBalance(void)
 			moveDist = sqrtf((to.x - sStmAnchor[s].x) * (to.x - sStmAnchor[s].x) +
 					 (to.z - sStmAnchor[s].z) * (to.z - sStmAnchor[s].z));
 
+			/* latch: right after a step, a step the opposite way is held back unless the drift is large - this is
+			 * what made him rock back and forth */
+			{
+				V3 sd = vnorm(v3(to.x - sStmAnchor[s].x, 0.0f, to.z - sStmAnchor[s].z), v3(0.0f, 0.0f, 0.0f));
+
+				if (sStmAge - sStmDirTick < STM_STEP_LATCH && vdot(sd, sStmDirLatch) < -0.3f && need < STM_STEP_REVERSE)
+					moveDist = 0.0f;
+				else if (moveDist > 6.5f)
+				{
+					sStmDirLatch = sd;
+					sStmDirTick = sStmAge;
+				}
+			}
+
 			if (moveDist > 6.5f)
 			{
 				float urg = fminf(1.0f, need / 52.0f);
@@ -424,8 +451,10 @@ static void StumbleBalance(void)
 		if (sStmDriftLen > 4.0f)
 		{
 			V3 nw = v3(-drift.x / sStmDriftLen, 0.0f, -drift.z / sStmDriftLen);
+			/* a reversal of direction is eased in slowly unless the drift is large */
+			float k = (vdot(nw, holdOpp) < -0.3f && sStmDriftLen < 24.0f) ? 0.03f : 0.15f;
 
-			holdOpp = vnorm(vadd(vmul(holdOpp, 0.85f), vmul(nw, 0.15f)), nw);
+			holdOpp = vnorm(vadd(vmul(holdOpp, 1.0f - k), vmul(nw, k)), nw);
 		}
 
 		sStmOpp = holdOpp;
@@ -885,10 +914,10 @@ static void StumbleTick(void)
 			V3 pv = vsub(sP[J_HIPS], sQ[J_HIPS]);
 			float hSpd = sqrtf(pv.x * pv.x + pv.z * pv.z);
 
-			if (sStmAge >= 18 && fade < 0.35f && sStmSwing < 0 &&
-			    sStmDriftLen < 17.0f && hSpd < 1.35f && hy > sStmTorsoH * 0.72f)
+			if (sStmAge >= 20 && sStmSwing < 0 && sStmUrg < STM_CALM_URG &&
+			    sStmDriftLen < STM_CALM_DRIFT && hSpd < STM_CALM_SPEED && hy > sStmTorsoH * 0.72f)
 			{
-				if (++sStmStable >= 9)
+				if (++sStmStable >= STM_CALM_TICKS)
 				{
 					sStmRecovered = 1;
 					jer_log("ragdoll: stumble recovered upright at tick %d\n", sStmAge);
