@@ -74,6 +74,9 @@
 #define RD_SLIDE_DECEL		1.6f	/* a fast slide loses at most this much speed per grounded tick (units/tick) */
 #define RD_BAIL_CLAMP		400.0f	/* max joint speed after a bail-out (a car can be going much faster than a hit) */
 #define RD_BAIL_KICK		0.10f	/* outward kick through the door, fraction of the car speed */
+#define RD_BAIL_SIDE		0.14f	/* extra push perpendicular to the car's heading, away from it: fraction of the car speed */
+#define RD_BAIL_SIDE_MAX	9.0f	/* ... capped, units/tick */
+#define RD_BAIL_CAR_REACT	0.04f	/* the car gets this fraction of the ped's side impulse back (ped mass / car mass, roughly) */
 #define RD_BAIL_TUMBLE		0.004f	/* forward pitch rate (rad/tick) per unit of car speed, capped */
 #define RD_LIMB_THICKNESS	6.0f	/* non-foot joints rest this far above the plane */
 #define RD_BIAS_CLAMP		30.0f	/* max trusted lowest-joint-to-ground offset */
@@ -4225,7 +4228,7 @@ static void SeedBail(void)
 	M3 F = BodyFrame(sP);
 	V3 fwd = m3_apply(&F, sFwdC);
 	V3 lat = vsub(sP[J_LHIP], sP[J_RHIP]);
-	V3 seat, shift, up = v3(0, -1, 0), dn = v3(0, 1, 0), dirT, v[RD_NJ];
+	V3 seat, shift, up = v3(0, -1, 0), dn = v3(0, 1, 0), dirT, v[RD_NJ], sideV;
 	V3 car = sBailCar;
 	float g0, cA, cB, cy, pelvisY, speed, wp, wr, kick, lift;
 	int i, side;
@@ -4318,6 +4321,25 @@ static void SeedBail(void)
 	lift = speed * 0.10f;
 	if (lift > 5.0f) lift = 5.0f;
 
+	/* perpendicular push: sideways off the car's heading, on the side the ped left from */
+	{
+		V3 perp = v3(-dirT.z, 0.0f, dirT.x);
+
+		if (vdot(perp, sBailOut) < 0.0f)
+			perp = vmul(perp, -1.0f);
+
+		sideV = vmul(perp, fminf(speed * RD_BAIL_SIDE, RD_BAIL_SIDE_MAX));
+
+		/* equal and opposite (scaled by the mass ratio) on the car */
+		if (sBailCarId >= 0 && sBailCarId < MAX_CARS && car_data[sBailCarId].controlType != 0)
+		{
+			CAR_DATA* bc = &car_data[sBailCarId];
+
+			bc->st.n.linearVelocity[0] -= (int)(sideV.x * RD_BAIL_CAR_REACT * 4096.0f);
+			bc->st.n.linearVelocity[2] -= (int)(sideV.z * RD_BAIL_CAR_REACT * 4096.0f);
+		}
+	}
+
 	for (i = 0; i < RD_NJ; i++)
 	{
 		V3 r = vsub(sP[i], sP[J_ROOT]);
@@ -4329,7 +4351,7 @@ static void SeedBail(void)
 		/* the car's velocity at this point: translation + yaw rate x offset from its centre */
 		w = v3(sBailV.x + sBailYaw * rc.z, sBailV.y, sBailV.z - sBailYaw * rc.x);
 		/* kick out of the door and a little lift */
-		w = vadd(w, vadd(vmul(sBailOut, kick), v3(0.0f, -lift, 0.0f)));
+		w = vadd(w, vadd(vadd(vmul(sBailOut, kick), sideV), v3(0.0f, -lift, 0.0f)));
 		/* forward pitch about the pelvis (head goes forward, feet trail) and a roll out of the door */
 		w = vadd(w, vadd(vmul(dirT, wp * h), v3(0.0f, wp * a, 0.0f)));
 		w = vadd(w, vadd(vmul(sBailOut, wr * h), v3(0.0f, wr * ao, 0.0f)));
