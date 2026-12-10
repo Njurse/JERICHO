@@ -98,8 +98,8 @@
 #define RD_CAR_IMPACT_GAIN	1.6f	/* x car speed: a car (~1500 kg) hitting an 80 kg body, e ~0.3, plus the push that follows */	/* ped speed / car speed (80 kg vs ~1500 kg, mostly inelastic) */
 #define RD_HIT_UP		0.35f	/* extra upward speed as a share of the car speed */
 #define RD_SETTLE_SPEED		1.2f	/* every joint slower than this (units / tick) counts as settled */
-#define RD_SETTLE_TICKS		40	/* ~1.3 s settled, then get up */
-#define RD_GETUP_MIN_TICKS	45	/* never get up sooner than this after going down */
+#define RD_SETTLE_TICKS		70	/* ~1.3 s settled, then get up */
+#define RD_GETUP_MIN_TICKS	75	/* never get up sooner than this after going down */
 #define RD_HIT_COOLDOWN		45	/* ticks after getting up before another hit counts */
 #define RD_VEL_CLAMP		60.0f	/* max joint speed after a hit, units / tick */
 
