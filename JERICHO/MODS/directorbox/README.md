@@ -35,7 +35,7 @@ directly ahead, ±90° at the flanks.
 
 | shot | azimuth | distance | height | character |
 |---|---:|---:|---:|---|
-| `CHASE` | 0° | 1150 | 400 | behind and slightly above; cuts early when a car sits on the camera-to-subject line for a third of a second |
+| `CHASE` | 0° | 1150 | 400 | behind and slightly above |
 | `FRONT 3/4` | 150° | 1050 | 300 | ahead-right, looking back |
 | `SIDE` | 90° | 1350 | 220 | flank tracking |
 | `LOW` | 35° | 650 | 180 | close, low rear-quarter (raised clear of the road) |

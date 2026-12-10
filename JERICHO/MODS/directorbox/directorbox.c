@@ -220,7 +220,7 @@ static int dbOnCamera(void* ud, void* args)
 		|| (def != NULL && def->done != NULL && st->ticks >= DB_MIN_HOLD_TICKS && def->done(st, a)))
 	{
 		if (st->ticks < dbShotTicks(st))
-			DB_LOG(st, "[directorbox] %s: framing spent (subject out of frame or view blocked) - cutting early at t=%d\n",
+			DB_LOG(st, "[directorbox] %s: subject out of frame - cutting early at t=%d\n",
 				def->name, st->ticks);
 
 		st->bagPos++;
