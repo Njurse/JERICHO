@@ -58,6 +58,7 @@ static int sStmSwing;			/* -1 = double support, 0 = left swinging, 1 = right swi
 static int sStmLastLeg;			/* last leg that completed a step */
 static int sStmStepAge;
 static int sStmStepDur;
+static int sStmNeedHold;		/* ticks the step trigger has held (reaction delay) */
 static int sStmCooldown;		/* brief double-support beat between catch steps */
 static V3 sStmStepFrom;
 static V3 sStmStepTo;
@@ -250,6 +251,18 @@ static void StumbleBalance(void)
 	chestOff = v3(sP[J_JOINT_1].x - sP[J_HIPS].x, 0.0f, sP[J_JOINT_1].z - sP[J_HIPS].z);
 	cap = v3(com.x + comV.x * 6.5f + chestOff.x * 0.65f, 0.0f, com.z + comV.z * 6.5f + chestOff.z * 0.65f);
 
+	/* reaction latency: the capture point the legs react to is heavily low-passed (~0.25 s lag) */
+	{
+		static V3 capF;
+
+		if (sStmAge <= 1)
+			capF = cap;
+
+		capF.x += (cap.x - capF.x) * 0.10f;
+		capF.z += (cap.z - capF.z) * 0.10f;
+		cap = v3(capF.x, 0.0f, capF.z);
+	}
+
 	/* update catch-step gait */
 	if (sStmSwing >= 0)
 	{
@@ -262,7 +275,7 @@ static void StumbleBalance(void)
 		sStmStepAge++;
 
 		/* re-aim landing spot during first half of swing if CoM velocity shifted */
-		if (sStmStepAge <= (sStmStepDur + 1) / 2)
+		if (0)	/* committed: the landing spot is chosen at lift-off and never re-aimed */
 		{
 			V3 raw = v3(cap.x + latL.x * sideS * hipHalfW, 0.0f, cap.z + latL.z * sideS * hipHalfW);
 			V3 hipPred = v3(sP[hipJ].x + comV.x * 3.0f, sP[hipJ].y, sP[hipJ].z + comV.z * 3.0f);
@@ -328,7 +341,9 @@ static void StumbleBalance(void)
 		dR = sqrtf((sP[J_RHIP].x - sStmAnchor[1].x) * (sP[J_RHIP].x - sStmAnchor[1].x) +
 			   (sP[J_RHIP].z - sStmAnchor[1].z) * (sP[J_RHIP].z - sStmAnchor[1].z));
 
-		if (sStmCooldown == 0 && (need > 18.0f || dL > maxStride * 0.92f || dR > maxStride * 0.92f))
+		{ static int hold; hold = (need > 18.0f || dL > maxStride * 0.92f || dR > maxStride * 0.92f) ? hold + 1 : 0; sStmNeedHold = hold; }
+
+		if (sStmCooldown == 0 && sStmNeedHold >= 4 && (need > 18.0f || dL > maxStride * 0.92f || dR > maxStride * 0.92f))
 		{
 			float latErr = (cap.x - mid.x) * latL.x + (cap.z - mid.z) * latL.z;
 			int s;
@@ -407,8 +422,8 @@ static void StumbleBalance(void)
 		if (sStmAge <= 1) { fU = sStmUrg; fF = rawF; fL = rawL; }
 
 		fU += (sStmUrg - fU) * 0.07f;
-		fF += (rawF * sStmUrg - fF) * 0.07f;
-		fL += (rawL * sStmUrg - fL) * 0.07f;
+		fF += (rawF * sStmUrg - fF) * 0.035f;
+		fL += (rawL * sStmUrg - fL) * 0.035f;
 		sStmUrg = fU;
 		cf = (fU > 0.02f) ? fF / fU : 0.0f;
 		cl = (fU > 0.02f) ? fL / fU : 0.0f;
@@ -417,17 +432,17 @@ static void StumbleBalance(void)
 	}
 
 	/* a slow, uneven flail: the arms wave in opposition, bigger when the fall is closer */
-	pump = sinf((float)sStmAge * 0.17f) * (0.10f + 0.16f * sStmUrg);
+	pump = sinf((float)sStmAge * 0.07f) * (0.03f + 0.05f * sStmUrg);
 
 	/* arms reach and windmill opposite the fall as counterweight levers:
 	 * - tipping forward (cf < 0): arms sweep back & high; tipping back (cf > 0): arms thrust forward & up
 	 * - tipping right (cl > 0): left arm reaches wide & high left while right arm sweeps across; and vice versa */
 	{
-		float uBase = -0.15f + 0.40f * sStmUrg;
-		float lOut = 0.10f + 0.30f * sStmUrg + 0.22f * cl;
-		float rOut = 0.10f + 0.30f * sStmUrg - 0.22f * cl;
-		float lf = cf * (0.55f * sStmUrg) + pump;
-		float rf = cf * (0.55f * sStmUrg) - pump;
+		float uBase = -0.35f + 0.30f * sStmUrg;
+		float lOut = 0.12f + 0.16f * sStmUrg + 0.12f * cl;
+		float rOut = 0.12f + 0.16f * sStmUrg - 0.12f * cl;
+		float lf = -cf * (0.30f * sStmUrg) + pump;	/* arms reach toward the fall, slowly */
+		float rf = -cf * (0.30f * sStmUrg) - pump;
 
 		if (lOut < 0.08f) lOut = 0.08f;
 		if (rOut < 0.08f) rOut = 0.08f;
