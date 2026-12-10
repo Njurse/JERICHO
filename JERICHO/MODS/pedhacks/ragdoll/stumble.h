@@ -187,6 +187,16 @@ static void StumbleBalance(void)
 	com = ComPos();
 	comV = ComVel(vel);
 
+	/* soft deadzone: near-zero velocity is noise, its direction must not drive steps / lean / arms */
+	{
+		float sp = sqrtf(comV.x * comV.x + comV.z * comV.z);
+
+		if (sp < 0.6f)
+			comV = v3(0.0f, comV.y, 0.0f);
+		else
+			comV = v3(comV.x * (sp - 0.6f) / sp, comV.y, comV.z * (sp - 0.6f) / sp);
+	}
+
 	if (!sStmIkInit)
 	{
 		float latShove;
@@ -371,7 +381,23 @@ static void StumbleBalance(void)
 	drift = v3((com.x - sStmSup.x) + comV.x * 4.5f, 0.0f, (com.z - sStmSup.z) + comV.z * 4.5f);
 	sStmDriftLen = sqrtf(drift.x * drift.x + drift.z * drift.z);
 	sStmUrg = fminf(1.0f, sStmDriftLen / 40.0f);
-	sStmOpp = (sStmDriftLen > 1.0f) ? v3(-drift.x / sStmDriftLen, 0.0f, -drift.z / sStmDriftLen) : v3(0.0f, 0.0f, 0.0f);
+	/* direction hysteresis: only follow the drift once it clearly exceeds a small band, and blend toward it */
+	{
+		static V3 holdOpp;
+
+		if (sStmAge <= 1)
+			holdOpp = v3(0.0f, 0.0f, 0.0f);
+
+		if (sStmDriftLen > 9.0f)
+		{
+			V3 nw = v3(-drift.x / sStmDriftLen, 0.0f, -drift.z / sStmDriftLen);
+
+			holdOpp = vnorm(vadd(vmul(holdOpp, 0.75f), vmul(nw, 0.25f)), nw);
+		}
+
+		sStmOpp = holdOpp;
+		sStmUrg *= (sStmDriftLen > 9.0f) ? 1.0f : sStmDriftLen / 9.0f;
+	}
 
 	/* low-pass the drive so noise in the drift doesn't make the arms (and steps) twitch */
 	{
@@ -426,6 +452,25 @@ static void StumbleBalance(void)
 		sStmArmR[1].l = -(rOut - 0.25f * cl);
 
 		sStmArmR[2] = sStmArmR[1];
+
+		/* stability returning (calm drive): arms come down to the standing pose to help straighten up */
+		{
+			float k = (0.40f - sStmUrg) / 0.28f;
+			int a;
+
+			k = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k;
+			k = k * k * (3.0f - 2.0f * k);
+
+			for (a = 0; a < 3; a++)
+			{
+				sStmArmL[a].f -= sStmArmL[a].f * k;
+				sStmArmL[a].u += (-0.95f - sStmArmL[a].u) * k;
+				sStmArmL[a].l += (0.12f - sStmArmL[a].l) * k;
+				sStmArmR[a].f -= sStmArmR[a].f * k;
+				sStmArmR[a].u += (-0.95f - sStmArmR[a].u) * k;
+				sStmArmR[a].l += (-0.12f - sStmArmR[a].l) * k;
+			}
+		}
 
 		sStmHeadDir.f = 0.25f * cf * sStmUrg;
 		sStmHeadDir.u = 1.0f;
