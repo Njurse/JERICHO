@@ -13,6 +13,13 @@
 #define STM_SUG_ACCEL	0.32f	/* peak suggestion push, units/tick^2, at mag 1 and 100% strength */
 #define STM_DUR_MIN	24	/* suggestion length at mag 0, ticks */
 #define STM_DUR_SPAN	96	/* ... plus this at mag 1 (about 4 s) */
+/* time constants, in ticks (30 per second): a limb closes 63% of the gap to its target in this long.
+ * Exponential ease: fast to start, slow to arrive, never a snap. Human-range values. */
+#define STM_TAU_ARM	24.0f	/* arms: 0.8 s */
+#define STM_TAU_HEAD	18.0f	/* head */
+#define STM_TAU_LEAN	14.0f	/* the lean / drift estimate that drives the arms and steps */
+#define STM_SETTLE_MUL	2.5f	/* a stumble ragdoll must be this much stiller (RD_SETTLE_SPEED / this) to count as settled and get up */
+
 #define STM_ANG_DAMP	0.22f	/* share of each joint's velocity relative to the hips removed per tick */
 #define STM_LEAN_LOST	0.98f	/* head offset from hips / head height above hips -> give up and fall */
 #define STM_LOST_FADE	8	/* ticks over which legs/arms buckle once balance is lost */
@@ -61,6 +68,7 @@ static int sStmStepAge;
 static int sStmStepDur;
 #define STM_STEP_NEED	9.0f	/* capture point this far (units) outside the stance centre starts a catch step */
 #define STM_STEP_HOLD	3	/* ... for this many ticks in a row (reaction time) */
+static int sStmDown;			/* this ragdoll started as a stumble: uses STM_SETTLE_MUL */
 static V3 sStmCapRaw;			/* unfiltered capture point (trigger); the filtered one only aims the landing */
 static int sStmNeedHold;		/* ticks the step trigger has held (reaction delay) */
 static int sStmCooldown;		/* brief double-support beat between catch steps */
@@ -431,9 +439,9 @@ static void StumbleBalance(void)
 
 		if (sStmAge <= 1) { fU = sStmUrg; fF = rawF; fL = rawL; }
 
-		fU += (sStmUrg - fU) * 0.07f;
-		fF += (rawF * sStmUrg - fF) * 0.05f;
-		fL += (rawL * sStmUrg - fL) * 0.05f;
+		fU += (sStmUrg - fU) * (1.0f - expf(-1.0f / STM_TAU_LEAN));
+		fF += (rawF * sStmUrg - fF) * (1.0f - expf(-1.0f / STM_TAU_LEAN));
+		fL += (rawL * sStmUrg - fL) * (1.0f - expf(-1.0f / STM_TAU_LEAN));
 		sStmUrg = fU;
 		cf = (fU > 0.02f) ? fF / fU : 0.0f;
 		cl = (fU > 0.02f) ? fL / fU : 0.0f;
@@ -503,26 +511,23 @@ static void StumbleBalance(void)
 		sStmHeadDir.u = 1.0f;
 		sStmHeadDir.l = 0.20f * cl * sStmUrg;
 
-		/* momentum: limbs are driven through a damped spring so they accelerate and decelerate, never snap */
+		/* limbs ease toward their targets exponentially (time constants STM_TAU_*), never snap */
 		{
-			static ActDir cur[7], vel[7];
+			static ActDir cur[7];
+			static const float kTau[7] = { STM_TAU_ARM, STM_TAU_ARM, STM_TAU_ARM, STM_TAU_ARM, STM_TAU_ARM, STM_TAU_ARM, STM_TAU_HEAD };
 			ActDir* tgt[7] = { &sStmArmL[0], &sStmArmL[1], &sStmArmL[2], &sStmArmR[0], &sStmArmR[1], &sStmArmR[2], &sStmHeadDir };
 			int n;
 
 			for (n = 0; n < 7; n++)
 			{
-				if (sStmAge <= 1)
-				{
-					cur[n] = *tgt[n];
-					vel[n].f = vel[n].u = vel[n].l = 0.0f;
-				}
+				float al = 1.0f - expf(-1.0f / kTau[n]);
 
-				vel[n].f = vel[n].f * 0.80f + (tgt[n]->f - cur[n].f) * 0.011f;
-				vel[n].u = vel[n].u * 0.80f + (tgt[n]->u - cur[n].u) * 0.011f;
-				vel[n].l = vel[n].l * 0.80f + (tgt[n]->l - cur[n].l) * 0.011f;
-				cur[n].f += vel[n].f;
-				cur[n].u += vel[n].u;
-				cur[n].l += vel[n].l;
+				if (sStmAge <= 1)
+					cur[n] = *tgt[n];
+
+				cur[n].f += (tgt[n]->f - cur[n].f) * al;
+				cur[n].u += (tgt[n]->u - cur[n].u) * al;
+				cur[n].l += (tgt[n]->l - cur[n].l) * al;
 				*tgt[n] = cur[n];
 			}
 		}
@@ -745,6 +750,7 @@ int ragdoll_stumble_active(void)
 static void StumbleCancel(void)
 {
 	sStmUntil = 0;
+	sStmDown = 0;
 	sStmSteer = v3(0, 0, 0);
 	sStmBalStr = 0.0f;
 	sStmIkInit = 0;
@@ -791,6 +797,7 @@ static int StumbleBegin(V3 dir, float mag)
 	sHitPending = 1;
 	sHitTriggered = 1;
 	sCause = "stumble";
+	sStmDown = 1;
 	ragdoll_set_state(RAGDOLL_FULL);
 
 	if (sState == RD_IDLE)
