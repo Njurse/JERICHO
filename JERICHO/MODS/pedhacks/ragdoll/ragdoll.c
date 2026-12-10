@@ -2682,7 +2682,7 @@ static void Step(void)
 				mv = l;
 		}
 
-		sSettle = (mv < RD_SETTLE_SPEED && !held) ? sSettle + 1 : 0;
+		sSettle = (mv < ((sStmDown && sB == &sBodies[0]) ? RD_SETTLE_SPEED / STM_SETTLE_MUL : RD_SETTLE_SPEED) && !held) ? sSettle + 1 : 0;
 
 		{
 			int nt2 = 0, grace2 = (FrameCnt < sBailGraceUntil);
