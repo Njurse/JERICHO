@@ -190,24 +190,43 @@ def build_armature(name="JERICHO_Ped"):
     for i in range(1, 23):
         children[ROUTE[i]].append(i)
 
+    # Tidy layout: heads are the engine joints (never moved). Each bone's tail sits exactly on its
+    # MAIN child's head and that child is connected, so the chains read as one skeleton:
+    #   ROOT>LOWERBACK>JOINT_1>NECK>HEAD, LSHOULDER>LELBOW>LHAND>LFINGERS, LHIP>LKNEE>LFOOT>LTOE (+ R).
+    # Bones with several children (JOINT_1 -> shoulders, HIPS -> hips, LOWERBACK -> HIPS/JOINT) keep the
+    # side branches as unconnected children, which is how the engine tree really is.
+    MAIN = {"ROOT": "LOWERBACK", "LOWERBACK": "JOINT_1", "JOINT_1": "NECK", "NECK": "HEAD"}
+    for s_ in ("L", "R"):
+        for a_, b_ in (("SHOULDER", "ELBOW"), ("ELBOW", "HAND"), ("HAND", "FINGERS"),
+                       ("HIP", "KNEE"), ("KNEE", "FOOT"), ("FOOT", "TOE")):
+            MAIN[s_ + a_] = s_ + b_
+    TIP = {"HEAD": 28, "LFINGERS": 14, "RFINGERS": 14, "LTOE": 10, "RTOE": 10, "JOINT": 7}   # leaf lengths, engine units
     ebs = []
     for i in range(23):
         eb = arm.edit_bones.new(BONES[i])
         eb.head = bpos(i)
-        best, dist = None, 0.0
-        for c in children[i]:
-            d = (bpos(c) - bpos(i)).length
-            if d > dist:
-                best, dist = c, d
-        if best is not None and dist > 3 * SCALE:
-            eb.tail = bpos(i) + (bpos(best) - bpos(i)).normalized() * dist * 0.9
+        m = MAIN.get(BONES[i])
+        if m is not None:
+            eb.tail = bpos(BONES.index(m))
+        elif BONES[i] == "HIPS":      # pelvis: short bar between the two hip sockets
+            eb.tail = (bpos(BONES.index("LHIP")) + bpos(BONES.index("RHIP"))) * 0.5
         else:
             if ROUTE[i] >= 0 and (bpos(i) - bpos(ROUTE[i])).length > 1e-6:
                 d = (bpos(i) - bpos(ROUTE[i])).normalized()
             else:
                 d = Vector((0, 0, 1))
-            eb.tail = bpos(i) + d * 8 * SCALE
+            eb.tail = bpos(i) + d * TIP.get(BONES[i], 8) * SCALE
         ebs.append(eb)
+
+    # Hands: the engine's wrist and finger joints zigzag against the forearm (z 11 -> -2 -> 4), so a hand
+    # bone tailed onto the finger joint looked crooked. Point HAND and FINGERS along the forearm instead;
+    # the FINGERS head stays on its engine joint (just no longer connected), so poses are unchanged:
+    # clips are engine rotations and every import/export goes through each bone's rest orientation.
+    for s_ in ("L", "R"):
+        el, ha, fi = (ebs[BONES.index(s_ + n_)] for n_ in ("ELBOW", "HAND", "FINGERS"))
+        fdir = (ha.head - el.head).normalized()
+        ha.tail = ha.head + fdir * (fi.head - ha.head).length
+        fi.tail = fi.head + fdir * TIP[s_ + "FINGERS"] * SCALE
 
     # Same local-axis convention on every bone (so rotation values read alike on all of them and on
     # both rigs): +Y along the bone, +Z up for bones that run sideways/forward, +Z forward for
@@ -217,7 +236,7 @@ def build_armature(name="JERICHO_Ped"):
         eb.align_roll(Vector((0, -1, 0)) if abs(d.z) > 0.7 else Vector((0, 0, 1)))
     for i in range(1, 23):
         ebs[i].parent = ebs[ROUTE[i]]
-        ebs[i].use_connect = False
+        ebs[i].use_connect = MAIN.get(BONES[ROUTE[i]]) == BONES[i] and not BONES[i].endswith("FINGERS")
     bpy.ops.object.mode_set(mode="OBJECT")
     for pb in obj.pose.bones:
         pb.rotation_mode = "QUATERNION"
@@ -432,6 +451,19 @@ def register_gui():
             self.report({"INFO"}, "exported %d frames" % len(fr))
             return {"FINISHED"}
 
+    class JER_OT_character(bpy.types.Operator):
+        bl_idname = "jericho.show_character"
+        bl_label = "Show character"
+        name: bpy.props.StringProperty()
+
+        def execute(self, ctx):
+            for ob in bpy.data.objects:
+                if ob.type == "MESH" and ob.parent is not None and ob.parent.type == "ARMATURE":
+                    hide = ob.name != self.name
+                    ob.hide_viewport = hide
+                    ob.hide_render = hide
+            return {"FINISHED"}
+
     class JER_PT_panel(bpy.types.Panel):
         bl_label = "JERICHO clips"
         bl_idname = "JER_PT_panel"
@@ -443,13 +475,30 @@ def register_gui():
             self.layout.operator("jericho.build_rig")
             self.layout.operator("jericho.import_clip")
             self.layout.operator("jericho.export_clip")
+            box = self.layout.box()
+            box.label(text="Preview mesh (same skeleton)")
+            for ob in bpy.data.objects:
+                if ob.type == "MESH" and ob.parent is not None and ob.parent.type == "ARMATURE":
+                    box.operator("jericho.show_character", text=ob.name).name = ob.name
 
-    for c in (JER_OT_build, JER_OT_import, JER_OT_export, JER_PT_panel):
+    global _GUI_CLASSES
+    unregister_gui()
+    _GUI_CLASSES = (JER_OT_build, JER_OT_import, JER_OT_export, JER_OT_character, JER_PT_panel)
+    for c in _GUI_CLASSES:
+        bpy.utils.register_class(c)
+
+
+_GUI_CLASSES = ()
+
+
+def unregister_gui():
+    global _GUI_CLASSES
+    for c in reversed(_GUI_CLASSES):
         try:
             bpy.utils.unregister_class(c)
         except Exception:
             pass
-        bpy.utils.register_class(c)
+    _GUI_CLASSES = ()
 
 
 def script_dir():

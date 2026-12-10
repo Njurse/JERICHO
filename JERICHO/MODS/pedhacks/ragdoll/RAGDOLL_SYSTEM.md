@@ -48,7 +48,7 @@ build (it uses reference parameters for `Debug_AddLine`), but is written as C.
    1. angular damping (each joint's velocity relative to its parent bleeds off), Verlet integrate with gravity;
    2. queued pushes (`sPendPush`, spin);
    3. gather up to 6 nearby cars -> two convex plane-sets each (see B);
-   4. **12 solver iterations**: bone-length distance constraints, rigid torso cluster, joint cones/hinges (hip, shoulder, knee, elbow, neck, hand, foot), muscle-tone bend for knees/elbows (fades over 1.5 s), bone lengths again, ground plane (`MapHeight`), push joints out of car hulls;
+   4. **12 solver iterations**: bone-length distance constraints, rigid torso cluster, joint cones/hinges (hip, shoulder, knee, elbow, neck, hand, foot), muscle-tone bend for knees/elbows (fades over 1.5 s), bone lengths again, ground plane (`MapHeight`), push joints out of the cars' triangle meshes (swept against the car's motion);
    5. car contact: hit joints take the car's velocity x impact gain, neighbours within 2 bones are whipped along;
    6. sounds, blood, ground friction (and bounce on first touch), "settled" counter.
 5. **`PublishPose()`**: for each bone i = 1..21, build a 3x3 = `arc(captured segment dir rotated by the body rotation -> current segment dir) x body rotation x captured animated matrix`, and call `jer_anim_set_bone_matrix`. With nothing moved the output equals the animated pose exactly. Log `ragdoll: pose check` shows the max error for the first 4 frames.
@@ -118,7 +118,8 @@ Position-based Verlet **points + distance constraints**, not rigid bodies: there
 | `RD_HIT_MIN_SPEED`, `RD_HIT_RADIUS`, `RD_HIT_UP` | 6, 16, 0.35 | Car-hit trigger: min car speed, body sphere radius, upward share. |
 | `RD_VEL_CLAMP` | 60 | Max joint speed after a hit. |
 | `RD_SETTLE_SPEED`, `RD_SETTLE_TICKS`, `RD_GETUP_MIN_TICKS`, `RD_HIT_COOLDOWN` | 0.7, 40, 45, 45 | Get-up timing (car hits / bail-outs only). |
-| `RD_HULL_*` | belt 0.1, cabin W 0.88, base 0.55, roof 0.25 | Shape of the two-piece car hull built from the engine's car box (`colBox`, half extents). |
+| `RD_HULL_*` | belt 0.1, cabin W 0.88, base 0.55, roof 0.25 | Fallback only: shape of the two-piece box hull used when a car's mesh cannot be read or disagrees with `colBox`. |
+| `RD_HIT_MIN_SPEED`, `RD_HIT_MIN_CLOSING`, `RD_HIT_RADIUS` | 3, 1.5, 18 | Car-hit test: car speed, closing speed along the contact normal (a graze counts), body-sphere radius. |
 | `RD_BOUNCE`, `RD_BOUNCE_MIN` | 0.25 (**unused**), 3.0 | Real bounce comes from the menu row; `MIN` = impact speed below which nothing bounces. |
 | `RD_*_COS` (hip .42, shoulder -.34, knee -.766, elbow -.819, neck .77, hand .5, foot .5) | | Joint limits as cosines of the maximum angle from the cone axis. |
 | `RD_ANG_DAMP`, `RD_ANG_DAMP_DISTAL` | 0.03, 0.05 | Fraction of relative-to-parent velocity bled per tick. |
@@ -143,7 +144,7 @@ Position-based Verlet **points + distance constraints**, not rigid bodies: there
 | Cars & bail-out | Auto get up after hit | `ragdoll_auto_getup` | On | Car-hit and bail-out ragdolls stand up when settled. |
 | Cars & bail-out | Bail out at speed | `ragdoll_bail_out` | Off | Exit a moving car by being thrown out. |
 | Cars & bail-out | Traffic ignores ped | `ragdoll_traffic_ignore` | Off | Civilian AI stops treating the on-foot player as an obstacle. |
-| Cars & bail-out | Car collision | `ragdoll_cars` | On | Joints collide with car hulls. |
+| Cars & bail-out | Car collision | `ragdoll_cars` | On | Joints collide with the car's own triangle mesh (box hull fallback). |
 | Sound | Impact sounds / Volume | `ragdoll_sounds`, `ragdoll_volume_pct` | On / 100 | |
 | Effects | Blood effects / amount | `ragdoll_blood`, `ragdoll_blood_pct` | Off / 100 | |
 | Debug | Bone overlay (F10) | `ragdoll_bone_overlay` | Off | Cyan = pose being drawn, orange = sim points. |
@@ -233,3 +234,8 @@ Each stage is small and independently testable. "Have" = already in the code.
 | 6 | Balance / footsteps | A controller keeps the centre of mass over the feet by stepping; the full "stumble instead of falling" behaviour. | gains | Possibly per-foot ground contact normals | Very high: this is the hardest part of Euphoria-style systems. |
 
 Honest limits: this system moves **points**, not rigid bodies with torque, so torque-based motors, real friction cones and wall/building collision are not available without a larger rewrite (walls need per-ray calls into `objcoll.h` / `lineClear`). Real game-quality "living" behaviour is mostly stage 2-4 plus authored clips, tuned in game with the F10 overlay.
+
+
+### Car collider (trimesh)
+
+Car contact uses the car's clean low-poly model (`NewCarModel[slot]` triangles over `gCarCleanModelPtr[slot]` vertices, plus `cog`, the shape that is drawn), built once per model slot in the car's local frame (rebuilt if the model changes). Triangle winding is made outward: connected pieces are oriented by shared edges, then each piece is flipped if most of its area faces its centre. Each tick only the query point is moved into the car's frame (the drawn orientation, `drawCarMat`), after an AABB reject; contact is a closest-point query, so a body inside the shell is pushed out through the nearest face. The point's motion relative to the car (its own previous position and the car's per-tick travel) is swept in steps of ~0.75 r, so a fast car cannot skip over a body. A hit needs car speed >= `RD_HIT_MIN_SPEED` and closing speed >= `RD_HIT_MIN_CLOSING` along the contact normal. Log lines: `ragdoll: car mesh slot N: T tris ...` and `car mesh slot N rejected ...` (box hull then used).

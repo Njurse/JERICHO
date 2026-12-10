@@ -254,4 +254,9 @@ void LoadTPageFromTIMs(int tpage2send);
 void LoadPermanentTPagesFromTIM();
 #endif
 
+// [CHRISTMAS] snow & frost lower-pool CLUT banks for world textures
+extern int gSnowWorldActive;
+extern void JerSnowClutSync(int enable);
+extern unsigned short JerWorldSnowClut(unsigned short clut, int flat);
+
 #endif

@@ -1,0 +1,10 @@
+{
+ "name": "shotgun_aim",
+ "fps": 30,
+ "units": "engine",
+ "loop": 0,
+ "bones": ["ROOT", "LOWERBACK", "JOINT_1", "NECK", "HEAD", "LSHOULDER", "LELBOW", "LHAND", "LFINGERS", "RSHOULDER", "RELBOW", "RHAND", "RFINGERS", "HIPS", "LHIP", "LKNEE", "LFOOT", "LTOE", "RHIP", "RKNEE", "RFOOT", "RTOE", "JOINT"],
+ "frames": [
+  {"root": [0,0,0], "rot": [[0,0,0],[-37,527,0],[0,0,0],[0,0,0],[0,0,0],[-1234,669,736],[524,386,-231],[-318,107,-131],[0,0,0],[-407,-263,-600],[-151,-822,-599],[18,-102,3],[0,0,0],[-37,527,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]}
+ ]
+}

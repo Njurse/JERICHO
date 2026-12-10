@@ -12,6 +12,7 @@
 #include "civ_ai.h"
 #include "dr2roads.h"
 #include "replays.h"	/* MAX_PLACED_PEDS */
+#include "job_fx.h"		/* AddExplosion (jer_fx_explosion) */
 #include "debris.h"		/* Setup_Sparks / Setup_Debris / Setup_Smoke (jer_fx_impact) */
 
 /* A parked ped's state function: it does nothing, so the ped neither walks nor
@@ -99,6 +100,181 @@ static void jer_npc_own_remove(LPPEDESTRIAN pPed)
 	}
 }
 
+/* ---------------------------------------------------------------------------
+ * Skeleton civilians (see jer_npc.h). An ambient civilian is a flat sprite figure; a module can promote
+ * it to a skeleton ped so the pose hooks, the layered animation and the ragdoll work on it. The flag
+ * lives in a table indexed by the ped's pool slot, so every query is O(1) and a stale pointer cannot
+ * match: DestroyPedestrian clears it (jer_civ_destroyed).
+ * ------------------------------------------------------------------------- */
+int gJerCivSkeletonOn = 0;
+int (*gJerCivDodgeVeto)(void* ped, void* car) = NULL;
+void (*gJerCivDestroyCb)(void* ped) = NULL;
+
+static unsigned char jer_civ_skel[MAX_PEDESTRIANS];
+static unsigned char jer_civ_fadev[MAX_PEDESTRIANS];	/* 0 reads as 8 so a fresh slot is solid */
+
+static int jer_civ_slot(const void* ped)
+{
+	const PEDESTRIAN* p = (const PEDESTRIAN*)ped;
+
+	if (p < pedestrians || p >= pedestrians + MAX_PEDESTRIANS)
+		return -1;
+
+	return (int)(p - pedestrians);
+}
+
+int jer_civ_skeletal(const void* ped)
+{
+	int s = jer_civ_slot(ped);
+
+	return s >= 0 && jer_civ_skel[s];
+}
+
+/* Walking, running, dodging civilians and roadblock police officers (COPSTAND / COPCROUCH) can wear
+ * the 23-bone skeleton (using baked JMPPED Civilian / Police entries when loaded). Seated and talking
+ * peds stay sprites, and a flag-0x8000 ped is drawn smaller than the body. */
+int jer_civ_can_promote(const void* ped)
+{
+	const PEDESTRIAN* p = (const PEDESTRIAN*)ped;
+
+	if (jer_civ_slot(ped) < 0 || p->pedType != CIVILIAN || p->padId >= 0)
+		return 0;
+
+	if (p->type != PED_ACTION_CIVWALK &&
+		p->type != PED_ACTION_CIVRUN &&
+		p->type != PED_ACTION_JUMP &&
+		p->type != PED_ACTION_COPSTAND &&
+		p->type != PED_ACTION_COPCROUCH)
+		return 0;
+
+	if (p->flags & 0x8000)
+		return 0;
+
+	return 1;
+}
+
+int jer_civ_promote(void* ped)
+{
+	LPPEDESTRIAN p = (LPPEDESTRIAN)ped;
+	int s = jer_civ_slot(ped);
+
+	if (s < 0 || !jer_civ_can_promote(ped))
+		return 0;
+
+	/* Stock roadblock cops use sprite-specific Y offsets (-98 / -62) and never call AnimatePed;
+	 * lift their pelvis to the 3D skeleton standing (-130) / tactical-crouch (-98) ground height
+	 * so DrawSkelCiv, hit-scans, car-hit checks and ragdoll pose capture all agree. */
+	if (p->type == PED_ACTION_COPSTAND || p->type == PED_ACTION_COPCROUCH)
+	{
+		VECTOR vec;
+		vec.vx = p->position.vx;
+		vec.vy = 0;
+		vec.vz = p->position.vz;
+		p->position.vy = ((p->type == PED_ACTION_COPCROUCH) ? -98 : -130) - MapHeight(&vec);
+	}
+
+	jer_civ_skel[s] = 1;
+	jer_civ_fadev[s] = 0;
+	return 1;
+}
+
+void jer_civ_demote(void* ped)
+{
+	LPPEDESTRIAN p = (LPPEDESTRIAN)ped;
+	int s = jer_civ_slot(ped);
+
+	if (s >= 0 && jer_civ_skel[s])
+	{
+		jer_civ_skel[s] = 0;
+
+		if (p->type == PED_ACTION_COPSTAND || p->type == PED_ACTION_COPCROUCH)
+		{
+			VECTOR vec;
+			vec.vx = p->position.vx;
+			vec.vy = 0;
+			vec.vz = p->position.vz;
+			p->position.vy = ((p->type == PED_ACTION_COPCROUCH) ? -62 : -98) - MapHeight(&vec);
+		}
+	}
+}
+
+/* DestroyPedestrian calls this first: the module drops what it keyed on the pointer, the flag clears
+ * and the slot can be reused by an ordinary sprite civilian. */
+void jer_civ_reset_all(void)
+{
+	memset(jer_civ_skel, 0, sizeof(jer_civ_skel));
+	memset(jer_civ_fadev, 0, sizeof(jer_civ_fadev));
+}
+
+void jer_civ_destroyed(void* ped)
+{
+	int s = jer_civ_slot(ped);
+
+	if (s < 0)
+		return;
+
+	if (gJerCivDestroyCb != NULL && jer_civ_skel[s])
+		gJerCivDestroyCb(ped);
+
+	jer_civ_skel[s] = 0;
+	jer_civ_fadev[s] = 0;
+	jer_npc_own_remove((LPPEDESTRIAN)ped);
+}
+
+void jer_civ_set_fade(void* ped, int level)
+{
+	int s = jer_civ_slot(ped);
+
+	if (s >= 0)
+		jer_civ_fadev[s] = (unsigned char)(level >= 8 ? 0 : (level < 0 ? 9 : level + 1));	/* stored +1; 0 = solid */
+}
+
+int jer_civ_fade(const void* ped)
+{
+	int s = jer_civ_slot(ped);
+
+	if (s < 0 || jer_civ_fadev[s] == 0)
+		return 8;
+
+	return jer_civ_fadev[s] - 1 > 8 ? 0 : jer_civ_fadev[s] - 1;
+}
+
+int jer_civ_flee(void* ped, int fromX, int fromZ)
+{
+	LPPEDESTRIAN p = (LPPEDESTRIAN)ped;
+
+	if (jer_civ_slot(ped) < 0 || p->pedType != CIVILIAN)
+		return 0;
+
+	if (p->type != PED_ACTION_CIVWALK && p->type != PED_ACTION_CIVRUN)
+		return 0;
+
+	/* away from the point; CivPedWalk moves along dir.vy + 2048 and snaps to the pavement itself */
+	p->dir.vy = (ratan2(p->position.vx - fromX, p->position.vz - fromZ) - 2048) & 0xfff;
+	p->type = PED_ACTION_CIVRUN;
+	p->flags &= ~0x10;		/* SetupCivPedWalk runs next tick: speed 30, run motion */
+	p->frame1 = 0;
+	p->fpRestState = CivPedWalk;
+	p->fpAgitatedState = NULL;
+	return 1;
+}
+
+void jer_civ_remove(void* ped)
+{
+	if (jer_civ_slot(ped) >= 0)
+		DestroyPedestrian((LPPEDESTRIAN)ped);
+}
+
+/* the stock "leap out of the way" is the module's call for a skeleton civilian */
+int jer_civ_dodge_vetoed(void* ped, void* car)
+{
+	if (gJerCivDodgeVeto == NULL || !jer_civ_skeletal(ped))
+		return 0;
+
+	return gJerCivDodgeVeto(ped, car);
+}
+
+/* a module-spawned ped, or a skeleton civilian */
 int jer_npc_owned(const void* ped)
 {
 	LPPEDESTRIAN pPed = (LPPEDESTRIAN)ped;
@@ -106,6 +282,9 @@ int jer_npc_owned(const void* ped)
 
 	if (pPed == NULL)
 		return 0;
+
+	if (jer_civ_skeletal(pPed))
+		return 1;
 
 	for (i = 0; i < JER_NPC_MAX_OWNED; i++)
 	{
@@ -180,7 +359,41 @@ JerNpc* jer_npc_spawn(int x, int z)
 	pPed = CreatePedestrian();
 
 	if (pPed == NULL)
-		return NULL;
+	{
+		/* The pool is only MAX_PEDESTRIANS (28) and ambient civilians fill it, so
+		 * a module spawn failed most of the time in a populated level. Make room
+		 * by retiring one civilian (the farthest from the requested spot): the
+		 * ambient spawner refills the pool on its own. */
+		LPPEDESTRIAN q, far = NULL;
+		int farD = -1;
+
+		for (q = pUsedPeds; q != NULL; q = q->pNext)
+		{
+			int dx, dz, d;
+
+			if (q->pedType != CIVILIAN || (jer_npc_owned(q) && !jer_civ_skeletal(q)))
+				continue;
+
+			dx = q->position.vx - x;
+			dz = q->position.vz - z;
+			d = (dx < 0 ? -dx : dx) + (dz < 0 ? -dz : dz);
+
+			if (d > farD)
+			{
+				farD = d;
+				far = q;
+			}
+		}
+
+		if (far == NULL)
+			return NULL;
+
+		DestroyPedestrian(far);
+		pPed = CreatePedestrian();
+
+		if (pPed == NULL)
+			return NULL;
+	}
 
 	/* A module-spawned ped is never a PLAYER's ped. CreatePedestrian reuses a
 	 * pooled slot and leaves `padId` as the previous occupant had it, so a stray
@@ -647,4 +860,36 @@ void jer_fx_impact(int x, int y, int z, int vx, int vz, int kind)
 		Setup_Debris(&pos, &vel, 4, 0);
 
 	Setup_Smoke(&pos, 20, kind == JER_FX_IMPACT_PED ? 80 : 140, SMOKE_BLACK, 0, &drift, 0);
+}
+
+/* jer_fx_explosion (see jer_npc.h): the stock bang, via AddExplosion. */
+void jer_fx_explosion(int x, int y, int z, int big)
+{
+	VECTOR pos;
+
+	pos.vx = x;
+	pos.vy = y;
+	pos.vz = z;
+	pos.pad = 0;
+
+	AddExplosion(pos, big ? BIG_BANG : LITTLE_BANG);
+}
+
+/* jer_fx_smoke (see jer_npc.h): one Setup_Smoke puff, no drift. */
+void jer_fx_smoke(int x, int y, int z, int start, int end, int kind)
+{
+	static const unsigned char types[4] = { SMOKE_WHITE, SMOKE_BLACK, SMOKE_GREY, SMOKE_FIRE };
+	VECTOR pos, drift;
+
+	pos.vx = x;
+	pos.vy = y;
+	pos.vz = z;
+	pos.pad = 0;
+
+	drift.vx = drift.vy = drift.vz = drift.pad = 0;
+
+	if (kind < 0 || kind > 3)
+		kind = 0;
+
+	Setup_Smoke(&pos, start, end, types[kind], 0, &drift, 0);
 }

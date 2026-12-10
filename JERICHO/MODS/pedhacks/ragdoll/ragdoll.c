@@ -43,12 +43,15 @@
 #include "pedest.h"
 #include "camera.h"
 #include "handling.h"
+#include "pause.h"	/* pauseflag */
 
 #include "ragdoll.h"
 #include "../anim/anim.h"
+#include "../dualstick/dualstick.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef PSX
@@ -61,7 +64,7 @@
 
 #define RD_TOGGLE_KEY		SDL_SCANCODE_F8
 #define RD_OVERLAY_KEY		SDL_SCANCODE_F10	/* bone overlay (F9 is AntFarm's) */
-#define RD_TOGGLE_PAD		MPAD_R1		/* controller: right bumper (unused by the stock on-foot controls) */
+#define RD_TOGGLE_PAD		MPAD_R3		/* controller: right stick click (debug only; off the combat buttons: R1/R2/L1/L2 are d2pl's) */
 #define RD_MOMENTUM_MAX		25.0f	/* clamp on the carried-over speed, units / tick */
 #define RD_GRAVITY		1.1f	/* units / tick^2, +y is down. ~1 unit = 1 cm, game logic
 					 * ticks at 30 Hz: 980 cm/s^2 / 900 = 1.09 per tick^2 */
@@ -69,7 +72,7 @@
 #define RD_ITERATIONS		12
 #define RD_GROUND_FRICTION	0.44f	/* tangential speed kept per grounded tick (low speed) */
 #define RD_SLIDE_DECEL		1.6f	/* a fast slide loses at most this much speed per grounded tick (units/tick) */
-#define RD_BAIL_CLAMP		200.0f	/* max joint speed after a bail-out (a car can be going much faster than a hit) */
+#define RD_BAIL_CLAMP		400.0f	/* max joint speed after a bail-out (a car can be going much faster than a hit) */
 #define RD_BAIL_KICK		0.10f	/* outward kick through the door, fraction of the car speed */
 #define RD_BAIL_TUMBLE		0.004f	/* forward pitch rate (rad/tick) per unit of car speed, capped */
 #define RD_LIMB_THICKNESS	6.0f	/* non-foot joints rest this far above the plane */
@@ -81,15 +84,17 @@
 /* car collision: oriented boxes from the engine's own car data */
 #define RD_CAR_NEAR		700.0f	/* only cars this close (x/z) to the pelvis are tested */
 #define RD_CAR_MAX		6	/* at most this many cars per tick */
-#define RD_CAR_FRICTION		0.37f	/* tangential speed lost against a car surface */
+#define RD_CAR_FRICTION		0.08f	/* tangential speed lost per tick against a car surface while pressed into it (was 0.37: bodies rode the car) */
+#define RD_CAR_REST_KEEP	0.985f	/* relative sliding speed kept per tick while resting on / leaving a car surface (was 0.88): a ped slides off a roof or bonnet */
+#define RD_CAR_MARGIN		0.01f	/* extra collision skin on every car collider (mesh and box hull), as a fraction of its largest half extent (1%): stops limbs clipping into the paint */
 #define RD_CAR_TRANSFER		1.0f	/* share of the car's velocity given to a hit joint */
 /* car hits (idle ped struck by a moving car) and getting up afterwards */
-#define RD_HIT_MIN_SPEED	6.0f	/* car units / tick to count as a hit (~6 km/h) */
-#define RD_HIT_MIN_CLOSING	5.0f	/* units/tick the car must close on the ped along the contact normal */
-#define RD_HIT_RADIUS		16.0f	/* body sphere radius used for the hit test */
+#define RD_HIT_MIN_SPEED	3.0f	/* car units / tick to count as a hit (~3 km/h: a parked or crawling car is not one) */
+#define RD_HIT_MIN_CLOSING	1.5f	/* units/tick the car must close on the ped along the contact normal (a graze closes slowly) */
+#define RD_HIT_RADIUS		18.0f	/* body sphere radius used for the hit test */
 #define RD_CAR_IMPACT_GAIN	1.6f	/* x car speed: a car (~1500 kg) hitting an 80 kg body, e ~0.3, plus the push that follows */	/* ped speed / car speed (80 kg vs ~1500 kg, mostly inelastic) */
 #define RD_HIT_UP		0.35f	/* extra upward speed as a share of the car speed */
-#define RD_SETTLE_SPEED		0.7f	/* every joint slower than this (units / tick) counts as settled */
+#define RD_SETTLE_SPEED		1.2f	/* every joint slower than this (units / tick) counts as settled */
 #define RD_SETTLE_TICKS		40	/* ~1.3 s settled, then get up */
 #define RD_GETUP_MIN_TICKS	45	/* never get up sooner than this after going down */
 #define RD_HIT_COOLDOWN		45	/* ticks after getting up before another hit counts */
@@ -151,7 +156,7 @@
  * tick it first reaches the ground */
 #define RD_SND_MOD_ID		"pedhacks"
 #define RD_SND_DIR		"ragdoll/sound/impact/"
-#define RD_SND_RATE		22050	/* sources above this are downsampled on load */
+#define RD_SND_RATE		JER_D2_SFX_RATE	/* match Driver 2 PSX SFX rate (11025 Hz) + VAG cache */
 #define RD_SND_SOFT_MIN		2.5f
 #define RD_SND_HARD_MIN		8.0f
 #define RD_SND_EXTREME_MIN	14.0f
@@ -333,12 +338,211 @@ enum
 	RD_ACTIVE
 };
 
-static int sState = RD_IDLE;
-static void* sPed = NULL;		/* the DRAWN player ped (latched in the pose hook) */
-static void* sMovePed = NULL;		/* the MOVED player ped (latched in the move hook) */
-static int sLastMoveFrame;
-static int sLastStepFrame = -1;
 static int sKeyDown;
+/* One simulated body. The solver was written for exactly one (the player's, or one puppet), so everything
+ * that belongs to a body lives here and the old names are macros onto the CURRENT body (sB): the whole
+ * simulation keeps reading `sP[i]`, `sState`, ... and is correct for whichever body is selected. Every
+ * entry point (hooks, API) selects first: body 0 is the player, 1 the legacy puppet (physgun, d2pl test
+ * ped), 2.. the civilians (npc API). Settings, player input state and scratch caches stay global. */
+#define RD_MAX_BODIES	9
+#define RD_NPC_FIRST	2
+
+typedef struct RdBody
+{
+	int b_sState;
+	void* b_sPed;
+	void* b_sMovePed;
+	void* b_sPuppet;
+	int b_sHoldJoint;
+	int b_sHoldFrame;
+	V3 b_sHoldTarget;
+	int b_sLastMoveFrame;
+	int b_sLastStepFrame;
+	V3 b_sOvPose[RD_NB];
+	int b_sOvFrame;
+	V3 b_sTravel;
+	V3 b_sPedPrev;
+	int b_sPedPrevFrame;
+	int b_sHitJoint;
+	V3 b_sPendPush;
+	float b_sPendSpin;
+	int b_sPendOn;
+	int b_sBailGraceUntil;
+	int b_sBailTrackUntil;
+	int b_sBailTrackCar;
+	float b_sBailTrackPrev[3];
+	int b_sBailTrackPrevFrame;
+	int b_sBailCarId;
+	int b_sBailCarUntil;
+	int b_sBailPending;
+	V3 b_sBailV;
+	V3 b_sBailCar;
+	V3 b_sBailOut;
+	int b_sBailFrame;
+	float b_sBailCarY;
+	float b_sBailYaw;
+	float b_sBailHalfW;
+	int b_sHitPending;
+	V3 b_sHitVel;
+	int b_sHitTriggered;
+	int b_sSettle;
+	int b_sDownFrame;
+	int b_sCooldownUntil;
+	M3 b_sFcap;
+	M3 b_sAcap[RD_NB];
+	V3 b_sDcap[RD_NB];
+	V3 b_sCapP[RD_NB];
+	int b_sHaveA;
+	int b_sPubLogs;
+	V3 b_sFwdRestW;
+	int b_sToneAge;
+	V3 b_sAnimCur[RD_NB];
+	int b_sAnimCurFrame;
+	int b_sStartSpeed;
+	int b_sStartDir;
+	int b_sTouchPrev[RD_NB];
+	int b_sSndNextFrame;
+	int b_sCarSndNext;
+	unsigned int b_sSndRng;
+	V3 b_sP[RD_NB];
+	V3 b_sQ[RD_NB];
+	V3 b_sOff[RD_NB];
+	float b_sLen[RD_NB];
+	M3 b_sRdir;
+	M3 b_sFrestWorld;
+	V3 b_sFwdLocal;
+	V3 b_sFwdC;
+	float b_sBias;
+	float b_sClusterD[RD_NCLUSTER][RD_NCLUSTER];
+	float b_sInvMass[RD_NB];
+	int b_sThrownUntil;
+	int b_sFallPending;
+	float b_sFallV;
+	int b_sFrozen;
+	int b_sNpc;
+} RdBody;
+
+static RdBody sBodies[RD_MAX_BODIES];
+static RdBody* sB = &sBodies[0];
+
+#define sState (sB->b_sState)
+#define sPed (sB->b_sPed)
+#define sMovePed (sB->b_sMovePed)
+#define sPuppet (sB->b_sPuppet)
+#define sHoldJoint (sB->b_sHoldJoint)
+#define sHoldFrame (sB->b_sHoldFrame)
+#define sHoldTarget (sB->b_sHoldTarget)
+#define sLastMoveFrame (sB->b_sLastMoveFrame)
+#define sLastStepFrame (sB->b_sLastStepFrame)
+#define sOvPose (sB->b_sOvPose)
+#define sOvFrame (sB->b_sOvFrame)
+#define sTravel (sB->b_sTravel)
+#define sPedPrev (sB->b_sPedPrev)
+#define sPedPrevFrame (sB->b_sPedPrevFrame)
+#define sHitJoint (sB->b_sHitJoint)
+#define sPendPush (sB->b_sPendPush)
+#define sPendSpin (sB->b_sPendSpin)
+#define sPendOn (sB->b_sPendOn)
+#define sBailGraceUntil (sB->b_sBailGraceUntil)
+#define sBailTrackUntil (sB->b_sBailTrackUntil)
+#define sBailTrackCar (sB->b_sBailTrackCar)
+#define sBailTrackPrev (sB->b_sBailTrackPrev)
+#define sBailTrackPrevFrame (sB->b_sBailTrackPrevFrame)
+#define sBailCarId (sB->b_sBailCarId)
+#define sBailCarUntil (sB->b_sBailCarUntil)
+#define sBailPending (sB->b_sBailPending)
+#define sBailV (sB->b_sBailV)
+#define sBailCar (sB->b_sBailCar)
+#define sBailOut (sB->b_sBailOut)
+#define sBailFrame (sB->b_sBailFrame)
+#define sBailCarY (sB->b_sBailCarY)
+#define sBailYaw (sB->b_sBailYaw)
+#define sBailHalfW (sB->b_sBailHalfW)
+#define sHitPending (sB->b_sHitPending)
+#define sHitVel (sB->b_sHitVel)
+#define sHitTriggered (sB->b_sHitTriggered)
+#define sSettle (sB->b_sSettle)
+#define sDownFrame (sB->b_sDownFrame)
+#define sCooldownUntil (sB->b_sCooldownUntil)
+#define sFcap (sB->b_sFcap)
+#define sAcap (sB->b_sAcap)
+#define sDcap (sB->b_sDcap)
+#define sCapP (sB->b_sCapP)
+#define sHaveA (sB->b_sHaveA)
+#define sPubLogs (sB->b_sPubLogs)
+#define sFwdRestW (sB->b_sFwdRestW)
+#define sToneAge (sB->b_sToneAge)
+#define sAnimCur (sB->b_sAnimCur)
+#define sAnimCurFrame (sB->b_sAnimCurFrame)
+#define sStartSpeed (sB->b_sStartSpeed)
+#define sStartDir (sB->b_sStartDir)
+#define sTouchPrev (sB->b_sTouchPrev)
+#define sSndNextFrame (sB->b_sSndNextFrame)
+#define sCarSndNext (sB->b_sCarSndNext)
+#define sSndRng (sB->b_sSndRng)
+#define sP (sB->b_sP)
+#define sQ (sB->b_sQ)
+#define sOff (sB->b_sOff)
+#define sLen (sB->b_sLen)
+#define sRdir (sB->b_sRdir)
+#define sFrestWorld (sB->b_sFrestWorld)
+#define sFwdLocal (sB->b_sFwdLocal)
+#define sFwdC (sB->b_sFwdC)
+#define sBias (sB->b_sBias)
+#define sClusterD (sB->b_sClusterD)
+#define sInvMass (sB->b_sInvMass)
+#define sThrownUntil (sB->b_sThrownUntil)
+#define sFallPending (sB->b_sFallPending)
+#define sFallV (sB->b_sFallV)
+#define sFrozen (sB->b_sFrozen)
+#define sNpc (sB->b_sNpc)
+
+/* a body at rest: every field zero except the ones whose idle value is not */
+static void BodyReset(RdBody* b)
+{
+	memset(b, 0, sizeof(*b));
+	b->b_sHoldJoint = -1;
+	b->b_sHoldFrame = -1000;
+	b->b_sLastStepFrame = -1;
+	b->b_sOvFrame = -1000;
+	b->b_sPedPrevFrame = -1000;
+	b->b_sHitJoint = -1;
+	b->b_sBailTrackCar = -1;
+	b->b_sBailTrackPrevFrame = -1000;
+	b->b_sBailCarId = -1;
+	b->b_sAnimCurFrame = -1000;
+	b->b_sFwdRestW.x = 0; b->b_sFwdRestW.y = 0; b->b_sFwdRestW.z = 1;
+	b->b_sFwdLocal.x = 0; b->b_sFwdLocal.y = 0; b->b_sFwdLocal.z = -1;
+	b->b_sSndRng = 12345u;
+}
+
+static void BodiesInit(void)
+{
+	int i;
+
+	for (i = 0; i < RD_MAX_BODIES; i++)
+		BodyReset(&sBodies[i]);
+
+	sB = &sBodies[0];
+}
+
+/* the body a ped's draw belongs to: a live body 1.. that owns it, else the player's */
+static void SelectBodyForPed(void* ped)
+{
+	int i;
+
+	for (i = 1; i < RD_MAX_BODIES; i++)
+	{
+		if (sBodies[i].b_sState != RD_IDLE && sBodies[i].b_sPed == ped)
+		{
+			sB = &sBodies[i];
+			return;
+		}
+	}
+
+	sB = &sBodies[0];
+}
+
 /* runtime settings (pause menu, saved in the JERICHO config under "pedhacks") */
 static int sSetEnabled = 1;
 static int sSetGravityPct = 100;	/* percent of RD_GRAVITY */
@@ -348,18 +552,12 @@ static int sSetCars = 1;
 static int sSetSounds = 1;
 static int sSetRough = 100;	/* surface roughness, percent */
 static int sSetWorld = 1;	/* walls / scenery collision */
-static int sSetMeshHull = 1;	/* car hull from the car mesh instead of the box */
+static int sSetMeshHull = 1;	/* car collider from the car's own triangles instead of the box hulls */
 static int sSetCoast = 1;	/* the car you bailed out of keeps rolling */
 static int sSetOverlay = 0;	/* debug: draw the player ped's bones */
 static int sOvKeyDown;
-static V3 sOvPose[RD_NB];	/* the pose being drawn, world, captured in the skeleton hook */
-static int sOvFrame = -1000;
-static V3 sTravel;		/* the ped's real travel velocity (position delta per tick), idle only */
-static V3 sPedPrev;
-static int sPedPrevFrame = -1000;
 static int sSetCarForce = 100;	/* car impact force, percent of RD_CAR_IMPACT_GAIN */
 static int sSetBail = 0;	/* leave a moving car by being thrown out of it */
-static int sHitJoint = -1;	/* the joint a car hit made contact with */
 static int sSetPush = 10;	/* test push strength, units / tick */
 static int sSetDebugManual = 0;	/* F8 / pad R1 / numpad / companion / menu launch may START a ragdoll (debug only) */
 static int sSetFall = 1;	/* a big fall ragdolls the player */
@@ -367,61 +565,18 @@ static int sSetJump = 1;	/* on-foot jump (L1 / Left Shift) */
 static int sSetJumpPct = 100;	/* jump height, percent */
 static int sSetCarHit = 1;	/* a car that hits the on-foot player ragdolls them */
 static int sSetAutoGetUp = 1;	/* after a car hit: get up once settled */
-static V3 sPendPush;		/* queued push (world velocity change), applied in the next Step */
-static float sPendSpin;
-static int sPendOn;
 static const char* sCause;	/* who is starting the ragdoll (logged on every start) */
-static int sBailGraceUntil, sBailTrackUntil, sBailTrackCar = -1;
-static float sBailTrackPrev[3];
-static int sBailTrackPrevFrame = -1000;
 static int sPushHeld;	/* ticks a numpad push key has been held while idle */
-static int sBailCarId = -1, sBailCarUntil;	/* the car just left: no hull collision with it for a moment */
-static int sBailPending;	/* thrown from a car: seed from the seat with the car's velocity */
-static V3 sBailV, sBailCar, sBailOut;
-static int sBailFrame;	/* FrameCnt when the bail was requested */
-static float sBailCarY, sBailYaw, sBailHalfW;
-static int sHitPending;		/* a car hit started this ragdoll: apply sHitVel at capture */
-static V3 sHitVel;
-static int sHitTriggered;	/* this ragdoll was started by a car (it auto gets up) */
-static int sSettle;
-static int sDownFrame;
-static int sCooldownUntil;
 static int sPushKeyDown[6];
 static int sPadPushPrev;
-static M3 sFcap;		/* the animated body frame at capture */
-static M3 sAcap[RD_NB];		/* the animated accumulated bone matrices at capture */
-static V3 sDcap[RD_NB];		/* the animated segment directions at capture */
-static V3 sCapP[RD_NB];
-static int sHaveA;
-static int sPubLogs;
-static V3 sFwdRestW = { 0, 0, 1 };
 static int sSetTrafficIgnore = 0;	/* civilian traffic does not brake for the on-foot player */
 static int sSetVolume = 100;		/* impact sound volume, percent */
 static int sPadDown;
 static unsigned int sPadPrevWord;
 static int sPadUpTicks;	/* consecutive ticks R1 has been up */
 static int sPadFrame = -1000;
-static int sToneAge;
 static int sToggleLogs;
-static V3 sAnimCur[RD_NB];		/* the player ped's animated joint positions, last tick seen */
-static int sAnimCurFrame = -1000;
-static int sStartSpeed;		/* ped speed when the ragdoll was switched on */
-static int sStartDir;		/* ... and its heading */
-static int sTouchPrev[RD_NB];
-static int sSndNextFrame;
-static int sCarSndNext;
-static unsigned int sSndRng = 12345u;
 
-static V3 sP[RD_NB];		/* current joint positions (world) */
-static V3 sQ[RD_NB];		/* previous joint positions */
-static V3 sOff[RD_NB];		/* rest offset to kPrev[i], ped-local */
-static float sLen[RD_NB];	/* its length */
-static M3 sRdir;		/* ped-local -> world at capture */
-static M3 sFrestWorld;		/* rest body frame in world (Rdir * local frame) */
-static V3 sFwdLocal = { 0, 0, -1 };	/* the model's forward in ped-local space (from the toe offsets) */
-static V3 sFwdC;		/* ped forward, in rest-frame coordinates */
-static float sBias;		/* lowest-joint-to-ground offset at capture */
-static float sClusterD[RD_NCLUSTER][RD_NCLUSTER];
 
 /* ------------------------------------------------------------------ */
 /* Body frame                                                          */
@@ -442,7 +597,6 @@ static M3 BodyFrame(const V3* p)
 /* Constraints                                                         */
 /* ------------------------------------------------------------------ */
 
-static float sInvMass[RD_NB];
 
 static float JointMassPct(int i)
 {
@@ -654,12 +808,18 @@ static void LimitLimb(int a, int b, V3 fwd, V3 out, V3 down, float back, float a
 	{
 		V3 nd = vadd(vadd(vmul(fwd, f), vmul(out, l)), vmul(down, dn));
 		V3 target = vadd(sP[a], vmul(vnorm(nd, d), len));
+		V3 delta = vmul(vsub(target, sP[b]), 0.5f);
+		float wa = sInvMass[a], wb = sInvMass[b];
 
-		sP[b] = vadd(sP[b], vmul(vsub(target, sP[b]), 0.5f));
+		/* shared by mass (the limb moves, its parent takes the reaction): a one-sided push added
+		 * net momentum to the whole body every iteration it stayed against a limit */
+		sP[b] = vadd(sP[b], vmul(delta, wb / (wa + wb)));
+		sP[a] = vsub(sP[a], vmul(delta, wa / (wa + wb)));
 	}
 }
 
-/* keep point p at least r from the segment s0-s1 (moves p only) */
+/* keep point p at least r from the segment s0-s1. The correction is shared by inverse mass with the
+ * segment's end points (point-segment constraint), so it cannot add net momentum to the body */
 static void SolveCapsule(int p, int s0, int s1, float r)
 {
 	V3 ab = vsub(sP[s1], sP[s0]), ap = vsub(sP[p], sP[s0]), q, d;
@@ -675,7 +835,15 @@ static void SolveCapsule(int p, int s0, int s1, float r)
 	l = vlen(d);
 
 	if (l < r && l > 1e-3f)
-		sP[p] = vadd(sP[p], vmul(d, RD_SELF_STRENGTH * (r - l) / l));
+	{
+		float w0 = sInvMass[s0], w1 = sInvMass[s1], wp = sInvMass[p];
+		float lam = RD_SELF_STRENGTH * (r - l) / (wp + (1.0f - t) * (1.0f - t) * w0 + t * t * w1);
+		V3 n = vmul(d, 1.0f / l);
+
+		sP[p] = vadd(sP[p], vmul(n, wp * lam));
+		sP[s0] = vsub(sP[s0], vmul(n, w0 * (1.0f - t) * lam));
+		sP[s1] = vsub(sP[s1], vmul(n, w1 * t * lam));
+	}
 }
 
 /* keep two points at least dmin apart */
@@ -759,6 +927,7 @@ static void SolveJoints(V3 fwd, V3 down, V3 latL)
 /* ground friction model (see Step): Coulomb-style decel per grounded joint that grows with
  * how many joints lie on the ground, rolling resistance, a hard low-speed stick, and
  * deterministic surface noise / snags */
+#define RD_FRICTION_SCALE	0.6f	/* global multiplier on every surface's friction (slide decel, stick speed, rolling resistance); 1.0 = old feel */
 #define RD_MU			0.8f	/* Coulomb coefficient (times gravity) added to the slide decel */
 #define RD_DECEL_BASE		0.60f	/* slide decel scale with one joint down ... */
 #define RD_DECEL_PER_JOINT	0.20f	/* ... plus this per extra grounded joint ... */
@@ -768,6 +937,10 @@ static void SolveJoints(V3 fwd, V3 down, V3 latL)
 #define RD_STICK_SPEED		1.0f	/* below this tangential speed (units/tick) ... */
 #define RD_STICK_KEEP		0.15f	/* ... only this share is kept: it stops */
 #define RD_JITTER		0.25f	/* +- friction jitter per joint per tick */
+#define RD_REST_SPEED		3.0f	/* resting body: fastest joint below this (units/tick) with 3+ joints down gets extra damping ... */
+#define RD_REST_KEEP		0.80f	/* ... velocity kept per tick */
+#define RD_SLEEP_TICKS		12	/* settled this long (RD_SETTLE_SPEED) = asleep: velocities zeroed every tick so it cannot creep, slide or twist */
+#define RD_SPEED_CAP		90.0f	/* hard cap on any joint's speed after the solve (blow-up guard; bail grace is exempt) */
 #define RD_BUMP_MIN		0.5f	/* surface bump height range (units) at roughness 1 */
 #define RD_BUMP_MAX		2.0f
 #define RD_SNAG_PROB		0.045f	/* per tick, per sliding joint at speed, at roughness 1 */
@@ -1067,8 +1240,12 @@ typedef struct Hull
 	float off[RD_HULL_MAX];	/* plane offsets: inside is dot(n, p) < off */
 } Hull;
 
+struct CarMesh;
+
 typedef struct CarBox
 {
+	const struct CarMesh* mesh;	/* the car's own triangles (local frame), or NULL: the box hulls below */
+	V3 rc[3];	/* mesh frame -> ragdoll frame: world direction of each local axis (the drawn orientation, drawCarMat) */
 	V3 c;		/* centre, ragdoll frame (y down) */
 	V3 ax[3];	/* unit body axes in the ragdoll frame */
 	V3 half;	/* half extents */
@@ -1081,6 +1258,7 @@ static CarBox sBoxes[RD_CAR_MAX];
 static int sNumBoxes;
 static float sCarPrev[MAX_CARS + 2][3];
 static int sCarPrevFrame[MAX_CARS + 2];
+static float sCarVelCache[MAX_CARS + 2][3];	/* this frame's velocity: a second gather in the same tick (player + puppet hit checks) must reuse it, not read 0 */
 
 /* add a plane given in the car's local (a = width, u = up, f = length) frame */
 static void HullPlane(Hull* h, const CarBox* b, V3 a, V3 u, V3 f, float na, float nu, float nf, float offLocal)
@@ -1138,222 +1316,473 @@ static void BuildCarHull(CarBox* b)
 	HullPlane(cab, b, a, u, f, 0, su, -sf, su * belt + sf * baseL);
 }
 
-/* ---- mesh hull ----------------------------------------------------------
- * The car model's vertices are reduced once per model slot to two k-DOPs
- * (convex solids bounded by a fixed set of ~32 plane directions, each pushed
- * out to the farthest vertex): a lower body piece and a cabin piece above the
- * belt. The union follows the real silhouette (hood / windscreen / roof /
- * boot) without a full hull build, caps at RD_HULL_MAX planes a piece, and
- * is stored in the car's local frame (a = width, u = up, f = length) so each
- * tick only transforms the planes. A model that cannot be read, or whose mesh
- * disagrees with colBox wildly, keeps the box hull. */
-#define RD_DOP_DIRS	32
-#define RD_DOP_SLOTS	16
+/* ---- car trimesh ----------------------------------------------------------
+ * Car-vs-ped contact uses the car's own (low-poly, ~100-250 triangle) clean model, not a hull of it:
+ * the triangle list the renderer already built (NewCarModel[slot]) over the clean model's vertices,
+ * which are exactly the shape drawn (origin + cog, drawCarMat). It is built once per model slot, in
+ * the car's LOCAL frame, so a tick only moves the QUERY point into that frame (3 dot products) instead
+ * of transforming a triangle. A car whose AABB is nowhere near the point costs 6 compares.
+ *
+ * Triangles get outward-facing normals: the renderer's winding is only "consistent" and nothing says
+ * which way, so the build orients each connected piece by edge adjacency (a shared edge must run in
+ * opposite directions) and then flips the whole piece if most of its area faces towards its centre.
+ *
+ * A contact is a closest-point query, so a body that ends up inside the shell (a fast car passed
+ * through it in one tick) is still found, using the sign of the closest triangle's normal, and is
+ * pushed out of it. Fast approach is handled by sweeping the point's motion relative to the car. A car
+ * whose model cannot be read, or whose mesh disagrees with colBox wildly, keeps the box hull. */
+#define RD_MESH_SLOTS	16
+#define RD_MESH_SKIN	6.0f	/* the shell is pushed out this far along its normals (world units) so limbs clip less */
+#define RD_TRI_MAX	400
 
-typedef struct LocalDop
+typedef struct CarTri
 {
-	int state;	/* 0 unbuilt, 1 ready, -1 failed */
-	int n[2];
-	float nrm[2][RD_DOP_DIRS][3];
-	float off[2][RD_DOP_DIRS];
-} LocalDop;
+	V3 a, b, c;	/* local frame, wound so that cross(b - a, c - a) points out of the car */
+	V3 n;		/* outward unit normal */
+	V3 lo, hi;	/* bounds */
+} CarTri;
 
-static LocalDop sDop[RD_DOP_SLOTS];
-
-static int DopDirs(float d[RD_DOP_DIRS][3])
+typedef struct CarMesh
 {
-	int n = 0, i, j, k;
-	static const float tilt[6] = { 15.0f, 30.0f, 45.0f, 60.0f, 75.0f, 0.0f };
+	int state;	/* 0 unbuilt, 1 ready, -1 unusable */
+	unsigned int sig;	/* identity of the model it was built from: a hot-loaded car rebuilds */
+	int n;
+	CarTri* tri;
+	V3 lo, hi;
+} CarMesh;
 
-	for (i = -1; i <= 1; i++)
-		for (j = -1; j <= 1; j++)
-			for (k = -1; k <= 1; k++)
-			{
-				float l = sqrtf((float)(i * i + j * j + k * k));
+static CarMesh sMesh[RD_MESH_SLOTS];
 
-				if (l < 0.5f || n >= 26)
-					continue;
+static unsigned int CarModelSig(int slot, const SVECTOR* vt, int nv)
+{
+	const CAR_MODEL* cm = &NewCarModel[slot];
+	unsigned int s = (unsigned int)nv * 2654435761u + (unsigned int)(cm->numGT3 * 31 + cm->numFT3 * 131 + cm->numB3 * 7);
+	int i;
 
-				d[n][0] = (float)i / l; d[n][1] = (float)j / l; d[n][2] = (float)k / l;
-				n++;
-			}
+	for (i = 0; i < nv; i++)
+		s = s * 33u + (unsigned int)(vt[i].vx * 3 + vt[i].vy * 5 + vt[i].vz * 7);
 
-	/* extra slopes in the length/up plane: hood, windscreen, rear window */
-	for (i = 0; i < 5 && n < RD_DOP_DIRS - 1; i++)
-	{
-		float t = tilt[i] * 3.14159265f / 180.0f;
-
-		d[n][0] = 0.0f; d[n][1] = sinf(t); d[n][2] = cosf(t); n++;
-		d[n][0] = 0.0f; d[n][1] = sinf(t); d[n][2] = -cosf(t); n++;
-	}
-
-	return n;
+	return s;
 }
 
-static int BuildDop(int slot, const CAR_DATA* cp)
+/* +1: s shares an edge with t running the opposite way (consistent winding), -1: the same way, 0: none */
+static int EdgeRel(const unsigned char* t, const unsigned char* s)
 {
-	LocalDop* d = &sDop[slot];
+	int e, f;
 
-	MODEL* mdl;
+	for (e = 0; e < 3; e++)
+	{
+		int u = t[e], v = t[(e + 1) % 3];
+
+		for (f = 0; f < 3; f++)
+		{
+			int p = s[f], q = s[(f + 1) % 3];
+
+			if (p == v && q == u)
+				return 1;
+
+			if (p == u && q == v)
+				return -1;
+		}
+	}
+
+	return 0;
+}
+
+static int BuildCarMesh(int slot, const CAR_DATA* cp, unsigned int sig)
+{
+	CarMesh* m = &sMesh[slot];
+	MODEL* mdl = gCarCleanModelPtr[slot];
 	const SVECTOR* vt;
-	int nv, i, k, piece, ymin = 32767, ymax = -32768;
-	float dirs[RD_DOP_DIRS][3];
-	int nd;
-	float wTop = 0, wBot = 0, upSign, ulo = 1e9f, uhi = -1e9f, belt;
-	float bx = 0, bz = 0;
+	const CAR_MODEL* cm = &NewCarModel[slot];
+	const CAR_POLY* lists[3];
+	int counts[3];
+	static unsigned char tv[RD_TRI_MAX][3];
+	static int comp[RD_TRI_MAX], flip[RD_TRI_MAX], stack[RD_TRI_MAX];
+	V3 pv[256];
+	unsigned char used[256];
+	int nv, nt = 0, nc = 0, nflip = 0, i, j, l;
+	V3 lo = v3(1e9f, 1e9f, 1e9f), hi = v3(-1e9f, -1e9f, -1e9f);
+	V3 cog;
+	const SVECTOR* col;
 
-	d->state = -1;
+	if (m->tri != NULL)
+	{
+		free(m->tri);
+		m->tri = NULL;
+	}
 
-	if (cp->ap.carCos == NULL || cp->ap.model < 0 || cp->ap.model >= MAX_CAR_RESIDENT_MODELS)
+	m->n = 0;
+	m->state = -1;
+	m->sig = sig;
+
+	if (mdl == NULL || cp->ap.carCos == NULL)
 		return 0;
 
-	mdl = gCarCleanModelPtr[cp->ap.model];
-	vt = (mdl != NULL) ? (const SVECTOR*)_MDL_GETTER_vertices(mdl) : NULL;
-	nv = (mdl != NULL) ? (int)mdl->num_vertices : 0;
+	vt = (const SVECTOR*)_MDL_GETTER_vertices(mdl);
+	nv = (int)mdl->num_vertices;
 
 	if (vt == NULL || nv < 8)
 		return 0;
 
-	for (i = 0; i < nv; i++)
-	{
-		if (vt[i].vy < ymin) ymin = vt[i].vy;
-		if (vt[i].vy > ymax) ymax = vt[i].vy;
-	}
+	if (nv > 256)
+		nv = 256;
 
-	/* which way is up: the roof is narrower than the sills */
-	for (i = 0; i < nv; i++)
-	{
-		float w = fabsf((float)vt[i].vx);
-		float f = (float)(vt[i].vy - ymin) / (float)(ymax - ymin + 1);
-
-		if (f < 0.2f && w > wBot) wBot = w;	/* low-y end */
-		if (f > 0.8f && w > wTop) wTop = w;	/* high-y end */
-	}
-
-	/* PSX models are y-down: the high-y end is the underside unless the narrow end says otherwise */
-	upSign = (wTop < wBot * 0.95f) ? 1.0f : -1.0f;
+	col = &cp->ap.carCos->colBox;
+	cog = v3((float)cp->ap.carCos->cog.vx, (float)cp->ap.carCos->cog.vy, (float)cp->ap.carCos->cog.vz);
 
 	for (i = 0; i < nv; i++)
+		pv[i] = v3((float)vt[i].vx + cog.x, (float)vt[i].vy + cog.y, (float)vt[i].vz + cog.z);
+
+	lists[0] = cm->pGT3; counts[0] = cm->numGT3;
+	lists[1] = cm->pFT3; counts[1] = cm->numFT3;
+	lists[2] = cm->pB3; counts[2] = cm->numB3;
+
+	for (l = 0; l < 3; l++)
 	{
-		float u = upSign * (float)vt[i].vy;
+		if (lists[l] == NULL)
+			continue;
 
-		if (u < ulo) ulo = u;
-		if (u > uhi) uhi = u;
-		bx += (float)vt[i].vx; bz += (float)vt[i].vz;
-	}
-
-	/* mesh vs colBox sanity: half extents agree within a factor of two */
-	{
-		float mw = 0, ml = 0;
-
-		for (i = 0; i < nv; i++)
+		for (j = 0; j < counts[l] && nt < RD_TRI_MAX; j++)
 		{
-			float x = fabsf((float)vt[i].vx), z = fabsf((float)vt[i].vz);
+			unsigned int vi = (unsigned int)lists[l][j].vindices;
+			int a = (int)(vi & 0xff), b = (int)((vi >> 8) & 0xff), c = (int)((vi >> 16) & 0xff);
 
-			if (x > mw) mw = x;
-			if (z > ml) ml = z;
+			if (a >= nv || b >= nv || c >= nv || a == b || b == c || a == c)
+				continue;
+
+			tv[nt][0] = (unsigned char)a; tv[nt][1] = (unsigned char)b; tv[nt][2] = (unsigned char)c;
+			nt++;
 		}
+	}
 
-		if (cp->ap.carCos->colBox.vx < 10 || cp->ap.carCos->colBox.vz < 10 ||
-		    mw < 0.5f * cp->ap.carCos->colBox.vx || mw > 2.0f * cp->ap.carCos->colBox.vx ||
-		    ml < 0.5f * cp->ap.carCos->colBox.vz || ml > 2.0f * cp->ap.carCos->colBox.vz)
+	if (nt < 12)
+		return 0;
+
+	/* extents of the vertices the polys really use (the vertex list can hold more) */
+	memset(used, 0, sizeof(used));
+
+	for (i = 0; i < nt; i++)
+		for (j = 0; j < 3; j++)
+			used[tv[i][j]] = 1;
+
+	for (i = 0; i < nv; i++)
+	{
+		if (!used[i])
+			continue;
+
+		if (pv[i].x < lo.x) lo.x = pv[i].x;
+		if (pv[i].y < lo.y) lo.y = pv[i].y;
+		if (pv[i].z < lo.z) lo.z = pv[i].z;
+		if (pv[i].x > hi.x) hi.x = pv[i].x;
+		if (pv[i].y > hi.y) hi.y = pv[i].y;
+		if (pv[i].z > hi.z) hi.z = pv[i].z;
+	}
+
+	/* mesh vs colBox sanity: half extents agree within a factor of two and a half (the cog shifts the centre, not the size) */
+	{
+		float hw = 0.5f * (hi.x - lo.x), hh = 0.5f * (hi.y - lo.y), hl = 0.5f * (hi.z - lo.z);
+
+		if (col->vx < 10 || col->vy < 10 || col->vz < 10 ||
+		    hw < 0.4f * (float)col->vx || hw > 2.5f * (float)col->vx ||
+		    hh < 0.4f * (float)col->vy || hh > 2.5f * (float)col->vy ||
+		    hl < 0.4f * (float)col->vz || hl > 2.5f * (float)col->vz)
 		{
-			jer_log("ragdoll: mesh hull slot %d rejected (mesh %d x %d vs colBox %d x %d)\n", slot, (int)mw, (int)ml,
-				(int)cp->ap.carCos->colBox.vx, (int)cp->ap.carCos->colBox.vz);
+			jer_log("ragdoll: car mesh slot %d rejected: mesh half %d x %d x %d vs colBox %d x %d x %d (box hull used)\n", slot,
+				(int)hw, (int)hh, (int)hl, (int)col->vx, (int)col->vy, (int)col->vz);
 			return 0;
 		}
 	}
 
-	nd = DopDirs(dirs);
-	belt = ulo + 0.45f * (uhi - ulo);
+	/* orientation: pieces by shared edges, then a vote per piece for "out" */
+	for (i = 0; i < nt; i++)
+		comp[i] = -1;
 
-	for (piece = 0; piece < 2; piece++)
+	for (i = 0; i < nt; i++)
 	{
-		int cnt = 0;
+		int sp = 0;
 
-		for (k = 0; k < nd; k++)
-			d->off[piece][k] = -1e9f;
+		if (comp[i] >= 0)
+			continue;
 
-		for (i = 0; i < nv; i++)
+		comp[i] = nc;
+		flip[i] = 0;
+		stack[sp++] = i;
+
+		while (sp > 0)
 		{
-			float x = (float)vt[i].vx, y = upSign * (float)vt[i].vy, z = (float)vt[i].vz;
+			int t = stack[--sp];
 
-			/* lower piece: everything up to a bit above the belt; cabin: from a bit below it */
-			if (piece == 0 && y > belt + 0.05f * (uhi - ulo))
-				continue;
-			if (piece == 1 && y < belt - 0.05f * (uhi - ulo))
-				continue;
-
-			cnt++;
-
-			for (k = 0; k < nd; k++)
+			for (j = 0; j < nt; j++)
 			{
-				float o = dirs[k][0] * x + dirs[k][1] * y + dirs[k][2] * z;
+				int r;
 
-				if (o > d->off[piece][k])
-					d->off[piece][k] = o;
+				if (comp[j] >= 0)
+					continue;
+
+				r = EdgeRel(tv[t], tv[j]);
+
+				if (r == 0)
+					continue;
+
+				comp[j] = nc;
+				flip[j] = (r > 0) ? flip[t] : !flip[t];
+				stack[sp++] = j;
 			}
 		}
 
-		if (cnt < 4)
-		{
-			d->n[piece] = 0;
-			continue;
-		}
-
-		for (k = 0; k < nd; k++)
-		{
-			d->nrm[piece][k][0] = dirs[k][0];
-			d->nrm[piece][k][1] = dirs[k][1];
-			d->nrm[piece][k][2] = dirs[k][2];
-		}
-
-		d->n[piece] = nd;
+		nc++;
 	}
 
-	if (d->n[0] == 0)
+	for (l = 0; l < nc; l++)
+	{
+		V3 clo = v3(1e9f, 1e9f, 1e9f), chi = v3(-1e9f, -1e9f, -1e9f), cen;
+		float vote = 0.0f;
+
+		for (i = 0; i < nt; i++)
+		{
+			if (comp[i] != l)
+				continue;
+
+			for (j = 0; j < 3; j++)
+			{
+				V3 p = pv[tv[i][j]];
+
+				if (p.x < clo.x) clo.x = p.x;
+				if (p.y < clo.y) clo.y = p.y;
+				if (p.z < clo.z) clo.z = p.z;
+				if (p.x > chi.x) chi.x = p.x;
+				if (p.y > chi.y) chi.y = p.y;
+				if (p.z > chi.z) chi.z = p.z;
+			}
+		}
+
+		cen = vmul(vadd(clo, chi), 0.5f);
+
+		for (i = 0; i < nt; i++)
+		{
+			V3 a, b, c, n, mid;
+
+			if (comp[i] != l)
+				continue;
+
+			a = pv[tv[i][0]];
+			b = pv[tv[i][flip[i] ? 2 : 1]];
+			c = pv[tv[i][flip[i] ? 1 : 2]];
+			n = vcross(vsub(b, a), vsub(c, a));	/* length = 2 x area */
+			mid = vmul(vadd(vadd(a, b), c), 1.0f / 3.0f);
+			vote += vdot(n, vnorm(vsub(mid, cen), v3(0, 0, 0)));
+		}
+
+		if (vote < 0.0f)
+		{
+			for (i = 0; i < nt; i++)
+				if (comp[i] == l)
+					flip[i] = !flip[i];
+		}
+	}
+
+	m->tri = (CarTri*)malloc((size_t)nt * sizeof(CarTri));
+
+	if (m->tri == NULL)
 		return 0;
 
-	d->state = 1;
-	jer_log("ragdoll: mesh hull slot %d: %d verts -> %d + %d planes, up=%s, half w=%d l=%d belt=%d top=%d (colBox %d,%d,%d) centre=(%d,%d)\n",
-		slot, nv, d->n[0], d->n[1], upSign > 0 ? "+y" : "-y", (int)((float)(ymax - ymin) * 0.5f), 0, (int)belt, (int)uhi,
-		(int)cp->ap.carCos->colBox.vx, (int)cp->ap.carCos->colBox.vy, (int)cp->ap.carCos->colBox.vz,
-		(int)(bx / (float)nv), (int)(bz / (float)nv));
+	m->lo = v3(1e9f, 1e9f, 1e9f);
+	m->hi = v3(-1e9f, -1e9f, -1e9f);
+
+	for (i = 0; i < nt; i++)
+	{
+		CarTri* t = &m->tri[m->n];
+		V3 n;
+
+		t->a = pv[tv[i][0]];
+		t->b = pv[tv[i][flip[i] ? 2 : 1]];
+		t->c = pv[tv[i][flip[i] ? 1 : 2]];
+		n = vcross(vsub(t->b, t->a), vsub(t->c, t->a));
+
+		if (vlen(n) < 1.0f)	/* a sliver: nothing to collide with */
+			continue;
+
+		t->n = vnorm(n, v3(0, -1, 0));
+		t->lo = v3(fminf(t->a.x, fminf(t->b.x, t->c.x)), fminf(t->a.y, fminf(t->b.y, t->c.y)), fminf(t->a.z, fminf(t->b.z, t->c.z)));
+		t->hi = v3(fmaxf(t->a.x, fmaxf(t->b.x, t->c.x)), fmaxf(t->a.y, fmaxf(t->b.y, t->c.y)), fmaxf(t->a.z, fmaxf(t->b.z, t->c.z)));
+
+		if (t->lo.x < m->lo.x) m->lo.x = t->lo.x;
+		if (t->lo.y < m->lo.y) m->lo.y = t->lo.y;
+		if (t->lo.z < m->lo.z) m->lo.z = t->lo.z;
+		if (t->hi.x > m->hi.x) m->hi.x = t->hi.x;
+		if (t->hi.y > m->hi.y) m->hi.y = t->hi.y;
+		if (t->hi.z > m->hi.z) m->hi.z = t->hi.z;
+		m->n++;
+	}
+
+	for (i = 0; i < nt; i++)
+		nflip += flip[i];
+
+	if (m->n < 12)
+		return 0;
+
+	m->state = 1;
+	jer_log("ragdoll: car mesh slot %d: %d tris from %d, %d piece(s), %d reversed, half %d x %d x %d (colBox %d x %d x %d)\n", slot, m->n, nt, nc, nflip,
+		(int)(0.5f * (m->hi.x - m->lo.x)), (int)(0.5f * (m->hi.y - m->lo.y)), (int)(0.5f * (m->hi.z - m->lo.z)),
+		(int)col->vx, (int)col->vy, (int)col->vz);
 	return 1;
 }
 
-/* transform the slot's local planes into the car's current frame */
-static int BuildMeshHull(CarBox* b, const CAR_DATA* cp)
+static const CarMesh* GetCarMesh(const CAR_DATA* cp)
 {
-	int slot = cp->ap.model, piece, k;
-	LocalDop* d;
-	V3 a = b->ax[0], f = b->ax[2], u = b->ax[1];
+	int slot = cp->ap.model;
+	CarMesh* m;
+	MODEL* mdl;
+	unsigned int sig;
 
-	if (!sSetMeshHull || slot < 0 || slot >= RD_DOP_SLOTS)
+	if (!sSetMeshHull || slot < 0 || slot >= RD_MESH_SLOTS || slot >= MAX_CAR_RESIDENT_MODELS)
+		return NULL;
+
+	mdl = gCarCleanModelPtr[slot];
+
+	if (mdl == NULL || mdl->num_vertices < 8)
+		return NULL;
+
+	m = &sMesh[slot];
+	sig = CarModelSig(slot, (const SVECTOR*)_MDL_GETTER_vertices(mdl), (int)mdl->num_vertices);
+
+	if (m->state == 0 || m->sig != sig)
+		BuildCarMesh(slot, cp, sig);
+
+	return m->state == 1 ? m : NULL;
+}
+
+/* closest point of triangle abc to p (Ericson, Real-Time Collision Detection) */
+static V3 ClosestOnTri(V3 p, V3 a, V3 b, V3 c)
+{
+	V3 ab = vsub(b, a), ac = vsub(c, a), ap = vsub(p, a), bp, cpv;
+	float d1 = vdot(ab, ap), d2 = vdot(ac, ap), d3, d4, d5, d6, va, vb, vc, v, w, dn;
+
+	if (d1 <= 0.0f && d2 <= 0.0f)
+		return a;
+
+	bp = vsub(p, b);
+	d3 = vdot(ab, bp);
+	d4 = vdot(ac, bp);
+
+	if (d3 >= 0.0f && d4 <= d3)
+		return b;
+
+	vc = d1 * d4 - d3 * d2;
+
+	if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f)
+		return vadd(a, vmul(ab, d1 / (d1 - d3)));
+
+	cpv = vsub(p, c);
+	d5 = vdot(ab, cpv);
+	d6 = vdot(ac, cpv);
+
+	if (d6 >= 0.0f && d5 <= d6)
+		return c;
+
+	vb = d5 * d2 - d1 * d6;
+
+	if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f)
+		return vadd(a, vmul(ac, d2 / (d2 - d6)));
+
+	va = d3 * d6 - d5 * d4;
+
+	if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f)
+		return vadd(b, vmul(vsub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))));
+
+	dn = 1.0f / (va + vb + vc);
+	v = vb * dn;
+	w = vc * dn;
+	return vadd(a, vadd(vmul(ab, v), vmul(ac, w)));
+}
+
+/* sphere (centre q, radius r), car-local: where it rests once pushed out, and the outward normal there */
+static int MeshContact(const CarMesh* m, V3 q, float r, V3* qOut, V3* nOut)
+{
+	float best = 1e30f;
+	int bi = -1, i;
+	V3 bc = q, w, n;
+	float dist;
+
+	r += RD_MESH_SKIN;
+
+	if (q.x < m->lo.x - r || q.x > m->hi.x + r || q.y < m->lo.y - r || q.y > m->hi.y + r ||
+	    q.z < m->lo.z - r || q.z > m->hi.z + r)
 		return 0;
 
-	d = &sDop[slot];
-
-	if (d->state == 0)
-		BuildDop(slot, cp);
-
-	if (d->state != 1)
-		return 0;
-
-	if (u.y > 0.0f)
-		u = vmul(u, -1.0f);
-
-	for (piece = 0; piece < 2; piece++)
+	for (i = 0; i < m->n; i++)
 	{
-		Hull* h = &b->piece[piece];
+		const CarTri* t = &m->tri[i];
+		float dx = fmaxf(fmaxf(t->lo.x - q.x, q.x - t->hi.x), 0.0f);
+		float dy = fmaxf(fmaxf(t->lo.y - q.y, q.y - t->hi.y), 0.0f);
+		float dz = fmaxf(fmaxf(t->lo.z - q.z, q.z - t->hi.z), 0.0f);
+		V3 cp;
+		float d2;
 
-		h->n = 0;
+		if (dx * dx + dy * dy + dz * dz >= best)
+			continue;
 
-		for (k = 0; k < d->n[piece] && h->n < RD_HULL_MAX; k++)
-			HullPlane(h, b, a, u, f, d->nrm[piece][k][0], d->nrm[piece][k][1], d->nrm[piece][k][2], d->off[piece][k]);
+		cp = ClosestOnTri(q, t->a, t->b, t->c);
+		w = vsub(q, cp);
+		d2 = vdot(w, w);
+
+		/* The underside is one-sided: a point INSIDE the shell is never pushed out through the floor (the
+		 * ground is there, so the body stayed wedged inside the car); it leaves through the nearest other face. */
+		if (t->n.y > 0.7f && vdot(w, t->n) < 0.0f)
+			continue;
+
+		if (d2 < best)
+		{
+			best = d2;
+			bi = i;
+			bc = cp;
+		}
 	}
 
+	if (bi < 0)
+		return 0;
+
+	w = vsub(q, bc);
+	dist = sqrtf(best);
+
+	if (dist > 1e-4f && vdot(w, m->tri[bi].n) < 0.0f)
+	{
+		/* behind the closest face: inside the shell, come out through it */
+		n = m->tri[bi].n;
+	}
+	else if (dist >= r)
+		return 0;
+	else
+		n = (dist > 1e-4f) ? vmul(w, 1.0f / dist) : m->tri[bi].n;
+
+	*qOut = vadd(bc, vmul(n, r));
+	*nOut = n;
 	return 1;
+}
+
+/* the motion q0 -> q1 (car-local), tested in steps no longer than ~0.75 r; the first step that touches wins */
+static int MeshSweep(const CarMesh* m, V3 q0, V3 q1, float r, V3* qOut, V3* nOut)
+{
+	V3 d = vsub(q1, q0);
+	float len = vlen(d);
+	int k = 1 + (int)(len / (0.75f * r)), i;
+
+	if (fminf(q0.x, q1.x) > m->hi.x + r || fmaxf(q0.x, q1.x) < m->lo.x - r ||
+	    fminf(q0.y, q1.y) > m->hi.y + r || fmaxf(q0.y, q1.y) < m->lo.y - r ||
+	    fminf(q0.z, q1.z) > m->hi.z + r || fmaxf(q0.z, q1.z) < m->lo.z - r)
+		return 0;
+
+	if (k > 16)
+		k = 16;
+
+	for (i = 0; i <= k; i++)
+	{
+		if (MeshContact(m, vadd(q0, vmul(d, (float)i / (float)k)), r, qOut, nOut))
+			return 1;
+	}
+
+	return 0;
 }
 
 /* gather the cars near the pelvis. Car positions are y-UP in the engine, the
@@ -1397,12 +1826,30 @@ static void GatherCarsAt(V3 centre)
 		b->half = v3((float)cp->ap.carCos->colBox.vx, (float)cp->ap.carCos->colBox.vy,
 			     (float)cp->ap.carCos->colBox.vz);
 
-		if (sCarPrevFrame[c] == FrameCnt - 1)
-			b->vel = v3(pos.x - sCarPrev[c][0], pos.y - sCarPrev[c][1], pos.z - sCarPrev[c][2]);
+		if (sCarPrevFrame[c] == FrameCnt)
+			b->vel = v3(sCarVelCache[c][0], sCarVelCache[c][1], sCarVelCache[c][2]);
+		else if (sCarPrevFrame[c] >= FrameCnt - 4 && sCarPrevFrame[c] < FrameCnt)
+		{
+			/* last seen a few ticks ago (a hit cooldown, the car out of range): the average speed since */
+			float inv = 1.0f / (float)(FrameCnt - sCarPrevFrame[c]);
+
+			b->vel = v3((pos.x - sCarPrev[c][0]) * inv, (pos.y - sCarPrev[c][1]) * inv, (pos.z - sCarPrev[c][2]) * inv);
+		}
 		else
 			b->vel = v3(0, 0, 0);
 
-		if (!BuildMeshHull(b, cp))
+		sCarVelCache[c][0] = b->vel.x;
+		sCarVelCache[c][1] = b->vel.y;
+		sCarVelCache[c][2] = b->vel.z;
+
+		/* the drawn orientation: drawCarMat = where.m with x and z negated (UpdateCarDrawMatrix), into the y-down frame */
+		for (k = 0; k < 3; k++)
+			b->rc[k] = vnorm(v3(-(float)cp->hd.where.m[0][k], (float)cp->hd.where.m[1][k], -(float)cp->hd.where.m[2][k]),
+					 v3(k == 0, k == 1, k == 2));
+
+		b->mesh = GetCarMesh(cp);
+
+		if (b->mesh == NULL)
 			BuildCarHull(b);
 
 		sCarPrev[c][0] = pos.x;
@@ -1415,6 +1862,23 @@ static void GatherCarsAt(V3 centre)
 static void GatherCars(void)
 {
 	GatherCarsAt(sP[J_ROOT]);
+}
+
+static V3 CarToLocal(const CarBox* b, V3 p)
+{
+	V3 d = vsub(p, b->c);
+
+	return v3(vdot(d, b->rc[0]), vdot(d, b->rc[1]), vdot(d, b->rc[2]));
+}
+
+static V3 CarToWorld(const CarBox* b, V3 q)
+{
+	return vadd(b->c, vadd(vmul(b->rc[0], q.x), vadd(vmul(b->rc[1], q.y), vmul(b->rc[2], q.z))));
+}
+
+static V3 CarDirToWorld(const CarBox* b, V3 n)
+{
+	return vadd(vmul(b->rc[0], n.x), vadd(vmul(b->rc[1], n.y), vmul(b->rc[2], n.z)));
 }
 
 /* push p (a sphere of radius r) out of a convex plane-set along the face of
@@ -1447,9 +1911,37 @@ static int PushOutOfHull(V3* p, float r, const Hull* h, V3* normal)
 }
 
 /* both convex pieces of a car (union): the first one that holds the joint */
-static int PushOutOfCar(V3* p, float r, const CarBox* b, V3* normal)
+static int PushOutOfBox(V3* p, float r, const CarBox* b, V3* normal)
 {
 	return PushOutOfHull(p, r, &b->piece[0], normal) || PushOutOfHull(p, r, &b->piece[1], normal);
+}
+
+/* Push a sphere (centre *p, radius r) out of car b and return the outward contact normal.
+ * `prev` is where the sphere was one tick ago: with the car's own motion that is a swept path
+ * relative to the car, so a car that crosses the body in one tick still touches it, at its
+ * leading face, instead of skipping over it. The pushed position is on the car as it is NOW
+ * (carried along with it). Cars without a mesh use the box hulls, static. */
+static int PushOutOfCar(V3* p, V3 prev, float r, const CarBox* b, V3* normal)
+{
+	V3 qo, nl;
+
+	/* collision skin: inflate the collider by RD_CAR_MARGIN of its largest half extent */
+	r += RD_CAR_MARGIN * fmaxf(b->half.x, fmaxf(b->half.y, b->half.z));
+
+	if (b->mesh != NULL)
+	{
+		V3 q1 = CarToLocal(b, *p);
+		V3 q0 = CarToLocal(b, vadd(prev, b->vel));	/* the car stood b->vel behind where it is now */
+
+		if (!MeshSweep(b->mesh, q0, q1, r, &qo, &nl))
+			return 0;
+
+		*p = CarToWorld(b, qo);
+		*normal = vnorm(CarDirToWorld(b, nl), v3(0, -1, 0));
+		return 1;
+	}
+
+	return PushOutOfBox(p, r, b, normal);
 }
 
 /* pull the hip-foot (or shoulder-hand) separation toward the one a limb with
@@ -1479,6 +1971,61 @@ static void BodyAxes(V3* fwd, V3* down, V3* latL)
 	*latL = vnorm(vsub(sP[J_LSHOULDER], sP[J_RSHOULDER]), v3(1, 0, 0));
 }
 
+#include "active.h"
+#include "stumble.h"
+
+/* ---- energy audit / guard ----------------------------------------------
+ * Internal constraints and friction cannot add momentum to the body. Only a car hit, a wall bounce,
+ * the physgun, a queued push, a bail-out or the ground (an upward bounce) can. Each tick the centre
+ * of mass velocity is compared with what it was after integration: a horizontal gain, or an upward
+ * speed no bounce explains, is a solver artefact (the "flying" ragdoll), so it is removed from the
+ * whole body and logged with the stages whose centre-of-mass shifts caused it. */
+#define RD_AUD_N		6
+#define RD_GUARD_HORIZ		0.3f	/* units/tick of unexplained horizontal centre-of-mass gain allowed */
+#define RD_GUARD_UP		3.0f	/* upward centre-of-mass speed allowed on top of the bounce when touching */
+#define RD_GUARD_UP_AIR		0.5f	/* ... and when nothing touches (ballistic) */
+static V3 sAud[RD_AUD_N];	/* this tick's centre-of-mass shift per stage, world units */
+static const char* const kAudName[RD_AUD_N] = { "distance", "cluster", "joints", "tone", "muscles", "ground/car/wall" };
+static int sGuardLogs, sGuardLoggedFor = -1;
+
+static V3 ComPos(void)
+{
+	V3 c = v3(0, 0, 0);
+	float m = 0.0f;
+	int i;
+
+	for (i = 0; i < RD_NJ; i++)
+	{
+		float w = 1.0f / sInvMass[i];
+
+		c = vadd(c, vmul(sP[i], w));
+		m += w;
+	}
+
+	return vmul(c, 1.0f / m);
+}
+
+static V3 ComVel(const V3* v)
+{
+	V3 c = v3(0, 0, 0);
+	float m = 0.0f;
+	int i;
+
+	for (i = 0; i < RD_NJ; i++)
+	{
+		float w = 1.0f / sInvMass[i];
+
+		c = vadd(c, vmul(v[i], w));
+		m += w;
+	}
+
+	return vmul(c, 1.0f / m);
+}
+
+#define AUD_BEGIN()	V3 audC0 = ComPos()
+#define AUD_END(slot)	sAud[slot] = vadd(sAud[slot], vsub(ComPos(), audC0))
+
+
 static void Step(void)
 {
 	int i, j, it;
@@ -1499,6 +2046,16 @@ static void Step(void)
 	V3 wallN[RD_NJ];
 	V3 hitV[RD_NJ];
 	int hitSet[RD_NJ];
+
+	int pushed = sPendOn;
+	V3 comVelPre;
+
+	/* a joint held by the physgun: remember where it started this tick */
+	int held = (sHoldJoint >= 0 && FrameCnt - sHoldFrame <= 2);
+	V3 holdOld = held ? sP[sHoldJoint] : v3(0, 0, 0);
+
+	if (held)
+		sThrownUntil = FrameCnt + 600;	/* physgun flings are not capped (NaN / inf still reset below) */
 
 	/* angular damping: bleed each joint's velocity relative to its parent */
 	for (i = 0; i < RD_NJ; i++)
@@ -1535,10 +2092,8 @@ static void Step(void)
 	{
 		for (i = 0; i < RD_NJ; i++)
 		{
-			float w = (i == J_JOINT_1 || i == J_NECK || i == J_HEAD || i == J_LSHOULDER || i == J_RSHOULDER) ? 1.15f
-				: (i == J_LKNEE || i == J_RKNEE || i == J_LFOOT || i == J_RFOOT || i == J_LTOE || i == J_RTOE) ? 0.55f : 0.9f;
 			V3 r = vsub(sP[i], sP[J_ROOT]);
-			V3 dv = vmul(sPendPush, w);
+			V3 dv = sPendPush;	/* plain linear impulse: identical on every joint, no tumble torque */
 
 			dv = vadd(dv, vmul(vcross(v3(0, -1, 0), r), sPendSpin * 0.01f));
 			sQ[i] = vsub(sQ[i], dv);
@@ -1550,6 +2105,9 @@ static void Step(void)
 		sPendOn = 0;
 	}
 
+	comVelPre = ComVel(velPre);
+	memset(sAud, 0, sizeof(sAud));
+
 	GatherCars();
 	ScanWalls(sP[J_ROOT]);
 
@@ -1559,34 +2117,74 @@ static void Step(void)
 		tone = 0.0f;
 
 	sToneAge++;
+	StumbleBalance();
+	ActiveTick();
 
 	for (i = 0; i < RD_NJ; i++)
 		ground[i] = GroundY(&sP[i]);
 
 	for (it = 0; it < RD_ITERATIONS; it++)
 	{
-		for (i = 1; i < RD_NJ; i++)
-			SolveDistance(kPrev[i], i, sLen[i]);
+		if (held)
+			sP[sHoldJoint] = sHoldTarget;
 
-		for (i = 0; i < RD_NCLUSTER; i++)
-			for (j = i + 1; j < RD_NCLUSTER; j++)
-				SolveDistance(kCluster[i], kCluster[j], sClusterD[i][j]);
+		{
+			AUD_BEGIN();
 
-		BodyAxes(&fwd, &down, &latL);
-		SolveJoints(fwd, down, latL);
+			for (i = 1; i < RD_NJ; i++)
+				SolveDistance(kPrev[i], i, sLen[i]);
+
+			AUD_END(0);
+		}
+
+		{
+			AUD_BEGIN();
+
+			for (i = 0; i < RD_NCLUSTER; i++)
+				for (j = i + 1; j < RD_NCLUSTER; j++)
+					SolveDistance(kCluster[i], kCluster[j], sClusterD[i][j]);
+
+			AUD_END(1);
+		}
+
+		{
+			AUD_BEGIN();
+
+			BodyAxes(&fwd, &down, &latL);
+			SolveJoints(fwd, down, latL);
+			AUD_END(2);
+		}
 
 		/* muscle tone: nudge knees and elbows toward a relaxed flexed pose */
 		if (tone > 0.0f)
 		{
+			AUD_BEGIN();
+
 			ToneBend(J_LHIP, J_LKNEE, J_LFOOT, RD_TONE_KNEE_DEG, tone);
 			ToneBend(J_RHIP, J_RKNEE, J_RFOOT, RD_TONE_KNEE_DEG, tone);
 			ToneBend(J_LSHOULDER, J_LELBOW, J_LHAND, RD_TONE_ELBOW_DEG, tone);
 			ToneBend(J_RSHOULDER, J_RELBOW, J_RHAND, RD_TONE_ELBOW_DEG, tone);
+			AUD_END(3);
+		}
+
+		/* active muscles toward a target pose (active.h) + stumble foot IK & arm leverage */
+		{
+			AUD_BEGIN();
+
+			ActiveMuscles(fwd, down, latL);
+			StumbleSolveIK(fwd, down, latL);
+			AUD_END(4);
 		}
 
 		/* bone lengths last so they leave the iteration exact */
-		for (i = 1; i < RD_NJ; i++)
-			SolveDistance(kPrev[i], i, sLen[i]);
+		{
+			AUD_BEGIN();
+
+			for (i = 1; i < RD_NJ; i++)
+				SolveDistance(kPrev[i], i, sLen[i]);
+
+			AUD_END(0);
+		}
 
 		for (i = 0; i < RD_NJ; i++)
 		{
@@ -1608,7 +2206,7 @@ static void Step(void)
 			{
 				V3 n;
 
-				if (PushOutOfCar(&sP[i], RD_LIMB_THICKNESS, &sBoxes[b], &n))
+				if (PushOutOfCar(&sP[i], sQ[i], RD_LIMB_THICKNESS, &sBoxes[b], &n))
 				{
 					hitBox[i] = b;
 					hitN[i] = n;
@@ -1636,6 +2234,12 @@ static void Step(void)
 		}
 	}
 
+	if (held)
+	{
+		sP[sHoldJoint] = sHoldTarget;
+		sQ[sHoldJoint] = holdOld;
+	}
+
 	/* walls: reflect the part of the velocity going into the wall, rub the rest */
 	for (i = 0; i < RD_NJ; i++)
 	{
@@ -1658,6 +2262,19 @@ static void Step(void)
 				i, w[0], w[1], w[2], w[3], w[4], w[5], (int)(-vn));
 		}
 
+		/* the push-out itself is a position jump that verlet reads as speed: never let a wall
+		 * contact speed a joint up beyond what it came in with */
+		{
+			float vl = vlen(v), pl = vlen(velPre[i]) + 2.0f;
+
+			if (vl > pl)
+			{
+				v = vmul(v, pl / vl);
+				vn = vdot(v, n);
+				sQ[i] = vsub(sP[i], v);
+			}
+		}
+
 		if (vn < 0.0f)
 		{
 			v = vsub(v, vmul(n, vn));
@@ -1673,13 +2290,14 @@ static void Step(void)
 	for (i = 0; i < RD_NJ; i++)
 	{
 		V3 rel, nv;
-		float rn;
+		float rn, gain;
 
 		if (hitBox[i] < 0)
 			continue;
 
 		rel = vsub(velPre[i], sBoxes[hitBox[i]].vel);
 		rn = vdot(rel, hitN[i]);
+		gain = (rn < 0.0f) ? RD_CAR_IMPACT_GAIN * (float)sSetCarForce / 100.0f : 1.0f;	/* only a closing contact is kicked: a joint already leaving just matches the car, so overlap ticks cannot keep adding 1.6x its speed */
 
 		if (rn < 0.0f)
 		{
@@ -1695,8 +2313,25 @@ static void Step(void)
 				rel = vadd(rel, vmul(hitN[i], -rn * ((float)sSetBouncePct / 100.0f)));
 		}
 
-		rel = vmul(rel, 1.0f - RD_CAR_FRICTION);
-		nv = vadd(vmul(sBoxes[hitBox[i]].vel, RD_CAR_TRANSFER * RD_CAR_IMPACT_GAIN * (float)sSetCarForce / 100.0f), rel);
+		if (rn >= 0.0f && hitN[i].y > -0.6f)
+		{
+			/* not closing, and not lying on a roof or bonnet: the car must not drag the body along (that glued
+			 * it to the car that hit it). Keep the body's own velocity; only a car surface moving outward
+			 * faster than the body pushes it, so a car overtaking a lagging limb sweeps it clear. */
+			float cn = vdot(sBoxes[hitBox[i]].vel, hitN[i]);
+
+			nv = velPre[i];
+
+			if (rn >= 0.0f && vdot(nv, hitN[i]) < cn)
+				nv = vadd(nv, vmul(hitN[i], cn - vdot(nv, hitN[i])));
+		}
+		else
+		{
+			/* lying on the car: a light grip only, so a body on the bonnet slides off as the car moves or brakes
+			 * instead of riding it */
+			rel = vmul(rel, (rn >= 0.0f) ? RD_CAR_REST_KEEP : 1.0f - RD_CAR_FRICTION);
+			nv = vadd(vmul(sBoxes[hitBox[i]].vel, RD_CAR_TRANSFER * gain), rel);
+		}
 
 		if (vlen(nv) > RD_VEL_CLAMP)
 			nv = vmul(vnorm(nv, v3(0, 0, 0)), RD_VEL_CLAMP);
@@ -1800,6 +2435,7 @@ static void Step(void)
 		float decelScale, rough = (float)sSetRough / 100.0f;
 		V3 rv = vsub(sP[J_ROOT], sQ[J_ROOT]);
 		float grace = (FrameCnt < sBailGraceUntil) ? RD_BAIL_FRICTION : 1.0f;
+		int bodyCell = ((int)sP[J_ROOT].x >> 5) * 7919 + ((int)sP[J_ROOT].z >> 5);	/* ONE cell for the whole body: a per-joint cell flipped the jitter/bump draws between joints across 32-unit cell edges, dragging limbs unequally = random slide / twist */
 
 		for (i = 0; i < RD_NJ; i++)
 			nt += touching[i];
@@ -1816,6 +2452,7 @@ static void Step(void)
 				continue;
 
 			SurfaceAt(&sP[i], &sfFric, &sfBounce, &sfId);
+			sfFric *= RD_FRICTION_SCALE;
 
 			if (sSurfLoggedFor != sDownFrame)
 			{
@@ -1823,8 +2460,8 @@ static void Step(void)
 				jer_log("ragdoll: ground surface id=%d friction x%.2f bounce x%.2f roughness %.2f\n", sfId, (double)sfFric, (double)sfBounce, (double)sSurfRough);
 			}
 
-			cell = ((int)sP[i].x >> 5) * 7919 + ((int)sP[i].z >> 5);
-			jit = 1.0f + RD_JITTER * (2.0f * Hash01(i, cell, FrameCnt, 1) - 1.0f);
+			cell = bodyCell;
+			jit = 1.0f + RD_JITTER * (2.0f * Hash01(0, cell, FrameCnt, 1) - 1.0f);	/* same for every joint: per-joint noise made limbs drag unequally and twist the body */
 
 			tx = sP[i].x - sQ[i].x;
 			tz = sP[i].z - sQ[i].z;
@@ -1859,18 +2496,21 @@ static void Step(void)
 				/* bumps: a sideways wobble of the slide and a little hop, scaled by speed and roughness */
 				if (sp > 2.0f)
 				{
-					float hb = Hash01(i, cell, FrameCnt, 2), hl = Hash01(i, cell, FrameCnt, 3) - 0.5f;
-					float r = sSurfRough * rough, side = hl * 0.12f * r * sp;
+					/* one random draw for the whole body (joint key 0): independent per-joint kicks
+					 * every tick were the spaz / twist; a shared one just jostles the body */
+					float hb = Hash01(0, cell, FrameCnt, 2), hl = Hash01(0, cell, FrameCnt, 3) - 0.5f;
+					float r = sSurfRough * rough, side = hl * 0.04f * r * sp;
+					float nx = -tz / sp * side, nz = tx / sp * side;
 
-					tx += -tz / sp * side;
-					tz += tx / sp * side;
+					tx += nx;
+					tz += nz;
 
 					if (hb > 0.6f)
-						sP[i].y -= (RD_BUMP_MIN + (RD_BUMP_MAX - RD_BUMP_MIN) * Hash01(i, cell, FrameCnt, 4)) * r;
+						sP[i].y -= (RD_BUMP_MIN + (RD_BUMP_MAX - RD_BUMP_MIN) * Hash01(0, cell, FrameCnt, 4)) * r * 0.5f;
 				}
 
 				/* snag: a sliding joint catches, most of its speed is gone and the body pivots on it */
-				if (sp > RD_SNAG_SPEED && grace >= 1.0f)
+				if (sp > RD_SNAG_SPEED && grace >= 1.0f && vlen(rv) > RD_SNAG_SPEED * 0.5f)	/* only while the BODY is sliding: a flailing limb on a resting body must not snag and pop its neighbours into the air */
 				{
 					float p = RD_SNAG_PROB * (sp > 10.0f ? (sp > 15.0f ? 1.5f : sp / 10.0f) : sp / 10.0f) * sSurfRough * rough;
 
@@ -1915,6 +2555,13 @@ static void Step(void)
 		}
 	}
 
+	if (held)
+	{
+		/* the pin wins over friction, so a thrown body leaves with the hand's velocity */
+		sP[sHoldJoint] = sHoldTarget;
+		sQ[sHoldJoint] = holdOld;
+	}
+
 	/* bail speed trace: car vs pelvis displacement per tick */
 	if (FrameCnt < sBailTrackUntil && sBailTrackCar >= 0 && (FrameCnt % 5) == 0)
 	{
@@ -1936,6 +2583,90 @@ static void Step(void)
 		jer_log("bail speed track: car=%d pelvis=%d ground=%d\n", (int)cs, (int)ps, nt);
 	}
 
+	/* energy guard (see the audit block above Step) */
+	{
+		int hitExt = held || FrameCnt < sBailGraceUntil || FrameCnt < sThrownUntil;
+		int ext = hitExt || pushed;
+		int nt3 = 0;
+
+		for (i = 0; i < RD_NJ; i++)
+		{
+			nt3 += touching[i];
+
+			if (hitSet[i] || wallBox[i] >= 0 || hitBox[i] >= 0)
+			{
+				ext = 1;
+				hitExt = 1;
+			}
+		}
+
+		if (StumbleBalancing())
+		{
+			StumblePostStep(comVelPre, hitExt);
+			ext = 1;
+		}
+
+		if (!ext)
+		{
+			V3 vel[RD_NJ], cv, rem = v3(0, 0, 0);
+			float gh, up, allowUp, impMax = 0.0f;
+
+			for (i = 0; i < RD_NJ; i++)
+			{
+				vel[i] = vsub(sP[i], sQ[i]);
+
+				if (fresh[i] && impact[i] > impMax)
+					impMax = impact[i];
+			}
+
+			cv = ComVel(vel);
+			gh = sqrtf((cv.x - comVelPre.x) * (cv.x - comVelPre.x) + (cv.z - comVelPre.z) * (cv.z - comVelPre.z));
+
+			if (gh > RD_GUARD_HORIZ)
+			{
+				float k = (gh - RD_GUARD_HORIZ) / gh;
+
+				rem.x = (cv.x - comVelPre.x) * k;
+				rem.z = (cv.z - comVelPre.z) * k;
+			}
+
+			/* upward (negative y) centre-of-mass speed: the bounce explains some of it while touching,
+			 * nothing explains it in the air beyond what it already had */
+			up = -cv.y;
+			allowUp = (nt3 > 0 ? RD_GUARD_UP + (float)sSetBouncePct / 100.0f * impMax : RD_GUARD_UP_AIR) + (comVelPre.y < 0.0f ? -comVelPre.y : 0.0f);
+
+			if (up > allowUp)
+				rem.y = -(up - allowUp);
+
+			if (rem.x != 0.0f || rem.y != 0.0f || rem.z != 0.0f)
+			{
+				for (i = 0; i < RD_NJ; i++)
+					sQ[i] = vadd(sQ[i], rem);
+
+				if (sGuardLoggedFor != sDownFrame)
+				{
+					sGuardLoggedFor = sDownFrame;
+					sGuardLogs = 0;
+				}
+
+				if (sGuardLogs < 12)
+				{
+					int k;
+
+					sGuardLogs++;
+					jer_log("ragdoll: energy guard removed com gain (%d,%d,%d)/10 touching=%d comVel=(%d,%d,%d) pre=(%d,%d,%d)\n",
+						(int)(rem.x * 10.0f), (int)(rem.y * 10.0f), (int)(rem.z * 10.0f), nt3,
+						(int)cv.x, (int)cv.y, (int)cv.z, (int)comVelPre.x, (int)comVelPre.y, (int)comVelPre.z);
+
+					for (k = 0; k < 5; k++)
+						if (vlen(sAud[k]) > 0.3f)
+							jer_log("ragdoll:   stage %s moved the com by (%d,%d,%d)/10\n", kAudName[k],
+								(int)(sAud[k].x * 10.0f), (int)(sAud[k].y * 10.0f), (int)(sAud[k].z * 10.0f));
+				}
+			}
+		}
+	}
+
 	/* settled: every joint nearly at rest */
 	{
 		float mv = 0.0f;
@@ -1948,7 +2679,46 @@ static void Step(void)
 				mv = l;
 		}
 
-		sSettle = (mv < RD_SETTLE_SPEED) ? sSettle + 1 : 0;
+		sSettle = (mv < RD_SETTLE_SPEED && !held) ? sSettle + 1 : 0;
+
+		{
+			int nt2 = 0, grace2 = (FrameCnt < sBailGraceUntil);
+
+			for (i = 0; i < RD_NJ; i++)
+				nt2 += touching[i];
+
+			if (!held && !grace2)
+			{
+				if (sSettle >= RD_SLEEP_TICKS && sActStr <= 0.0f)
+				{
+					/* asleep: no velocity at all, so nothing can build up from solver residue */
+					for (i = 0; i < RD_NJ; i++)
+						sQ[i] = sP[i];
+				}
+				else if (mv < RD_REST_SPEED && nt2 >= 3)
+				{
+					/* resting on the ground: bleed the leftover motion */
+					for (i = 0; i < RD_NJ; i++)
+						sQ[i] = vsub(sP[i], vmul(vsub(sP[i], sQ[i]), RD_REST_KEEP));
+				}
+			}
+
+			/* blow-up guard: no joint may move faster than the cap (NaN / inf reset to still) */
+			{
+				float cap = grace2 ? RD_BAIL_CLAMP : RD_SPEED_CAP;	/* the bail grace used to be uncapped: solver spikes flew the body off */
+
+				for (i = 0; i < RD_NJ; i++)
+				{
+					V3 dv = vsub(sP[i], sQ[i]);
+					float l = vlen(dv);
+
+					if (!(l == l) || l > 1e6f)
+						sQ[i] = sP[i];
+					else if (l > cap && FrameCnt >= sThrownUntil)
+						sQ[i] = vsub(sP[i], vmul(dv, cap / l));
+				}
+			}
+		}
 	}
 }
 
@@ -2028,6 +2798,7 @@ static void PublishPose(void)
 				maxErr = e;
 		}
 
+		ActiveNotePublished(i, out);
 		jer_anim_set_bone_matrix(sPed, i, out);
 	}
 
@@ -2051,15 +2822,23 @@ static void PublishPose(void)
 
 static void Stop(const char* why)
 {
+	void* gone = sPed;
+
+	if (sState == RD_ACTIVE && sPed != NULL)
+		ActiveBeginBlendOut(sPed, why);
+
 	if (sState != RD_IDLE)
 		jer_log("ragdoll: off (%s)\n", why);
 
 	if (sState == RD_ACTIVE && sPed != NULL)
 		((LPPEDESTRIAN)sPed)->frame1 = 0;
 
+	StumbleCancel();
 	sState = RD_IDLE;
 	sPed = NULL;
 	sMovePed = NULL;
+	sPuppet = NULL;
+	sHoldJoint = -1;
 	sLastStepFrame = -1;
 	sHitTriggered = 0;
 	sHitPending = 0;
@@ -2067,7 +2846,15 @@ static void Stop(const char* why)
 	sPendPush = v3(0, 0, 0);
 	sPendSpin = 0.0f;
 	sSettle = 0;
-	jer_anim_clear_bone_matrices();
+	sFrozen = 0;
+
+	/* only this body's overrides: the others keep theirs */
+	if (gone != NULL)
+		jer_anim_clear_bone_matrices_ped(gone);
+
+	/* a civilian's body goes back to pristine: the next one to use the slot starts from nothing */
+	if (sB != &sBodies[0] && sB != &sBodies[1])
+		BodyReset(sB);
 }
 
 static int PlayerOnFoot(void);
@@ -2080,6 +2867,9 @@ static int PlayerOnFoot(void);
  * latched pointer is compared. */
 static int IsPlayerPedNow(LPPEDESTRIAN p)
 {
+	if (sPuppet != NULL)
+		return (void*)p == sPuppet;	/* a puppet ragdoll stands in for the player ped */
+
 	if (p == NULL || p->padId != 0 || p->pedType > OTHER_MODEL)
 		return 0;
 
@@ -2091,11 +2881,14 @@ static int IsPlayerPedNow(LPPEDESTRIAN p)
 
 RagdollState ragdoll_get_state(void)
 {
+	sB = &sBodies[0];
 	return (sState == RD_IDLE) ? RAGDOLL_NONE : RAGDOLL_FULL;
 }
 
 void ragdoll_set_state(RagdollState want)
 {
+	sB = &sBodies[0];
+
 	switch (want)
 	{
 	case RAGDOLL_FULL:
@@ -2155,8 +2948,12 @@ static void FollowCamera(LPPEDESTRIAN ped)
 
 	ped->position.vx = px;
 	ped->position.vz = pz;
-	player[0].pos[0] = px;
-	player[0].pos[2] = pz;
+
+	if (sPuppet == NULL)
+	{
+		player[0].pos[0] = px;
+		player[0].pos[2] = pz;
+	}
 }
 
 /* ped heading as a horizontal unit vector (the direction AnimatePed walks) */
@@ -2169,8 +2966,8 @@ static V3 PedFwd(LPPEDESTRIAN ped)
 /* queue a test push: a velocity change in world units / tick, optional spin */
 static void QueuePush(V3 v, float spin)
 {
-	if (sState == RD_IDLE && !sSetDebugManual)
-		return;	/* pushes only start (or apply to) a ragdoll with the debug row on */
+	if (!sSetDebugManual)
+		return;	/* every debug push (pad, numpad, companion, menu) needs the debug row on, idle or ragdolled */
 
 	sPendPush = vadd(sPendPush, v);
 	sPendSpin += spin;
@@ -2207,9 +3004,14 @@ static V3 PushFwd(LPPEDESTRIAN ped)
 static void HeldPush(LPPEDESTRIAN ped, int fwdAxis, int sideAxis, int up, int spin)
 {
 	V3 f = PushFwd(ped);
-	V3 side = vcross(f, v3(0, 1, 0));
+	V3 side = vcross(v3(0, 1, 0), f);	/* right of the view: x right, y DOWN, z forward -> right = down x forward (f x down was LEFT) */
 	float a = (float)sSetPush * RD_PUSH_ACCEL;
 	V3 v = vadd(vmul(f, a * (float)fwdAxis), vmul(side, a * (float)sideAxis));
+
+	/* held test pushes (pad R2/L2/L1, numpad) are debug only: R2/L2/L1 are gameplay buttons and
+	 * were accelerating / launching every ragdoll while held */
+	if (!sSetDebugManual)
+		return;
 
 	if (up)
 		v.y -= (float)sSetPush * RD_PUSH_UP;
@@ -2261,6 +3063,7 @@ int ragdoll_command(const char* cmd)
 	if (cmd == NULL)
 		return 0;
 
+	sB = &sBodies[0];
 	sCause = "companion";
 
 	if (strcmp(cmd, "on") == 0) { ragdoll_set_state(RAGDOLL_FULL); return 1; }
@@ -2273,8 +3076,16 @@ int ragdoll_command(const char* cmd)
 		return 0;
 	}
 
+	if (strncmp(cmd, "stumble ", 8) == 0)
+	{
+		int ok = (sState == RD_IDLE) && StumbleCommand(cmd);
+
+		sCause = NULL;
+		return ok;
+	}
+
 	f = PushFwd(ped);
-	side = vcross(f, v3(0, 1, 0));
+	side = vcross(v3(0, 1, 0), f);
 
 	if (strcmp(cmd, "push fwd") == 0) QueuePush(vmul(f, k), 0.0f);
 	else if (strcmp(cmd, "push back") == 0) QueuePush(vmul(f, -k), 0.0f);
@@ -2300,24 +3111,363 @@ int ragdoll_command(const char* cmd)
 	return 1;
 }
 
+/* ------------------------------------------------------------------ */
+/* Puppets and holding (physgun)                                       */
+/* ------------------------------------------------------------------ */
+
+static int CheckCarHit(LPPEDESTRIAN ped, int puppet);
+
+/* Body 1 is the legacy puppet (d2pl physgun, the d2pl test ped); bodies 2.. are civilians (ragdoll_npc_*).
+ * Both use the same solver as the player's. */
+static int PuppetStart(RdBody* b, void* ped, const int vel[3], int npc)
+{
+	LPPEDESTRIAN p = (LPPEDESTRIAN)ped;
+
+	sB = b;
+
+	if (p == NULL || sState != RD_IDLE || !sSetEnabled)
+		return 0;
+
+	sPuppet = ped;
+	sPed = ped;
+	sMovePed = ped;
+	sNpc = npc;
+	sStartSpeed = p->speed;
+	sStartDir = p->dir.vy;
+	sHitTriggered = 1;	/* gets up once settled (the legacy puppet); a civilian is managed by its module */
+	sHitJoint = -1;
+	sHitPending = 0;
+	sHoldJoint = -1;
+
+	if (vel != NULL && (vel[0] != 0 || vel[1] != 0 || vel[2] != 0))
+	{
+		sHitVel = v3((float)vel[0], (float)vel[1], (float)vel[2]);
+
+		if (vlen(sHitVel) > RD_VEL_CLAMP)
+			sHitVel = vmul(vnorm(sHitVel, v3(0, 0, 0)), RD_VEL_CLAMP);
+
+		sHitPending = 1;
+	}
+
+	sState = RD_WANT_OFFSETS;
+	sLastMoveFrame = FrameCnt;
+	jer_log("ragdoll: %s start ped=%p body=%d pos=(%d,%d,%d)\n", npc ? "npc" : "puppet", ped, (int)(b - sBodies), p->position.vx, p->position.vy, p->position.vz);
+	return 1;
+}
+
+static RdBody* NpcBodyFor(void* ped)
+{
+	int i;
+
+	for (i = RD_NPC_FIRST; i < RD_MAX_BODIES; i++)
+		if (sBodies[i].b_sState != RD_IDLE && sBodies[i].b_sPed == ped)
+			return &sBodies[i];
+
+	return NULL;
+}
+
+static RdBody* NpcBodyFree(void)
+{
+	int i;
+
+	for (i = RD_NPC_FIRST; i < RD_MAX_BODIES; i++)
+		if (sBodies[i].b_sState == RD_IDLE)
+			return &sBodies[i];
+
+	return NULL;
+}
+
+/* bodies that are still simulating (a frozen one costs nothing but its pose) */
+static int sNpcSimMax = 4;
+
+static int NpcSimCount(void)
+{
+	int i, n = 0;
+
+	for (i = RD_NPC_FIRST; i < RD_MAX_BODIES; i++)
+		if (sBodies[i].b_sState != RD_IDLE && !sBodies[i].b_sFrozen)
+			n++;
+
+	return n;
+}
+
+static int CheckCarHit(LPPEDESTRIAN ped, int puppet);
+
+int ragdoll_puppet_busy(void* ped)
+{
+	return ped != NULL && ((sBodies[1].b_sPuppet == ped && sBodies[1].b_sState != RD_IDLE) || NpcBodyFor(ped) != NULL);
+}
+
+/* the player's ped is thrown limp by a death: the same start the debug push uses, minus the
+ * debug-row gate (see QueuePush) */
+void ragdoll_player_down(const int vel[3])
+{
+	sB = &sBodies[0];
+
+	if (sState != RD_IDLE || vel == NULL)
+		return;
+
+	sPendPush = v3((float)vel[0], (float)vel[1], (float)vel[2]);
+	sPendSpin = 0.0f;
+	sPendOn = 1;
+	sCause = "death";
+	ragdoll_set_state(RAGDOLL_FULL);
+}
+
+/* ragdoll any other ped (a jer_npc owned ped: the pose hooks only fire for those).
+ * vel = launch velocity in world units / tick (render frame, y down), or NULL.
+ * One legacy puppet at a time; it no longer competes with the player or the civilians for the solver. */
+int ragdoll_puppet_start(void* ped, const int vel[3])
+{
+	if (NpcBodyFor(ped) != NULL)
+		return 0;
+
+	return PuppetStart(&sBodies[1], ped, vel, 0);
+}
+
+void ragdoll_puppet_stop(void)
+{
+	sB = &sBodies[1];
+
+	if (sPuppet != NULL)
+		Stop("puppet stop");
+}
+
+/* once a tick for an idle puppet: a car that hits it ragdolls it. While it is
+ * ragdolled this keeps its own walking off the body. Returns 1 while ragdolled. */
+int ragdoll_puppet_tick(void* ped)
+{
+	LPPEDESTRIAN p = (LPPEDESTRIAN)ped;
+
+	if (p == NULL)
+		return 0;
+
+	sB = &sBodies[1];
+
+	if (sPuppet == ped && sState != RD_IDLE)
+	{
+		p->speed = 0;
+		sLastMoveFrame = FrameCnt;
+		return 1;
+	}
+
+	if (NpcBodyFor(ped) != NULL)
+		return 1;
+
+	if (sState == RD_IDLE && sPuppet == NULL)
+	{
+		V3 saved = sTravel;
+		int hit;
+
+		sTravel = v3(0, 0, 0);
+		hit = CheckCarHit(p, 1);
+		sTravel = saved;
+
+		if (hit)
+		{
+			sPuppet = ped;
+			sPed = ped;
+			sMovePed = ped;
+			sStartSpeed = p->speed;
+			sStartDir = p->dir.vy;
+			sState = RD_WANT_OFFSETS;
+			sLastMoveFrame = FrameCnt;
+			sHoldJoint = -1;
+			jer_log("ragdoll: puppet hit by a car\n");
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+/* the simulated body, once it is live (not while it is still capturing) */
+void* ragdoll_body_ped(void)
+{
+	return (sBodies[1].b_sState == RD_ACTIVE) ? sBodies[1].b_sPed : NULL;
+}
+
+int ragdoll_joint_count(void)
+{
+	return RD_NJ;
+}
+
+int ragdoll_joint_pos(int j, int out[3])
+{
+	sB = &sBodies[1];
+
+	if (sState != RD_ACTIVE || j < 0 || j >= RD_NJ)
+		return 0;
+
+	out[0] = (int)sP[j].x;
+	out[1] = (int)sP[j].y;
+	out[2] = (int)sP[j].z;
+	return 1;
+}
+
+/* pin joint j to a world point (render frame) for this tick; call every tick
+ * while holding. It lapses 2 ticks after the last call. */
+void ragdoll_hold(int j, const int target[3])
+{
+	sB = &sBodies[1];
+
+	if (sState != RD_ACTIVE || j < 0 || j >= RD_NJ)
+		return;
+
+	sHoldJoint = j;
+	sHoldFrame = FrameCnt;
+	sHoldTarget = v3((float)target[0], (float)target[1], (float)target[2]);
+}
+
+void ragdoll_release(void)
+{
+	sBodies[1].b_sHoldJoint = -1;
+}
+
+/* ---- civilians (see civs.c) ----------------------------------------------
+ * ragdoll_npc_tick: once a tick for every promoted civilian. While it is ragdolled it zeroes the ped's own
+ * walk; otherwise a car that strikes it starts the ragdoll (at most sNpcSimMax simulating at once).
+ * The body is NOT refreshed from here: it only lives while the ped is being drawn, and one that has not
+ * been drawn for a few seconds is let go ("not drawn"), so a civilian knocked out of sight cannot hold a body. */
+int ragdoll_npc_tick(void* ped)
+{
+	LPPEDESTRIAN p = (LPPEDESTRIAN)ped;
+	RdBody* b;
+
+	if (p == NULL)
+		return 0;
+
+	b = NpcBodyFor(ped);
+
+	if (b != NULL)
+	{
+		sB = b;
+		p->speed = 0;
+
+		if (FrameCnt - sLastMoveFrame > RD_MOVE_TIMEOUT + 30)
+		{
+			Stop("not drawn");
+			return 0;
+		}
+
+		return 1;
+	}
+
+	if (ragdoll_puppet_busy(ped) || !sSetEnabled || !sSetCarHit || NpcSimCount() >= sNpcSimMax)
+		return 0;
+
+	b = NpcBodyFree();
+
+	if (b == NULL)
+		return 0;
+
+	sB = b;
+
+	if (CheckCarHit(p, 1))
+	{
+		sPuppet = ped;
+		sPed = ped;
+		sMovePed = ped;
+		sNpc = 1;
+		sStartSpeed = p->speed;
+		sStartDir = p->dir.vy;
+		sState = RD_WANT_OFFSETS;
+		sLastMoveFrame = FrameCnt;
+		sHoldJoint = -1;
+		jer_log("ragdoll: civilian ped=%p hit by a car (body %d)\n", ped, (int)(b - sBodies));
+		return 1;
+	}
+
+	return 0;
+}
+
+/* a civilian is thrown (gunshot blast, physgun throw, a scripted event) */
+int ragdoll_npc_start(void* ped, const int vel[3])
+{
+	RdBody* b;
+
+	if (NpcBodyFor(ped) != NULL)
+		return 1;
+
+	if (ragdoll_puppet_busy(ped) || NpcSimCount() >= sNpcSimMax)
+		return 0;
+
+	b = NpcBodyFree();
+
+	if (b == NULL)
+		return 0;
+
+	return PuppetStart(b, ped, vel, 1);
+}
+
+/* 0 none, 1 starting, 2 simulating, 3 frozen (posed, not simulated) */
+int ragdoll_npc_state(void* ped)
+{
+	RdBody* b = NpcBodyFor(ped);
+
+	if (b == NULL)
+		return 0;
+
+	if (b->b_sFrozen)
+		return 3;
+
+	return (b->b_sState == RD_ACTIVE) ? 2 : 1;
+}
+
+/* consecutive ticks the body has been at rest */
+int ragdoll_npc_settled(void* ped)
+{
+	RdBody* b = NpcBodyFor(ped);
+
+	return b != NULL ? b->b_sSettle : 0;
+}
+
+/* stop simulating but keep the final pose */
+void ragdoll_npc_freeze(void* ped)
+{
+	RdBody* b = NpcBodyFor(ped);
+
+	if (b != NULL && b->b_sState == RD_ACTIVE)
+		b->b_sFrozen = 1;
+}
+
+/* let the body go (the ped's own animation takes over again) */
+void ragdoll_npc_release(void* ped)
+{
+	RdBody* b = NpcBodyFor(ped);
+
+	if (b != NULL)
+	{
+		sB = b;
+		Stop("released");
+	}
+}
+
+void ragdoll_npc_set_max(int n)
+{
+	sNpcSimMax = n < 1 ? 1 : (n > RD_MAX_BODIES - RD_NPC_FIRST ? RD_MAX_BODIES - RD_NPC_FIRST : n);
+}
+
 /* Has a moving car just struck the (animated, idle) player? Tested against a few
  * body spheres of the animated pose with the same car hulls the ragdoll uses. */
-static int CheckCarHit(LPPEDESTRIAN ped)
+static int CheckCarHit(LPPEDESTRIAN ped, int puppet)
 {
-	V3 pts[4];
-	int ids[4];
+	V3 pts[6];
+	int ids[6];
 	int c = 0, b, k;
 	V3 centre;
 
-	if (!sSetCarHit || !sSetEnabled || FrameCnt < sCooldownUntil || !PlayerOnFoot())
+	if (!sSetCarHit || !sSetEnabled || FrameCnt < sCooldownUntil || (!puppet && !PlayerOnFoot()))
 		return 0;
 
-	if (FrameCnt - sAnimCurFrame <= 3)
+	if (!puppet && FrameCnt - sAnimCurFrame <= 3)
 	{
 		ids[c] = J_ROOT; pts[c++] = sAnimCur[J_ROOT];
 		ids[c] = J_HEAD; pts[c++] = sAnimCur[J_HEAD];
 		ids[c] = J_LFOOT; pts[c++] = sAnimCur[J_LFOOT];
 		ids[c] = J_RFOOT; pts[c++] = sAnimCur[J_RFOOT];
+		ids[c] = J_LSHOULDER; pts[c++] = sAnimCur[J_LSHOULDER];	/* a car clipping the side catches a shoulder first */
+		ids[c] = J_RSHOULDER; pts[c++] = sAnimCur[J_RSHOULDER];
 	}
 	else
 	{
@@ -2347,13 +3497,11 @@ static int CheckCarHit(LPPEDESTRIAN ped)
 		for (k = 0; k < c; k++)
 		{
 			V3 p = pts[k], n;
-			V3 away = vsub(pts[k], sBoxes[b].c);
 
-			/* the car must be moving towards the body, not away from it */
-			if (vdot(sBoxes[b].vel, away) <= 0.0f)
-				continue;
-
-			if (PushOutOfCar(&p, RD_HIT_RADIUS, &sBoxes[b], &n))
+			/* swept against the car's triangles (the ped's own travel is the path in) and counted by how fast
+			 * the car's surface closes on the body at the contact: a car moving away, or a ped walking into a
+			 * parked car, never gets through (the speed gate above, the closing test below) */
+			if (PushOutOfCar(&p, vsub(pts[k], sTravel), RD_HIT_RADIUS, &sBoxes[b], &n))
 			{
 				V3 v;
 				float closing = vdot(vsub(sBoxes[b].vel, sTravel), n);
@@ -2416,8 +3564,21 @@ static void GetUp(LPPEDESTRIAN ped)
 	ped->position.vz = v.vz;
 	ped->position.vy = -MapHeight(&v) - 130;
 	ped->speed = 0;
-	player[0].pos[0] = v.vx;
-	player[0].pos[2] = v.vz;
+
+	if (sPuppet == NULL)
+	{
+		player[0].pos[0] = v.vx;
+		player[0].pos[2] = v.vz;
+
+		if (sMovePed != NULL && sMovePed != (void*)ped)
+		{
+			LPPEDESTRIAN mp = (LPPEDESTRIAN)sMovePed;
+
+			mp->position = ped->position;
+			mp->dir.vy = ped->dir.vy;
+			mp->speed = 0;
+		}
+	}
 
 	jer_log("ragdoll: getting up (settled %d ticks)\n", sSettle);
 	Stop("get up");
@@ -2436,14 +3597,14 @@ static void GetUp(LPPEDESTRIAN ped)
 #define RD_FALL_DIST		250.0f	/* peak height above the landing ground that ragdolls (~2.5 m) */
 #define RD_JUMP_BASE		100.0f	/* jump apex height at 100% (~1 m) */
 
-static int sAir, sAirGPrev, sAirFrame = -1000, sJumpPrev, sAirSpeed, sFallPending;
-static float sAirH, sAirV, sAirPeak, sFallV;
+static int sAir, sAirGPrev, sAirFrame = -1000, sJumpPrev, sAirSpeed;
+static float sAirH, sAirV, sAirPeak;
 
 static void AirTick(LPPEDESTRIAN ped)
 {
 	int g = ped->position.vy;
 	int pid = (player[0].padid >= 0 && player[0].padid < 2) ? (int)player[0].padid : 0;
-	int jumpDown = ((Pads[pid].mapped | Pads[pid].direct) & MPAD_L1) != 0;
+	int jumpDown = ((Pads[pid].mapped | Pads[pid].direct) & MPAD_SQUARE) != 0;		/* jump = Square (GTA style); Space on the keyboard */
 	static int jumpLogs;
 
 #ifndef PSX
@@ -2454,6 +3615,7 @@ static void AirTick(LPPEDESTRIAN ped)
 			jumpDown = 1;
 	}
 #endif
+
 	float grav = RD_GRAVITY * (float)sSetGravityPct / 100.0f;
 
 	if (FrameCnt - sAirFrame > 2)
@@ -2540,6 +3702,8 @@ static int RagdollOnPedMove(void* userdata, void* args)
 
 	(void)userdata;
 
+	sB = &sBodies[0];
+
 	if (ped == NULL || a->padId < 0)
 		return JER_RESULT_CONTINUE;
 
@@ -2592,6 +3756,13 @@ static int RagdollOnPedMove(void* userdata, void* args)
 	else
 		sAir = 0;
 
+	StumbleService();
+
+	if (sState == RD_ACTIVE && sB == &sBodies[0])
+		StumbleTick();
+	else if (sState == RD_IDLE)
+		StumbleCancel();
+
 	/* thrown out of a moving car (handling.c): ragdoll with the car's velocity, a kick
 	 * away from the car and a little lift */
 	if (gJerBailRequest && sState == RD_IDLE && PlayerOnFoot())
@@ -2624,7 +3795,7 @@ static int RagdollOnPedMove(void* userdata, void* args)
 		ragdoll_set_state(RAGDOLL_FULL);
 	}
 
-	if (sState == RD_IDLE && CheckCarHit(ped))
+	if (sState == RD_IDLE && CheckCarHit(ped, 0))
 	{
 		sCause = "car-hit";
 		ragdoll_set_state(RAGDOLL_FULL);
@@ -2663,6 +3834,8 @@ static int RagdollOnPedInput(void* userdata, void* args)
 
 	(void)userdata;
 
+	sB = &sBodies[0];
+
 	if (pl != &player[0])
 		return JER_RESULT_CONTINUE;
 
@@ -2690,7 +3863,7 @@ static int RagdollOnPedInput(void* userdata, void* args)
 	{
 		unsigned int changed = raw ^ sPadPrevWord;
 
-		if (down && !sPadDown && sPadUpTicks >= 2 && (changed & ~(unsigned int)RD_TOGGLE_PAD) == 0u)
+		if (sPuppet == NULL && down && !sPadDown && sPadUpTicks >= 2 && (changed & ~(unsigned int)RD_TOGGLE_PAD) == 0u)
 		{
 			if (sToggleLogs < 24)
 			{
@@ -2717,7 +3890,7 @@ static int RagdollOnPedInput(void* userdata, void* args)
 
 	/* test pushes from the pad while ragdolled: R2 forward, L2 back, L1 launch */
 	{
-		unsigned int pb = (sState == RD_ACTIVE) ? (raw & (MPAD_R2 | MPAD_L2 | MPAD_L1)) : 0u;
+		unsigned int pb = (sState == RD_ACTIVE && sPuppet == NULL) ? (raw & (MPAD_R2 | MPAD_L2 | MPAD_L1)) : 0u;
 
 		/* held, every tick */
 		if (pb && ped_for_push != NULL)
@@ -2726,11 +3899,36 @@ static int RagdollOnPedInput(void* userdata, void* args)
 		sPadPushPrev = (int)pb;
 	}
 
+	/* L3 = stumble (on foot, idle); while one runs the stick / d-pad only bend its direction */
+	if (sPuppet == NULL && sSetStumble && sSetStmL3)
+	{
+		static int l3Frame;
+		int l3 = (raw & MPAD_L3) != 0;
+
+		if (FrameCnt - l3Frame > 2)
+			sStmL3Prev = l3;
+
+		l3Frame = FrameCnt;
+
+		if (sState == RD_IDLE && ped_for_push != NULL && PlayerOnFoot())
+		{
+			if (l3 && !sStmL3Prev)
+				StumbleFromL3(ped_for_push, a->pad, a->stickX);
+
+			a->pad &= ~MPAD_L3;	/* not the car-enter action either */
+		}
+
+		sStmL3Prev = l3;
+	}
+
+	if (sState != RD_IDLE && sPuppet == NULL && ped_for_push != NULL)
+		StumbleSteer(ped_for_push, a->pad, a->stickX);
+
 	if (down)
 		a->pad &= ~RD_TOGGLE_PAD;
 	/* nothing else sees the toggle press */
 
-	if (sState != RD_IDLE)
+	if (sState != RD_IDLE && sPuppet == NULL)
 	{
 		a->pad = 0;
 		a->stickX = 0;
@@ -2741,6 +3939,24 @@ static int RagdollOnPedInput(void* userdata, void* args)
 }
 
 /* main-pass pose window: read rest data, step the sim, publish orientations */
+/* authored entry pose (bail_launch / fall_* / land_sprawl): posed on the skeleton for the capture tick, so the
+ * captured pose (and the entry blend that fades out of it) starts from it. NULL = keep the live animation. */
+static JER_BONE_ROT sClipSaved[JER_LIMB_COUNT];
+static void* sClipSkel;
+
+static const char* EntryClip(void)
+{
+	if (sStmUntil)
+		return NULL;
+	if (sBailPending)
+		return "bail_launch";
+	if (sFallPending)
+		return "land_sprawl";
+	if (sHitPending)
+		return (sHitVel.x * sFwdRestW.x + sHitVel.z * sFwdRestW.z) > 0.0f ? "fall_fwd_brace" : "fall_back_flail";
+	return NULL;
+}
+
 static int RagdollOnPedPose(void* userdata, void* args)
 {
 	JER_ARGS_PED_POSE* a = (JER_ARGS_PED_POSE*)args;
@@ -2749,7 +3965,12 @@ static int RagdollOnPedPose(void* userdata, void* args)
 
 	(void)userdata;
 
-	if (sState == RD_IDLE || ped == NULL)
+	if (ped == NULL)
+		return JER_RESULT_CONTINUE;
+
+	SelectBodyForPed(ped);
+
+	if (sState == RD_IDLE)
 		return JER_RESULT_CONTINUE;
 
 	if (sPed != NULL ? (void*)ped != sPed : !IsPlayerPedNow(ped))
@@ -2831,16 +4052,57 @@ static int RagdollOnPedPose(void* userdata, void* args)
 		return JER_RESULT_CONTINUE;
 	}
 
+	if (sState == RD_WANT_CAPTURE && sClipSkel == NULL)
+	{
+		const char* clip = EntryClip();
+
+		sActClip = 0;
+
+		if (clip != NULL && anim_clip_exists(clip))
+		{
+			jer_anim_save_rotations(a->skel, sClipSaved);
+
+			if (anim_hold_pose_full(a->skel, clip))
+			{
+				sClipSkel = a->skel;
+				sActClip = (clip[0] == 'b');
+			}
+		}
+	}
+
 	if (sState != RD_ACTIVE)
 		return JER_RESULT_CONTINUE;
+
+	/* pause menu open: FrameCnt keeps counting but the world is frozen. Hold the
+	 * sim (verlet velocity is sP - sQ, so skipping Step keeps it intact: no spike
+	 * on resume) and push every frame stamp forward one tick so no timer elapses. */
+	if (pauseflag)
+	{
+		sDownFrame++;
+		sCooldownUntil++;
+		sBailGraceUntil++;
+		sBailCarUntil++;
+		sBailTrackUntil++;
+		sBailTrackPrevFrame++;
+		sBailFrame++;
+		sCarSndNext++;
+		sSndNextFrame++;
+		sAnimCurFrame++;
+		sPedPrevFrame++;
+		sPadFrame++;
+		PublishPose();
+		return JER_RESULT_CONTINUE;
+	}
 
 	if (FrameCnt != sLastStepFrame)
 	{
 		sLastStepFrame = FrameCnt;
-		Step();
+
+		if (!sFrozen)
+			Step();
 	}
 
-	if (sSetAutoGetUp && sHitTriggered && sSettle >= RD_SETTLE_TICKS && FrameCnt - sDownFrame >= RD_GETUP_MIN_TICKS)
+	if (!sNpc && ((sSetAutoGetUp && sHitTriggered && sSettle >= RD_SETTLE_TICKS && FrameCnt - sDownFrame >= RD_GETUP_MIN_TICKS) || StumbleRecovered()))
 	{
 		GetUp(ped);
 		return JER_RESULT_CONTINUE;
@@ -2878,8 +4140,9 @@ static void OvSeg(const V3* a, const V3* b, CVECTOR& col)
 {
 	VECTOR va, vb;
 
-	va.vx = (int)a->x; va.vy = (int)a->y; va.vz = (int)a->z;
-	vb.vx = (int)b->x; vb.vy = (int)b->y; vb.vz = (int)b->z;
+	/* Debug_AddLine negates Y itself (it takes +Y-up), the engine's world is -Y up: pre-negate */
+	va.vx = (int)a->x; va.vy = -(int)a->y; va.vz = (int)a->z;
+	vb.vx = (int)b->x; vb.vy = -(int)b->y; vb.vz = (int)b->z;
 	Debug_AddLine(va, vb, col);
 }
 
@@ -2917,6 +4180,7 @@ static int RagdollOnDrawWorld(void* userdata, void* args)
 #endif
 	(void)userdata; (void)args;
 
+	sB = &sBodies[0];
 	BloodDraw();
 
 	if (!sSetOverlay || FrameCnt - sOvFrame > 3)
@@ -3022,8 +4286,8 @@ static void SeedBail(void)
 		sP[i] = vadd(sP[i], shift);
 
 	/* tucked pose from the captured bone lengths: thighs forward, shins down, forearms up
-	 * to the head (brace) */
-	for (side = 0; side < 2; side++)
+	 * to the head (brace); skipped when bail_launch posed the capture (sP is already that pose) */
+	for (side = 0; side < 2 && !sActClip; side++)
 	{
 		int hip = side ? J_RHIP : J_LHIP, kn = side ? J_RKNEE : J_LKNEE, ft = side ? J_RFOOT : J_LFOOT, to = side ? J_RTOE : J_LTOE;
 		int sh = side ? J_RSHOULDER : J_LSHOULDER, el = side ? J_RELBOW : J_LELBOW, ha = side ? J_RHAND : J_LHAND, fi = side ? J_RFINGERS : J_LFINGERS;
@@ -3097,6 +4361,11 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 	VECTOR* pp = (VECTOR*)a->playerPos;
 
 	(void)userdata;
+
+	if (a->ped != NULL)
+		SelectBodyForPed(a->ped);
+	else
+		sB = &sBodies[0];
 
 	if (sSetOverlay && a->phase == 1 && !a->shadow && pp != NULL && jp != NULL && a->ped != NULL
 		&& (a->ped == sPed || IsPlayerPedNow((LPPEDESTRIAN)a->ped)))
@@ -3203,11 +4472,22 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 			V3 dirT;
 			float spd;
 
+			/* a puppet (physgun / test ped) is not the player: sTravel and sAnimCur track the PLAYER, so
+			 * using them launched the puppet toward / along the player. Seed it from its own speed only. */
+			if (sPuppet != NULL)
+			{
+				travel = shove;
+				dt = 0;
+			}
+
 			if (FrameCnt - sPedPrevFrame > 4 || vlen(travel) > RD_MOMENTUM_MAX)
 				travel = (FrameCnt - sPedPrevFrame > 4) ? shove : vmul(vnorm(travel, v3(0, 0, 0)), RD_MOMENTUM_MAX);
 
 			if (travel.y < -3.0f)
 				travel.y = -3.0f;
+
+			if (sFallPending)
+				travel.y = 0.0f;	/* the landing speed is added below: the ped's own last-tick drop would count it twice */
 
 			spd = sqrtf(travel.x * travel.x + travel.z * travel.z);
 			dirT = (spd > 1.0f) ? v3(travel.x / spd, 0.0f, travel.z / spd) : vnorm(v3(fwdW.x, 0.0f, fwdW.z), v3(0, 0, 1));
@@ -3300,6 +4580,13 @@ static int RagdollOnPedSkeleton(void* userdata, void* args)
 		sLastStepFrame = FrameCnt;
 		memset(sTouchPrev, 0, sizeof(sTouchPrev));
 		sSndNextFrame = FrameCnt + RD_SND_COOLDOWN;
+		if (sClipSkel != NULL)
+		{
+			jer_anim_restore_rotations(sClipSkel, sClipSaved);
+			sClipSkel = NULL;
+		}
+
+		ActiveBegin();
 		sState = RD_ACTIVE;
 		jer_log("ragdoll: captured (lowest joint y=%d ground=%d bias=%d speed=%d)\n",
 			(int)lowest, (int)groundHere, (int)sBias, (int)ped->speed);
@@ -3373,7 +4660,7 @@ static void RmLabel(void* ud, char* out, int max)
 	switch (*(int*)ud)
 	{
 	case RM_ENABLED:	snprintf(out, (size_t)max, "Ragdoll: %s", sSetEnabled ? "On" : "Off"); break;
-	case RM_KEYS:		snprintf(out, (size_t)max, "Toggle on foot: R1 / F8"); break;
+	case RM_KEYS:		snprintf(out, (size_t)max, "Toggle on foot: R3 / F8"); break;
 	case RM_GRAVITY:	snprintf(out, (size_t)max, "Gravity: %d%%", sSetGravityPct); break;
 	case RM_BOUNCE:		snprintf(out, (size_t)max, "Bounce: %d%%", sSetBouncePct); break;
 	case RM_TONE:		snprintf(out, (size_t)max, "Muscle tone: %s", sSetTone ? "On" : "Off"); break;
@@ -3393,7 +4680,7 @@ static void RmLabel(void* ud, char* out, int max)
 	case RM_JUMPH:	snprintf(out, (size_t)max, "Jump height: %d%%", sSetJumpPct); break;
 	case RM_DEBUGMAN:	snprintf(out, (size_t)max, "Debug manual trigger: %s", sSetDebugManual ? "On" : "Off"); break;
 	case RM_WORLD:	snprintf(out, (size_t)max, "World collision: %s", sSetWorld ? "On" : "Off"); break;
-	case RM_MESHHULL:	snprintf(out, (size_t)max, "Car hull from mesh: %s", sSetMeshHull ? "On" : "Off"); break;
+	case RM_MESHHULL:	snprintf(out, (size_t)max, "Car collider from mesh: %s", sSetMeshHull ? "On" : "Off"); break;
 	case RM_COAST:	snprintf(out, (size_t)max, "Abandoned car coasts: %s", sSetCoast ? "On" : "Off"); break;
 	case RM_GETUP:	snprintf(out, (size_t)max, "Auto get up after hit: %s", sSetAutoGetUp ? "On" : "Off"); break;
 	case RM_OVERLAY:	snprintf(out, (size_t)max, "Bone overlay (F10): %s", sSetOverlay ? "On" : "Off"); break;
@@ -3502,11 +4789,206 @@ static const JER_PAUSE_MENU_ITEM kRmItems[] =
 	{ "Cars & bail-out", NULL, NULL, NULL, &kRmCar, 0 },
 	{ "Sound", NULL, NULL, NULL, &kRmSnd, 0 },
 	{ "Effects", NULL, NULL, NULL, &kRmFx, 0 },
+	{ "Active", NULL, NULL, NULL, &kActMenu, 0 },
+	{ "Stumble", NULL, NULL, NULL, &kStmMenu, 0 },
 	{ "Debug", NULL, NULL, NULL, &kRmTest, 0 },
 	{ "Anim clips", NULL, NULL, NULL, &kAnimClipsMenu, 0 },
 };
 
 static const JER_PAUSE_MENU kRmMenu = { "Ragdoll", kRmItems, (int)(sizeof(kRmItems) / sizeof(kRmItems[0])), "pedhacks.ragdoll" };
+
+/* a level started or restarted: every ped, car and texture pointer the bodies, the car caches and the blood
+ * decals held is dead, and FrameCnt may have gone back to 0 */
+static int RagdollOnGameStart(void* userdata, void* args)
+{
+	int i;
+
+	(void)userdata; (void)args;
+
+	BodiesInit();
+	jer_anim_clear_bone_matrices();
+	sAir = 0;
+	sAirFrame = -1000;
+	sJumpPrev = 0;
+	sPadFrame = -1000;
+	sBoOn = 0;
+	sActLastFrame = -1000;
+	sNumBoxes = 0;
+
+	for (i = 0; i < MAX_CARS + 2; i++)
+	{
+		sCarPrevFrame[i] = 0;
+		sCarPrev[i][0] = sCarPrev[i][1] = sCarPrev[i][2] = 0.0f;
+		sCarVelCache[i][0] = sCarVelCache[i][1] = sCarVelCache[i][2] = 0.0f;
+	}
+
+	/* the car triangle meshes are keyed by model slot and verified by signature, but the car in a slot
+	 * may be a different one now: drop them so they rebuild */
+	for (i = 0; i < RD_MESH_SLOTS; i++)
+	{
+		if (sMesh[i].tri != NULL)
+		{
+			free(sMesh[i].tri);
+			sMesh[i].tri = NULL;
+		}
+
+		sMesh[i].state = 0;
+		sMesh[i].n = 0;
+		sMesh[i].sig = 0;
+	}
+
+	memset(sBlPart, 0, sizeof(sBlPart));
+	memset(sBlSplat, 0, sizeof(sBlSplat));
+	sBlSplatNext = sBlPartNext = 0;
+	sBlStep = -1;
+	sBlNextBurst = sBlSmearUntil = sBlSmearNext = 0;
+
+	return JER_RESULT_CONTINUE;
+}
+
+/* ---- hit-position impulses (bullets, explosions) -------------------------
+ * A velocity change (units / tick, y down) given to the joint nearest a world point; the joint's
+ * bone neighbours follow with HitShare falloff. strength is the speed given to the hit joint. */
+#define RD_IMPULSE_REACH	45.0f	/* a hit within this many units of a joint counts (render frame) */
+#define RD_IMPULSE_MAX		40.0f	/* clamp on one impulse's speed, units / tick */
+#define RD_BULLET_PER_DMG	0.08f	/* bullet impulse: hit-joint speed per point of weapon damage (25 dmg pistol = 2, 70 shotgun = 5.6) */
+#define RD_BLAST_PER_STRENGTH	0.35f	/* explosion impulse: joint speed at the centre, per unit of strength (pass 100 for a rocket) */
+#define RD_BLAST_RADIUS		600.0f	/* explosions push bodies out to here, falling off linearly to 0 */
+#define RD_BLAST_UP		0.35f	/* extra upward share of a blast push */
+#define RD_BLAST_STRENGTH	100	/* strength used for the stock explosion hook (bang types) */
+
+static void ImpulseBody(RdBody* b, int j, V3 dv)
+{
+	int i;
+	float l = vlen(dv);
+
+	if (l > RD_IMPULSE_MAX)
+		dv = vmul(dv, RD_IMPULSE_MAX / l);
+
+	sB = b;
+	sFrozen = 0;
+	sSettle = 0;
+
+	for (i = 0; i < RD_NJ; i++)
+		sQ[i] = vsub(sQ[i], vmul(dv, HitShare(j, i)));
+}
+
+/* nearest live body joint to p (render frame); returns the body (NULL if none within reach) */
+static RdBody* NearestJoint(V3 p, float reach, int* jointOut, float* distOut)
+{
+	RdBody* best = NULL;
+	float bd = reach;
+	int k, i;
+
+	for (k = 0; k < RD_MAX_BODIES; k++)
+	{
+		RdBody* b = &sBodies[k];
+
+		if (b->b_sState != RD_ACTIVE)
+			continue;
+
+		sB = b;
+
+		for (i = 0; i < RD_NJ; i++)
+		{
+			float d = vlen(vsub(sP[i], p));
+
+			if (d < bd)
+			{
+				bd = d;
+				best = b;
+				*jointOut = i;
+			}
+		}
+	}
+
+	sB = &sBodies[0];
+	*distOut = bd;
+	return best;
+}
+
+/* a bullet: `pos` is the world hit point, `dir` the shot direction (any length), `damage` the weapon's
+ * damage. Pushes the nearest ragdoll joint along dir. Returns 1 if a ragdoll took it. */
+int ragdoll_impulse_at(const int pos[3], const int dir[3], int damage)
+{
+	V3 d = v3((float)dir[0], (float)dir[1], (float)dir[2]);
+	float l = vlen(d);
+	RdBody* b;
+	int j = 0;
+	float dist;
+
+	if (l < 1e-3f || damage <= 0)
+		return 0;
+
+	b = NearestJoint(v3((float)pos[0], (float)pos[1], (float)pos[2]), RD_IMPULSE_REACH, &j, &dist);
+
+	if (b == NULL)
+		return 0;
+
+	ImpulseBody(b, j, vmul(d, RD_BULLET_PER_DMG * (float)damage / l));
+	return 1;
+}
+
+/* an explosion at `centre` (render frame): every ragdoll joint within RD_BLAST_RADIUS is pushed away
+ * from it, linear falloff, plus a lift. Each body gets one push, at its nearest joint. Returns bodies hit. */
+int ragdoll_blast(const int centre[3], int strength)
+{
+	V3 c = v3((float)centre[0], (float)centre[1], (float)centre[2]);
+	int k, i, n = 0;
+
+	for (k = 0; k < RD_MAX_BODIES; k++)
+	{
+		RdBody* b = &sBodies[k];
+		float bd = 1e9f;
+		int bj = -1;
+		V3 away;
+		float l, f;
+
+		if (b->b_sState != RD_ACTIVE)
+			continue;
+
+		sB = b;
+
+		for (i = 0; i < RD_NJ; i++)
+		{
+			float d = vlen(vsub(sP[i], c));
+
+			if (d < bd) { bd = d; bj = i; }
+		}
+
+		if (bj < 0 || bd >= RD_BLAST_RADIUS)
+			continue;
+
+		away = vsub(sP[bj], c);
+		l = vlen(away);
+		away = (l > 1e-3f) ? vmul(away, 1.0f / l) : v3(0, -1, 0);
+		away.y -= RD_BLAST_UP;			/* y is down: -y lifts */
+		f = (1.0f - bd / RD_BLAST_RADIUS) * RD_BLAST_PER_STRENGTH * (float)strength;
+		ImpulseBody(b, bj, vmul(away, f));
+		n++;
+	}
+
+	sB = &sBodies[0];
+	return n;
+}
+
+/* stock + themed explosions: the engine's pos is the world frame (y up); the ragdoll frame is y down */
+static int RagdollOnExplosionSpawn(void* ud, void* args)
+{
+	JER_ARGS_EXPLOSION_SPAWN* a = (JER_ARGS_EXPLOSION_SPAWN*)args;
+	const VECTOR* v = (const VECTOR*)a->pos;
+	int c[3];
+
+	(void)ud;
+
+	if (v != NULL)
+	{
+		c[0] = v->vx; c[1] = -v->vy; c[2] = v->vz;
+		ragdoll_blast(c, RD_BLAST_STRENGTH);
+	}
+
+	return JER_RESULT_CONTINUE;
+}
 
 void ragdoll_register(JERICHO_CONTEXT* ctx)
 {
@@ -3537,9 +5019,12 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	sSetBlood = jer_config_get_bool(RD_CFG_MOD, "ragdoll_blood", 0);
 	sSetBloodPct = jer_config_get_int(RD_CFG_MOD, "ragdoll_blood_pct", 100);
 	gJerBailOutAtSpeed = sSetBail && sSetEnabled;
+	ActiveRegister(ctx);
+	StumbleRegister();
 	jer_pause_menu_register(&kRmMenu);
 	jer_log("[pedhacks/ragdoll] pause page registered as menu #%d (id pedhacks.ragdoll, same API as crumple/fulltwist)\n", jer_pause_menu_count());
 
+	BodiesInit();
 	Stop("register");
 	sKeyDown = 0;
 
@@ -3548,5 +5033,7 @@ void ragdoll_register(JERICHO_CONTEXT* ctx)
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_POSE, RagdollOnPedPose, NULL, 0);
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_SKELETON, RagdollOnPedSkeleton, NULL, 0);
 	ctx->jer_register_hook(ctx, JER_EVENT_DRAW_WORLD, RagdollOnDrawWorld, NULL, 0);
-	ctx->jer_log(ctx, "[pedhacks/ragdoll] registered (F8 / pad R1: none <-> full ragdoll on foot)\n");
+	ctx->jer_register_hook(ctx, JER_EVENT_GAME_START, RagdollOnGameStart, NULL, 0);
+	ctx->jer_register_hook(ctx, JER_EVENT_EXPLOSION_SPAWN, RagdollOnExplosionSpawn, NULL, 50);	/* after the weapon mods' own handlers */
+	ctx->jer_log(ctx, "[pedhacks/ragdoll] registered (F8 / pad R3: none <-> full ragdoll on foot)\n");
 }

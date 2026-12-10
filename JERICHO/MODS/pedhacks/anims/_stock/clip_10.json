@@ -1,4 +1,8 @@
-{"name": "stock_10_JUMP","fps": 30,"units": "engine","source": "lump 10, 3840 bytes","note": "not a 23-bone Tanner clip; frames not dumped",
- "frames": [
- ]
+{
+ "name": "stock_10_JUMP",
+ "fps": 30,
+ "units": "engine",
+ "source": "MotionCaptureData[10], 3840 bytes",
+ "note": "not a 23-bone Tanner clip (size 3840 is not 146+144*n); frames not dumped",
+ "frames": []
 }

@@ -137,6 +137,48 @@ int jer_npc_leave_car(JerNpc* n);
  * back reports 0 rather than posing whatever slot got recycled. */
 int jer_npc_owned(const void* ped);
 
+/* ---- skeleton civilians ------------------------------------------------------
+ * An ambient civilian is drawn as a flat sprite figure with no skeleton, so the pose hooks, the
+ * layered animation and the ragdoll cannot touch it. jer_civ_promote gives one the Tanner body (a
+ * skeleton draw in DrawAllPedestrians, the walk/run clips remapped onto it) and reports it as
+ * jer_npc_owned, so every hook fires for it. The stock AI keeps driving the ped (type stays CIVILIAN):
+ * it walks, runs and is pinged out as before. DestroyPedestrian clears the flag.
+ *
+ *   jer_civ_can_promote   a plain walking/running/dodging civilian that is not a small (0x8000) ped
+ *   jer_civ_promote       1 = it now draws as a skeleton ped
+ *   jer_civ_demote        back to a sprite
+ *   jer_civ_skeletal      query
+ *
+ * gJerCivSkeletonOn is the master switch the module sets: off, nothing draws as a skeleton.
+ * gJerCivDodgeVeto(ped, car): return 1 to stop the stock "leap away from the car" for that skeleton
+ * civilian (the module then lets the car hit it). gJerCivDestroyCb(ped): called when the engine
+ * destroys a skeleton civilian, before its flag is cleared. */
+extern int gJerCivSkeletonOn;
+extern int (*gJerCivDodgeVeto)(void* ped, void* car);
+extern void (*gJerCivDestroyCb)(void* ped);
+int  jer_civ_can_promote(const void* ped);
+int  jer_civ_promote(void* ped);
+void jer_civ_demote(void* ped);
+int  jer_civ_skeletal(const void* ped);
+
+/* fade (0 = gone .. 8 = fully drawn, the default): a dithered draw, so a civilian can dissolve away.
+ * Reset when the ped is promoted or destroyed. */
+void jer_civ_set_fade(void* ped, int level);
+int  jer_civ_fade(const void* ped);
+
+/* make a walking or running civilian (skeleton or not) run away from a world point, using the stock
+ * run state. Returns 1 when it took (sitting, ragdolled and dodging peds are left alone). */
+int  jer_civ_flee(void* ped, int fromX, int fromZ);
+
+/* remove a civilian from the world now (DestroyPedestrian) */
+void jer_civ_remove(void* ped);
+
+/* ---- engine-side (not for modules) ---- */
+void jer_civ_destroyed(void* ped);
+void jer_civ_reset_all(void);
+int  jer_civ_dodge_vetoed(void* ped, void* car);
+
+
 /* ---- world FX ------------------------------------------------------------
  * jer_fx_impact: a rudimentary bullet impact at (x, y, z) in the RENDER frame
  * (y down, the frame car positions and the PED_SKELETON joints use): the
@@ -147,6 +189,17 @@ int jer_npc_owned(const void* ped);
 #define JER_FX_IMPACT_WORLD	0
 #define JER_FX_IMPACT_PED	1
 void jer_fx_impact(int x, int y, int z, int vx, int vz, int kind);
+
+/* jer_fx_explosion: the engine's own bang (the fireball hemisphere + its
+ * sound, the one a bomb or a mission explosion makes) at (x, y, z) in the
+ * RENDER frame. big 0 = small bang, 1 = big bang. The stock bang also pushes
+ * and damages cars in its box. */
+void jer_fx_explosion(int x, int y, int z, int big);
+
+/* jer_fx_smoke: one puff from the engine's smoke pool. kind 0 white, 1 black,
+ * 2 grey, 3 fire; start/end are the puff's width at birth and death (a car's
+ * exhaust is ~10..40, a burning wreck 100..700). */
+void jer_fx_smoke(int x, int y, int z, int start, int end, int kind);
 
 #ifdef __cplusplus
 }

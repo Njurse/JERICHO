@@ -3947,6 +3947,10 @@ void LeadHorn(CAR_DATA* cp)
 	if (CarHasSiren(cp->ap.model) != 0)
 		return;
 
+	/* a wreck (past the damage cap) is dead: it does not honk */
+	if (cp->totalDamage >= MaxPlayerDamage[0])
+		return;
+
 	// [A] do not horn if too far from camera
 	dx = cp->hd.where.t[0] - camera_position.vx >> 8;
 	dz = cp->hd.where.t[2] - camera_position.vz >> 8;

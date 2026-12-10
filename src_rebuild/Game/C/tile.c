@@ -71,6 +71,11 @@ void Tile1x1Lit(MODEL* model)
 
 			prims->tpage = (*plotContext.ptexture_pages)[polys->texture_set];
 			prims->clut = (*plotContext.ptexture_cluts)[polys->texture_set][polys->texture_id];
+			if (gSnowWorldActive)
+			{
+				int flat = (model->shape_flags & SHAPE_FLAG_WATER) ? 0 : SnowFaceIsFlat(&srcVerts[polys->v0], &srcVerts[polys->v1], &srcVerts[polys->v3]);
+				prims->clut = JerWorldSnowClut(prims->clut, flat);
+			}
 
 			*(ushort*)&prims->u0 = *(ushort*)&polys->uv0;
 			*(ushort*)&prims->u1 = *(ushort*)&polys->uv1;
@@ -175,6 +180,11 @@ void Tile1x1(MODEL *model)
 
 			prims->tpage = (*plotContext.ptexture_pages)[polys->texture_set];
 			prims->clut = (*plotContext.ptexture_cluts)[polys->texture_set][polys->texture_id];
+			if (gSnowWorldActive)
+			{
+				int flat = (model->shape_flags & SHAPE_FLAG_WATER) ? 0 : SnowFaceIsFlat(&srcVerts[polys->v0], &srcVerts[polys->v1], &srcVerts[polys->v3]);
+				prims->clut = JerWorldSnowClut(prims->clut, flat);
+			}
 
 			*(ushort*)&prims->u0 = *(ushort*)&polys->uv0;
 			*(ushort*)&prims->u1 = *(ushort*)&polys->uv1;
@@ -581,6 +591,8 @@ void drawMeshLit(MVERTEX(*VSP)[5][5], int m, int n, _pct* pc)
 }
 #endif // DYNAMIC_LIGHTING
 
+static int sTileIsWater = 0;
+
 // [A] custom implemented function
 void SubdivNxM(char *polys, int n, int m, int ofse)
 {
@@ -590,8 +602,13 @@ void SubdivNxM(char *polys, int n, int m, int ofse)
 
 	POLYFT4* pft4 = (POLYFT4*)polys;
 	
-	plotContext.clut = (u_int)(*plotContext.ptexture_cluts)[pft4->texture_set][pft4->texture_id];
-	plotContext.tpage = (u_int)(*plotContext.ptexture_pages)[pft4->texture_set];
+	plotContext.clut = (*plotContext.ptexture_cluts)[pft4->texture_set][pft4->texture_id];
+	if (gSnowWorldActive)
+	{
+		int flat = sTileIsWater ? 0 : SnowFaceIsFlat(&verts[pft4->v0], &verts[pft4->v1], &verts[pft4->v3]);
+		plotContext.clut = JerWorldSnowClut(plotContext.clut, flat);
+	}
+	plotContext.tpage = (*plotContext.ptexture_pages)[pft4->texture_set];
 
 	copyVector(&subdivVerts[0][0], &verts[pft4->v0]);
 	subdivVerts[0][0].uv.val = *(ushort*)&pft4->uv0;
@@ -632,6 +649,7 @@ void TileNxN(MODEL *model, int levels, int Dofse)
 	tileTypes = *(u_int *)(model + 1) >> 2;
 
 	// grass should be under pavements and other things
+	sTileIsWater = (model->shape_flags & SHAPE_FLAG_WATER) != 0;
 	if((model->shape_flags & SHAPE_FLAG_WATER) || (model->flags2 & MODEL_FLAG_GRASS))
 		ofse = 229;
 	else

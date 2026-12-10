@@ -24,6 +24,7 @@
 #include "jer_host_api.h"
 
 #include "cars.h"
+#include "bcollide.h"
 #include "players.h"
 #include "camera.h"
 #include "civ_ai.h"
@@ -528,6 +529,43 @@ static int hostCarDrawVertices(void* car, JER_SVEC** out, int* capacity)
 	return 1;
 }
 
+static int hostCarShotHit(void* car, const JER_VEC* p, int value)
+{
+	CAR_DATA* cp = (CAR_DATA*)car;
+	CAR_COSMETICS* cc;
+	int dx, dy, dz, lx, lz, ly, region, lbody;
+
+	if (cp == NULL || p == NULL || cp->ap.carCos == NULL || value <= 0)
+		return 0;
+
+	cc = cp->ap.carCos;
+
+	dx = p->x - cp->hd.where.t[0];
+	dy = p->y - cp->hd.where.t[1];
+	dz = p->z - cp->hd.where.t[2];
+
+	/* world -> car local (12.12 matrix, local = M^T * d) */
+	lx = (cp->hd.where.m[0][0] * dx + cp->hd.where.m[1][0] * dy + cp->hd.where.m[2][0] * dz) >> 12;
+	ly = (cp->hd.where.m[0][1] * dx + cp->hd.where.m[1][1] * dy + cp->hd.where.m[2][1] * dz) >> 12;
+	lz = (cp->hd.where.m[0][2] * dx + cp->hd.where.m[1][2] * dy + cp->hd.where.m[2][2] * dz) >> 12;
+
+	if (lx < -(cc->colBox.vx + 10) || lx > cc->colBox.vx + 10 ||
+		lz < -(cc->colBox.vz + 15) || lz > cc->colBox.vz + 15 ||
+		ly < -450 || ly > 450)
+		return 0;
+
+	lbody = cc->colBox.vz / 2;
+
+	/* same region split as DamageCar: 0/1 front, 2/5 middle, 3/4 rear */
+	if (lx < 1)
+		region = (lz > lbody) ? 0 : ((lz > -lbody) ? 5 : 4);
+	else
+		region = (lz > lbody) ? 1 : ((lz > -lbody) ? 2 : 3);
+
+	ApplyDamage(cp, (char)region, value, 0);
+	return 1;
+}
+
 static const JER_HOST_CAR_API gCar =
 {
 	sizeof(JER_HOST_CAR_API), JER_HOST_API_VERSION,
@@ -539,7 +577,7 @@ static const JER_HOST_CAR_API gCar =
 	hostCarGetMatrix, hostCarRebuildMatrix, hostCarAddAngularAccel,
 	hostCarWheelState, hostCarCosmeticInfo,
 	hostCarSetMotion, hostCarSetSpeed, hostCarMarkCollision,
-	hostCarDrawVertices, hostCarCellScan
+	hostCarDrawVertices, hostCarCellScan, hostCarShotHit
 };
 
 /* ------------------------------------------------------------------ */
@@ -898,13 +936,13 @@ static void hostUiFrontendMenu(const void* menu)
 
 static void hostUiTextDrawAt(int x, int y, const char* text, int colour, int scale)
 {
-	jer_text_draw_at(0, scale, x, y, text,
+	jer_text_draw_at(JER_TEXT_HQ, scale, x, y, text,
 		(colour >> 16) & 0xff, (colour >> 8) & 0xff, colour & 0xff);
 }
 
 static int hostUiTextWidth(const char* text, int scale)
 {
-	return jer_text_width(0, scale, text);
+	return jer_text_width(JER_TEXT_HQ, scale, text);
 }
 
 static int hostUiSoundLock(int channel)

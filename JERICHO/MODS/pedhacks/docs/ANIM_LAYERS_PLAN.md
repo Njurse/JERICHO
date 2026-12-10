@@ -3,6 +3,10 @@
 Plan only, no code yet. Read together with `JERICHO/d2pl/PEDHACKS_MIGRATION_PLAN.md` (what d2pl needs) and
 `ANIM_CLIPS.md` (today's clip player: one whole-skeleton clip, blend in 6 / out 8 ticks, rotations only, root Y only).
 
+**Implementation detail (structs, mixer, final `pedhacks_*` API, Blender workflow, d2pl migration, viewmodel hooks, phases): `ANIM_LAYERS_IMPL.md`. Where the two differ, IMPL wins (e.g. API names are `pedhacks_*`).**
+
+**Status (round 27):** a first slice exists - hold-type idle clips pose bones 1-12 via `anim_hold_pose`, with a built-in IK fallback; `dualwield` mirrors the idle and runs IK on both arms while aiming. See `ANIM_LAYERS_IMPL.md` section 0. Everything else here is still plan.
+
 ## 1. Model
 
 Per ped, a **stack of layers** evaluated bottom to top, once per draw in `PED_POSE`, on the 23 bone rotations:

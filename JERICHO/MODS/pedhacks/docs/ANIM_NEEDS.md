@@ -1,3 +1,5 @@
+> **SUPERSEDED.** The merged, current request list is `JERICHO/d2pl/ASSET_REQUESTS.md` section 2. Kept for history; names there win.
+
 # Animation / pose wish list
 
 Clip format: see `ANIM_CLIPS.md` (JSON, per-frame root + 23 rotations, 30 fps). Rig: `tools/blender`.

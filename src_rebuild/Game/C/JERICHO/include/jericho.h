@@ -313,6 +313,12 @@ enum
 					   "wrecked" banner and game over every few
 					   seconds (see JER_ARGS_DEATH_HELD) */
 
+	JER_EVENT_POST_STEP,		/* end of GlobalTimeStep, after every car has been
+					   integrated and collided, before the draw matrices
+					   are built. No args. For modules that hold a car
+					   in place (the physics gun): re-pin it here so the
+					   step's gravity/collisions leave no trace. */
+
 	JER_EVENT_MODULE_CUSTOM = 1000	/* modules define custom ids from here */
 };
 

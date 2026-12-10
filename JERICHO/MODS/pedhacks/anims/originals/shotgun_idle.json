@@ -1,0 +1,10 @@
+{
+ "name": "shotgun_idle",
+ "fps": 30,
+ "units": "engine",
+ "loop": 0,
+ "bones": ["ROOT", "LOWERBACK", "JOINT_1", "NECK", "HEAD", "LSHOULDER", "LELBOW", "LHAND", "LFINGERS", "RSHOULDER", "RELBOW", "RHAND", "RFINGERS", "HIPS", "LHIP", "LKNEE", "LFOOT", "LTOE", "RHIP", "RKNEE", "RFOOT", "RTOE", "JOINT"],
+ "frames": [
+  {"root": [0,0,0], "rot": [[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[-552,-151,959],[486,273,-723],[-225,71,-66],[0,0,0],[-914,-491,-621],[-63,-865,-1083],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]}
+ ]
+}

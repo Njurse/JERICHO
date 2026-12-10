@@ -30,6 +30,10 @@ extern int bKillTanner;
 extern int bReverseYRotation;
 
 extern LPPEDESTRIAN pUsedPeds;
+extern int gJerPedMaxPlaced;	/* JERICHO: live ambient cap, was MAX_PLACED_PEDS */
+extern int gJerPedSpacingSq;
+extern void pedestrian_set_density(int percent);	/* 25..400; 100 = stock */
+extern PEDESTRIAN pedestrians[];	/* the pool (JERICHO: jer_civ_* indexes it by slot) */
 
 extern void ProcessChairLump(char *lump_file, int lump_size); // 0x00073328
 
@@ -77,6 +81,7 @@ extern int PingOutPed(LPPEDESTRIAN pPed); // 0x000731F8
 extern void SetupCivJump(LPPEDESTRIAN pPed, CAR_DATA *cp); // 0x00071054
 
 extern void SetupCivPedWalk(LPPEDESTRIAN pPed); // 0x00073270
+extern void CivPedWalk(LPPEDESTRIAN pPed);
 
 extern void HandlePedestrians(); // 0x0007211C
 

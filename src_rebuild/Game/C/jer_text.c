@@ -106,7 +106,7 @@ static int jerTextFeWidth(const char* text, int scale_pct)
 	return (w * scale) / JER_TEXT_FE_UNIT + 4 * spaces;
 }
 
-static int jerTextHqScale(int scale_pct)
+static float jerTextHqScale(int scale_pct)
 {
 	return (JER_TEXT_HQ_SCALE * (float)jerTextPct(scale_pct)) / 100.0f;
 }

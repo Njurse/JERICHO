@@ -762,6 +762,91 @@ static float BlendWeight(void)
 	return wi < 0.0f ? 0.0f : (wi > 1.0f ? 1.0f : wi);
 }
 
+int anim_clip_exists(const char* name)
+{
+	int i;
+
+	if (name == NULL || !name[0])
+		return 0;
+
+	for (i = 0; i < sNClips; i++)
+		if (_stricmp(sClips[i].name, name) == 0)
+			return 1;
+
+	return 0;
+}
+
+/* a pose clip applied as a layer: first frame, keyed bones only (see anim.h) */
+static int HoldPose(void* skel, const char* name, int mirror, float weight, int maxBone)
+{
+	static const int kMirror[AN_NB] = { 0, 1, 2, 3, 4, 9, 10, 11, 12, 5, 6, 7, 8, 13, 18, 19, 20, 21, 14, 15, 16, 17, 22 };
+	const Clip* c = NULL;
+	int i, b, k;
+
+	if (skel == NULL || name == NULL)
+		return 0;
+
+	for (i = 0; i < sNClips; i++)
+		if (_stricmp(sClips[i].name, name) == 0)
+		{
+			c = &sClips[i];
+			break;
+		}
+
+	if (c == NULL || c->nframes < 1)
+		return 0;
+
+	if (weight < 0.0f) weight = 0.0f;
+	if (weight > 1.0f) weight = 1.0f;
+
+	for (b = 0; b < AN_NB; b++)
+	{
+		int dst = mirror ? kMirror[b] : b;
+		short* ra = &c->rot[b * 3];
+		JER_BONE_ROT* r = jer_anim_bone_rotation(skel, dst);
+		int v[3];
+
+		/* upper body only (never the legs or the root); a mirror pass carries the arms only; an all-zero
+		 * row is an export of an unposed bone, not a key */
+		if (r == NULL || b < 1 || b > maxBone || (mirror && b < 5))
+			continue;
+
+		if (ra[0] == 0 && ra[1] == 0 && ra[2] == 0)
+			continue;
+
+		v[0] = r->vx; v[1] = r->vy; v[2] = r->vz;
+
+		for (k = 0; k < 3; k++)
+		{
+			int cv;
+
+			if (ra[k] == AN_SENT)
+				continue;
+
+			cv = (mirror && k > 0) ? -ra[k] : ra[k];	/* mirror across the body: the roll about the arm axis (x) keeps its sign, y and z flip */
+			v[k] = AngLerp(v[k], cv, weight);
+		}
+
+		r->vx = (short)v[0]; r->vy = (short)v[1]; r->vz = (short)v[2];
+	}
+
+	return 1;
+}
+
+int anim_hold_pose(void* skel, const char* name, int mirror, float weight)
+{
+	if (ragdoll_stumble_active())
+		return 0;	/* the stumble owns the upper body while it runs */
+
+	return HoldPose(skel, name, mirror, weight, 12);
+}
+
+/* whole body (bones 1-22), for poses the ragdoll captures: bail_launch, fall_*, land_sprawl */
+int anim_hold_pose_full(void* skel, const char* name)
+{
+	return HoldPose(skel, name, 0, 1.0f, AN_NB - 1);
+}
+
 static int AnimOnPedPose(void* userdata, void* args)
 {
 	JER_ARGS_PED_POSE* a = (JER_ARGS_PED_POSE*)args;
@@ -777,7 +862,7 @@ static int AnimOnPedPose(void* userdata, void* args)
 	if (sPlaying < 0 || ped == NULL || !IsPlayerPed(ped))
 		return JER_RESULT_CONTINUE;
 
-	if (ragdoll_get_state() != RAGDOLL_NONE)
+	if (ragdoll_get_state() != RAGDOLL_NONE || ragdoll_stumble_active())
 	{
 		HardStop("ragdoll took over");
 		return JER_RESULT_CONTINUE;
@@ -1171,6 +1256,14 @@ static const JER_PAUSE_MENU_ITEM kAmItems[] =
 
 const JER_PAUSE_MENU kAnimClipsMenu = { "Anim clips", kAmItems, (int)(sizeof(kAmItems) / sizeof(kAmItems[0])), "pedhacks.anim" };
 
+static int AnimOnGameStart(void* userdata, void* args)
+{
+	(void)userdata; (void)args;
+	anim_stop();	/* the clip was playing on a ped that no longer exists */
+	sRootDyFrame = -1;
+	return JER_RESULT_CONTINUE;
+}
+
 void anim_register(JERICHO_CONTEXT* ctx)
 {
 	sLoop = jer_config_get_bool(AN_MOD, "anim_loop", 0);
@@ -1178,5 +1271,6 @@ void anim_register(JERICHO_CONTEXT* ctx)
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_POSE, AnimOnPedPose, NULL, 10);
 	ctx->jer_register_hook(ctx, JER_EVENT_PED_SKELETON, AnimOnPedSkeleton, NULL, 10);
 	ctx->jer_register_hook(ctx, JER_EVENT_DRAW_WORLD, AnimOnDrawWorld, NULL, 0);
+	ctx->jer_register_hook(ctx, JER_EVENT_GAME_START, AnimOnGameStart, NULL, 0);
 	ctx->jer_log(ctx, "[pedhacks/anim] registered (numpad + - select, Enter play/stop, * reload, / dump stock clips)\n");
 }

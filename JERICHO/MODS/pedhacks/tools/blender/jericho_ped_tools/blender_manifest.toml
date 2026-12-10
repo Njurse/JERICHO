@@ -1,0 +1,12 @@
+schema_version = "1.0.0"
+id = "jericho_ped_tools"
+version = "1.0.0"
+name = "JERICHO ped rig + clip tools"
+tagline = "Build the JERICHO ped rig, import/export animation clips"
+maintainer = "JERICHO"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Read and write animation clip JSON files"

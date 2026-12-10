@@ -553,126 +553,25 @@ int jer_sound_mod_bank_count(int slot)
 #endif /* PSX */
 
 /* ------------------------------------------------------------------ */
-/* Loose mod-folder WAVs (jer_sound_mod_wav_play)                       */
+/* Loose mod WAVs, resampled to Driver 2 PSX SPU quality + disk cache  */
 /* ------------------------------------------------------------------ */
 
 #ifndef PSX
-#include "../utils/audio_source/snd_al_source.h"
 #include "../utils/audio_source/snd_wav_cache.h"
 #include "AL/al.h"
+#include <math.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
-#define JER_WAV_CACHE	16
-#define JER_WAV_VOICES	4
-
-typedef struct JerWavEntry
-{
-	char key[64];				/* "<modId>/<name>" */
-	int missing;				/* looked once, not there */
-	CSoundSource_WaveCache* wav;
-	CSoundSource_OpenALCache* al;
-} JerWavEntry;
-
-static JerWavEntry gJerWav[JER_WAV_CACHE];
-static int gJerWavCount = 0;
-static ALuint gJerWavVoice[JER_WAV_VOICES];
-static int gJerWavVoicesUp = 0;
-static int gJerWavNext = 0;
-
-static JerWavEntry* JerWavFind(const char* modId, const char* name)
-{
-	char key[64], path[400];
-	JerWavEntry* e;
-	int i;
-
-	snprintf(key, sizeof(key), "%s/%s", modId, name);
-
-	for (i = 0; i < gJerWavCount; i++)
-	{
-		if (strcmp(gJerWav[i].key, key) == 0)
-			return &gJerWav[i];
-	}
-
-	if (gJerWavCount >= JER_WAV_CACHE)
-		return NULL;
-
-	e = &gJerWav[gJerWavCount++];
-	memset(e, 0, sizeof(*e));
-	snprintf(e->key, sizeof(e->key), "%s", key);
-
-	e->missing = 1;
-
-	if (!JerModAssetPath(modId, name, ".wav", path, sizeof(path)))
-	{
-		jer_log("[jer_sound] mod wav %s/%s: missing\n", modId, name);
-		return e;
-	}
-
-	e->wav = new CSoundSource_WaveCache();
-
-	if (e->wav->Load(path))
-	{
-		e->al = new CSoundSource_OpenALCache(e->wav);
-		e->missing = 0;
-		jer_log("[jer_sound] mod wav %s\n", path);
-	}
-	else
-	{
-		delete e->wav;
-		e->wav = NULL;
-		jer_log("[jer_sound] mod wav %s: unreadable\n", path);
-	}
-
-	return e;
-}
-
-int jer_sound_mod_wav_play(const char* modId, const char* name)
-{
-	JerWavEntry* e;
-	ALuint src;
-
-	if (modId == NULL || name == NULL)
-		return 0;
-
-	e = JerWavFind(modId, name);
-
-	if (e == NULL || e->missing || e->al == NULL)
-		return 0;
-
-	if (!gJerWavVoicesUp)
-	{
-		int i;
-
-		alGenSources(JER_WAV_VOICES, gJerWavVoice);
-
-		for (i = 0; i < JER_WAV_VOICES; i++)
-		{
-			alSourcei(gJerWavVoice[i], AL_LOOPING, 0);
-			alSourcei(gJerWavVoice[i], AL_SOURCE_RELATIVE, AL_TRUE);
-		}
-
-		gJerWavVoicesUp = 1;
-	}
-
-	src = gJerWavVoice[gJerWavNext];
-	gJerWavNext = (gJerWavNext + 1) % JER_WAV_VOICES;
-
-	alSourceStop(src);
-	alSourcei(src, AL_BUFFER, e->al->m_alBuffer);
-	alSourcef(src, AL_GAIN, (float)((10000 + gMasterVolume) / 79) / 128.0f);
-	alSourcePlay(src);
-
-	return 1;
-}
-/* ------------------------------------------------------------------ */
-/* Loose mod WAVs, resampled on load (jer_sound_mod_wav_play_ex)         */
-/* ------------------------------------------------------------------ */
-
-#define JER_WAVX_CACHE	32
-#define JER_WAVX_VOICES	6
+#define JER_WAVX_CACHE	128
+#define JER_WAVX_VOICES	8
+#define JER_WAV_CACHE_TAG "d2v1"
 
 typedef struct JerWavXEntry
 {
-	char key[96];			/* "<modId>/<rel>@<rate>" */
+	char key[128];			/* "<modId>/<rel>@<rate>" */
 	int missing;
 	ALuint buffer;
 } JerWavXEntry;
@@ -702,13 +601,298 @@ static int JerModRelPath(const char* modId, const char* rel, char* out, int cap)
 	return JerSoundFileExists(out);
 }
 
-/* decode to mono float, box-filter down to targetRate (never up), 16-bit */
+static void JerWavMkdirParents(const char* filePath)
+{
+	char tmp[512];
+	char* p;
+
+	if (filePath == NULL)
+		return;
+
+	snprintf(tmp, sizeof(tmp), "%s", filePath);
+
+	for (p = tmp + 1; *p != '\0'; p++)
+	{
+		if (*p == '/' || *p == '\\')
+		{
+			char saved = *p;
+			/* skip Windows drive root like "C:/" */
+			if (p > tmp && p[-1] == ':')
+				continue;
+			*p = '\0';
+#ifdef _WIN32
+			_mkdir(tmp);
+#else
+			mkdir(tmp, 0755);
+#endif
+			*p = saved;
+		}
+	}
+}
+
+/* Build <root>/CACHE/wav/<modId>/<rel>_<rate>_d2v1.wav, rejecting traversal. */
+static int JerWavCachePath(const char* modId, const char* rel, int targetRate,
+			   char* out, int cap)
+{
+	const char* root = jer_root_dir();
+
+	if (root == NULL || modId == NULL || rel == NULL || out == NULL || cap <= 0)
+		return 0;
+
+	if (strstr(modId, "..") != NULL || strstr(rel, "..") != NULL ||
+	    strchr(modId, ':') != NULL || strchr(rel, ':') != NULL)
+		return 0;
+
+	snprintf(out, (size_t)cap, "%s/CACHE/wav/%s/%s_%d_%s.wav",
+		root, modId, rel, targetRate, JER_WAV_CACHE_TAG);
+	return 1;
+}
+
+/* Check whether cachePath exists and is at least as fresh as srcPath. */
+static int JerWavCacheIsFresh(const char* srcPath, const char* cachePath)
+{
+#ifdef _WIN32
+	struct _stat stSrc, stCache;
+	if (_stat(srcPath, &stSrc) != 0 || _stat(cachePath, &stCache) != 0)
+		return 0;
+#else
+	struct stat stSrc, stCache;
+	if (stat(srcPath, &stSrc) != 0 || stat(cachePath, &stCache) != 0)
+		return 0;
+#endif
+	if (stCache.st_size <= 44)
+		return 0;
+
+	return stCache.st_mtime >= stSrc.st_mtime;
+}
+
+static void JerPutU16LE(u_char* p, unsigned int v)
+{
+	p[0] = (u_char)(v & 0xffu);
+	p[1] = (u_char)((v >> 8) & 0xffu);
+}
+
+static void JerPutU32LE(u_char* p, unsigned int v)
+{
+	p[0] = (u_char)(v & 0xffu);
+	p[1] = (u_char)((v >> 8) & 0xffu);
+	p[2] = (u_char)((v >> 16) & 0xffu);
+	p[3] = (u_char)((v >> 24) & 0xffu);
+}
+
+static unsigned int JerGetU16LE(const u_char* p)
+{
+	return (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+}
+
+static unsigned int JerGetU32LE(const u_char* p)
+{
+	return (unsigned int)p[0] | ((unsigned int)p[1] << 8) |
+	       ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24);
+}
+
+static int JerWavWriteCachedPcm(const char* cachePath, const short* pcm, int count, int hz)
+{
+	u_char hdr[44];
+	unsigned int dataBytes;
+	FILE* f;
+
+	if (cachePath == NULL || pcm == NULL || count <= 0 || hz <= 0)
+		return 0;
+
+	JerWavMkdirParents(cachePath);
+
+	f = fopen(cachePath, "wb");
+	if (f == NULL)
+		return 0;
+
+	dataBytes = (unsigned int)count * 2u;
+	memcpy(hdr + 0, "RIFF", 4);
+	JerPutU32LE(hdr + 4, 36u + dataBytes);
+	memcpy(hdr + 8, "WAVE", 4);
+	memcpy(hdr + 12, "fmt ", 4);
+	JerPutU32LE(hdr + 16, 16u);
+	JerPutU16LE(hdr + 20, 1u);			/* PCM */
+	JerPutU16LE(hdr + 22, 1u);			/* mono */
+	JerPutU32LE(hdr + 24, (unsigned int)hz);
+	JerPutU32LE(hdr + 28, (unsigned int)hz * 2u);	/* byte rate */
+	JerPutU16LE(hdr + 32, 2u);			/* block align */
+	JerPutU16LE(hdr + 34, 16u);			/* bits per sample */
+	memcpy(hdr + 36, "data", 4);
+	JerPutU32LE(hdr + 40, dataBytes);
+
+	if (fwrite(hdr, 1, sizeof(hdr), f) != sizeof(hdr) ||
+	    fwrite(pcm, sizeof(short), (size_t)count, f) != (size_t)count)
+	{
+		fclose(f);
+		return 0;
+	}
+
+	fclose(f);
+	return 1;
+}
+
+static short* JerWavReadCachedPcm(const char* cachePath, int* outCount, int* outRate)
+{
+	u_char hdr[44];
+	unsigned int fmt, ch, hz, bits, dataBytes;
+	int count;
+	short* pcm;
+	FILE* f;
+
+	if (cachePath == NULL || outCount == NULL || outRate == NULL)
+		return NULL;
+
+	f = fopen(cachePath, "rb");
+	if (f == NULL)
+		return NULL;
+
+	if (fread(hdr, 1, sizeof(hdr), f) != sizeof(hdr))
+	{
+		fclose(f);
+		return NULL;
+	}
+
+	if (memcmp(hdr + 0, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0 ||
+	    memcmp(hdr + 12, "fmt ", 4) != 0 || memcmp(hdr + 36, "data", 4) != 0)
+	{
+		fclose(f);
+		return NULL;
+	}
+
+	fmt = JerGetU16LE(hdr + 20);
+	ch = JerGetU16LE(hdr + 22);
+	hz = JerGetU32LE(hdr + 24);
+	bits = JerGetU16LE(hdr + 34);
+	dataBytes = JerGetU32LE(hdr + 40);
+
+	if (fmt != 1u || ch != 1u || bits != 16u || hz == 0u || dataBytes < 2u || (dataBytes & 1u) != 0u)
+	{
+		fclose(f);
+		return NULL;
+	}
+
+	count = (int)(dataBytes / 2u);
+	pcm = (short*)malloc(sizeof(short) * (size_t)count);
+	if (pcm == NULL)
+	{
+		fclose(f);
+		return NULL;
+	}
+
+	if (fread(pcm, sizeof(short), (size_t)count, f) != (size_t)count)
+	{
+		free(pcm);
+		fclose(f);
+		return NULL;
+	}
+
+	fclose(f);
+	*outCount = count;
+	*outRate = (int)hz;
+	return pcm;
+}
+
+/* Authentic PSX SPU 4-bit VAG ADPCM encode->decode roundtrip (28-sample blocks,
+ * 5 predictor filters, 4-bit signed nibbles, ~4.57 bits/sample) so imported WAVs
+ * match Driver 2's native PSX SFX bitrate and warmth. */
+static void JerWavVagRoundtrip(short* pcm, int count)
+{
+	static const double kF0[5] = { 0.0, 60.0 / 64.0, 115.0 / 64.0, 98.0 / 64.0, 122.0 / 64.0 };
+	static const double kF1[5] = { 0.0, 0.0,         -52.0 / 64.0, -55.0 / 64.0, -60.0 / 64.0 };
+	double s1 = 0.0, s2 = 0.0;
+	int off;
+
+	for (off = 0; off < count; off += 28)
+	{
+		int n = count - off;
+		int f, i;
+		int bestF = 0;
+		double bestErr = 1e30;
+		short bestOut[28];
+		double bestS1 = s1, bestS2 = s2;
+
+		if (n > 28)
+			n = 28;
+
+		for (f = 0; f < 5; f++)
+		{
+			double ps1 = s1, ps2 = s2;
+			double maxAbs = 0.0;
+			int sh = 12;
+			double step, ds1 = s1, ds2 = s2, err2 = 0.0;
+			short cand[28];
+
+			/* open-loop residual peak to choose the 4-bit shift factor (0..12) */
+			for (i = 0; i < n; i++)
+			{
+				double target = (double)pcm[off + i];
+				double d = fabs(target - (kF0[f] * ps1 + kF1[f] * ps2));
+				if (d > maxAbs)
+					maxAbs = d;
+				ps2 = ps1;
+				ps1 = target;
+			}
+
+			while (sh > 0)
+			{
+				double maxRange = 7.5 * (double)(4096 >> sh);
+				if (maxAbs <= maxRange)
+					break;
+				sh--;
+			}
+
+			step = (double)(4096 >> sh);
+
+			/* closed-loop quantize + decode using the SPU predictor */
+			for (i = 0; i < n; i++)
+			{
+				double target = (double)pcm[off + i];
+				double pred = kF0[f] * ds1 + kF1[f] * ds2;
+				double resid = target - pred;
+				int nib = (int)floor(resid / step + 0.5);
+				double dec, e;
+
+				if (nib > 7) nib = 7;
+				if (nib < -8) nib = -8;
+
+				dec = pred + (double)nib * step;
+				if (dec > 32767.0) dec = 32767.0;
+				if (dec < -32768.0) dec = -32768.0;
+
+				e = target - dec;
+				err2 += e * e;
+
+				cand[i] = (short)dec;
+				ds2 = ds1;
+				ds1 = dec;
+			}
+
+			if (err2 < bestErr)
+			{
+				bestErr = err2;
+				bestF = f;
+				bestS1 = ds1;
+				bestS2 = ds2;
+				memcpy(bestOut, cand, sizeof(short) * (size_t)n);
+			}
+		}
+
+		(void)bestF;
+		memcpy(pcm + off, bestOut, sizeof(short) * (size_t)n);
+		s1 = bestS1;
+		s2 = bestS2;
+	}
+}
+
+/* decode to mono float, anti-aliased downsample to targetRate (never up), 16-bit + VAG */
 static short* JerWavResample(const u_char* data, int bytes, int channels, int bits,
 			     int rate, int targetRate, int* outCount, int* outRate)
 {
 	int frameBytes = channels * (bits / 8);
 	int frames, nOut, i;
-	int outHz = (targetRate > 0 && rate > targetRate) ? targetRate : rate;
+	int wantHz = (targetRate > 0) ? targetRate : JER_D2_SFX_RATE;
+	int outHz = (rate > wantHz) ? wantHz : rate;
 	float* mono;
 	short* out;
 
@@ -739,6 +923,23 @@ static short* JerWavResample(const u_char* data, int bytes, int channels, int bi
 		}
 
 		mono[i] = acc / (float)channels;
+	}
+
+	/* Gentle 1-pole pre-lowpass before decimation so highs roll off cleanly
+	 * instead of aliasing when downsampling from 44.1/48 kHz to 11025 Hz. */
+	if (rate > outHz)
+	{
+		float cutoff = (float)outHz * 0.42f;
+		float rc = 1.0f / (6.2831853f * cutoff);
+		float dt = 1.0f / (float)rate;
+		float alpha = dt / (rc + dt);
+		float y = mono[0];
+
+		for (i = 1; i < frames; i++)
+		{
+			y += alpha * (mono[i] - y);
+			mono[i] = y;
+		}
 	}
 
 	nOut = (int)((long long)frames * outHz / rate);
@@ -782,6 +983,10 @@ static short* JerWavResample(const u_char* data, int bytes, int channels, int bi
 	}
 
 	free(mono);
+
+	/* Match Driver 2's PSX SPU 4-bit VAG ADPCM quality */
+	JerWavVagRoundtrip(out, nOut);
+
 	*outCount = nOut;
 	*outRate = outHz;
 	return out;
@@ -789,12 +994,14 @@ static short* JerWavResample(const u_char* data, int bytes, int channels, int bi
 
 static JerWavXEntry* JerWavXFind(const char* modId, const char* rel, int targetRate)
 {
-	char key[96], path[400];
+	char key[128], path[400], cachePath[512];
+	int effRate = (targetRate > 0) ? targetRate : JER_D2_SFX_RATE;
+	int haveCachePath;
 	JerWavXEntry* e;
 	int i;
 	CSoundSource_WaveCache* wav;
 
-	snprintf(key, sizeof(key), "%s/%s@%d", modId, rel, targetRate);
+	snprintf(key, sizeof(key), "%s/%s@%d", modId, rel, effRate);
 
 	for (i = 0; i < gJerWavXCount; i++)
 	{
@@ -816,6 +1023,25 @@ static JerWavXEntry* JerWavXFind(const char* modId, const char* rel, int targetR
 		return e;
 	}
 
+	haveCachePath = JerWavCachePath(modId, rel, effRate, cachePath, sizeof(cachePath));
+
+	/* Fast path: reuse cached Driver 2-quality WAV on disk if fresher than source */
+	if (haveCachePath && JerWavCacheIsFresh(path, cachePath))
+	{
+		int count = 0, hz = 0;
+		short* pcm = JerWavReadCachedPcm(cachePath, &count, &hz);
+
+		if (pcm != NULL)
+		{
+			alGenBuffers(1, &e->buffer);
+			alBufferData(e->buffer, AL_FORMAT_MONO16, pcm, count * (int)sizeof(short), hz);
+			free(pcm);
+			e->missing = 0;
+			jer_log("[jer_sound] mod wav %s/%s: cache hit (%d Hz D2 VAG)\n", modId, rel, hz);
+			return e;
+		}
+	}
+
 	wav = new CSoundSource_WaveCache();
 
 	if (wav->Load(path))
@@ -824,16 +1050,23 @@ static JerWavXEntry* JerWavXFind(const char* modId, const char* rel, int targetR
 		const u_char* data = wav->GetDataPtr(bytes);
 		soundFormat_t* fmt = wav->GetFormat();
 		short* pcm = JerWavResample(data, bytes, fmt->channels, fmt->bitwidth,
-					    fmt->frequency, targetRate, &count, &hz);
+					    fmt->frequency, effRate, &count, &hz);
 
 		if (pcm != NULL)
 		{
+			int cached = 0;
+
 			alGenBuffers(1, &e->buffer);
 			alBufferData(e->buffer, AL_FORMAT_MONO16, pcm, count * (int)sizeof(short), hz);
+
+			if (haveCachePath)
+				cached = JerWavWriteCachedPcm(cachePath, pcm, count, hz);
+
 			free(pcm);
 			e->missing = 0;
-			jer_log("[jer_sound] mod wav %s: %d Hz %d-bit x%d -> %d Hz 16-bit mono\n",
-				path, fmt->frequency, fmt->bitwidth, fmt->channels, hz);
+			jer_log("[jer_sound] mod wav %s: %d Hz %d-bit x%d -> %d Hz D2 VAG mono%s\n",
+				path, fmt->frequency, fmt->bitwidth, fmt->channels, hz,
+				cached ? " (cached)" : "");
 		}
 		else
 			jer_log("[jer_sound] mod wav %s: unsupported format\n", path);
@@ -844,6 +1077,17 @@ static JerWavXEntry* JerWavXFind(const char* modId, const char* rel, int targetR
 	wav->Unload();
 	delete wav;
 	return e;
+}
+
+int jer_sound_mod_wav_play(const char* modId, const char* name)
+{
+	char rel[200];
+
+	if (modId == NULL || name == NULL)
+		return 0;
+
+	snprintf(rel, sizeof(rel), "sounds/%s", name);
+	return jer_sound_mod_wav_play_ex(modId, rel, JER_D2_SFX_RATE, 100, 100);
 }
 
 int jer_sound_mod_wav_play_ex(const char* modId, const char* rel, int targetRate,
@@ -886,7 +1130,80 @@ int jer_sound_mod_wav_play_ex(const char* modId, const char* rel, int targetRate
 
 	return 1;
 }
+
+#define JER_WAVX_LOOPS	4
+static ALuint gJerWavXLoop[JER_WAVX_LOOPS];
+static int gJerWavXLoopUp = 0;
+static int gJerWavXLoopBusy[JER_WAVX_LOOPS];
+
+int jer_sound_mod_wav_loop_start(const char* modId, const char* rel, int targetRate, int gainPct)
+{
+	JerWavXEntry* e;
+	int i;
+
+	if (modId == NULL || rel == NULL)
+		return 0;
+
+	e = JerWavXFind(modId, rel, targetRate);
+
+	if (e == NULL || e->missing)
+		return 0;
+
+	if (!gJerWavXLoopUp)
+	{
+		alGenSources(JER_WAVX_LOOPS, gJerWavXLoop);
+
+		for (i = 0; i < JER_WAVX_LOOPS; i++)
+		{
+			alSourcei(gJerWavXLoop[i], AL_LOOPING, 1);
+			alSourcei(gJerWavXLoop[i], AL_SOURCE_RELATIVE, AL_TRUE);
+		}
+
+		gJerWavXLoopUp = 1;
+	}
+
+	for (i = 0; i < JER_WAVX_LOOPS; i++)
+	{
+		if (gJerWavXLoopBusy[i])
+			continue;
+
+		gJerWavXLoopBusy[i] = 1;
+		alSourceStop(gJerWavXLoop[i]);
+		alSourcei(gJerWavXLoop[i], AL_BUFFER, (ALint)e->buffer);
+		alSourcef(gJerWavXLoop[i], AL_GAIN, (float)((10000 + gMasterVolume) / 79) / 128.0f * (float)gainPct / 100.0f);
+		alSourcePlay(gJerWavXLoop[i]);
+		return i + 1;
+	}
+
+	return 0;
+}
+
+void jer_sound_mod_wav_loop_stop(int handle)
+{
+	if (!gJerWavXLoopUp || handle < 1 || handle > JER_WAVX_LOOPS || !gJerWavXLoopBusy[handle - 1])
+		return;
+
+	alSourceStop(gJerWavXLoop[handle - 1]);
+	gJerWavXLoopBusy[handle - 1] = 0;
+}
+
+void jer_sound_mod_wav_loop_stop_all(void)
+{
+	int i;
+
+	for (i = 1; i <= JER_WAVX_LOOPS; i++)
+		jer_sound_mod_wav_loop_stop(i);
+}
 #else
+int jer_sound_mod_wav_loop_start(const char* modId, const char* rel, int targetRate, int gainPct)
+{
+	(void)modId; (void)rel; (void)targetRate; (void)gainPct;
+	return 0;
+}
+
+void jer_sound_mod_wav_loop_stop(int handle) { (void)handle; }
+void jer_sound_mod_wav_loop_stop_all(void) {}
+
 int jer_sound_mod_wav_play_ex(const char* modId, const char* rel, int targetRate, int gainPct, int pitchPct)
 {
 	(void)modId; (void)rel; (void)targetRate; (void)gainPct; (void)pitchPct;

@@ -22,6 +22,13 @@ void anim_register(JERICHO_CONTEXT* ctx);
 int anim_clip_count(void);
 int anim_play(const char* name, int loop, int speedPct);	/* 1 = started */
 void anim_stop(void);
+
+/* holdtype clips (d2pl): pose `skel` from the first frame of the clip called exactly `name`, writing only the
+ * bones the clip keys (null bones keep the stock pose). mirror = 1 puts the left-side keys on the right arm and
+ * the right-side keys on the left (negated angles). Returns 0 when no such clip exists. */
+int anim_clip_exists(const char* name);
+int anim_hold_pose(void* skel, const char* name, int mirror, float weight);
+int anim_hold_pose_full(void* skel, const char* name);
 int anim_is_playing(void);
 
 #ifdef __cplusplus

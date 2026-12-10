@@ -12,6 +12,8 @@
 #include "sky.h"
 #include "players.h"
 #include "main.h"
+#include "pause.h"	// JERICHO: pauseflag (skeleton civilian cadence)
+#include "models.h"	// JERICHO: JerPedImportReady / JerPedEntryCount / JerPedEntryName (DrawSkelCiv)
 
 #include "cars.h"
 #include "convert.h"
@@ -513,27 +515,57 @@ void jer_anim_restore_rotations(void* skel, const JER_BONE_ROT* in)
  * the stock rotation chain is bypassed for that bone. m is row-major, 4096 =
  * 1.0, mapping the bone's local offset into the same world-oriented frame the
  * stock path uses. Keyed by ped so the shadow pass and the main pass agree. */
-static MATRIX gJerBoneMat[NUM_BONES];
-static unsigned char gJerBoneMatOn[NUM_BONES];
-static void* gJerBoneMatPed = NULL;
+#define JER_BONEMAT_SLOTS	8	/* peds with an override at once (the player + the NPC ragdolls) */
+
+typedef struct JerBoneSlot
+{
+	void* ped;
+	MATRIX mat[NUM_BONES];
+	unsigned char on[NUM_BONES];
+} JerBoneSlot;
+
+static JerBoneSlot gJerBoneSlots[JER_BONEMAT_SLOTS];
+
+/* the slot holding this ped's overrides, or -1; with create, a free slot is claimed */
+static int JerBoneSlotFor(void* ped, int create)
+{
+	int i, freeSlot = -1;
+
+	for (i = 0; i < JER_BONEMAT_SLOTS; i++)
+	{
+		if (gJerBoneSlots[i].ped == ped)
+			return i;
+
+		if (gJerBoneSlots[i].ped == NULL && freeSlot < 0)
+			freeSlot = i;
+	}
+
+	if (create && freeSlot >= 0)
+	{
+		memset(&gJerBoneSlots[freeSlot], 0, sizeof(JerBoneSlot));
+		gJerBoneSlots[freeSlot].ped = ped;
+		return freeSlot;
+	}
+
+	return -1;
+}
 
 void jer_anim_set_bone_matrix(void* ped, int limb, const short m[9])
 {
-	int k;
+	int k, s;
 
 	if (ped == NULL || m == NULL || limb < 0 || limb >= NUM_BONES)
 		return;
 
-	if (gJerBoneMatPed != ped)
-	{
-		memset(gJerBoneMatOn, 0, sizeof(gJerBoneMatOn));
-		gJerBoneMatPed = ped;
-	}
+	s = JerBoneSlotFor(ped, 1);
+
+	if (s < 0)
+		return;
 
 	for (k = 0; k < 9; k++)
-		gJerBoneMat[limb].m[k / 3][k % 3] = m[k];
+		gJerBoneSlots[s].mat[limb].m[k / 3][k % 3] = m[k];
 
-	gJerBoneMatOn[limb] = 1;
+	gJerBoneSlots[s].on[limb] = 1;
 }
 
 /* the STOCK (animated) accumulated bone matrix newRotateBones last computed for
@@ -557,8 +589,15 @@ int jer_anim_get_bone_matrix(void* ped, int limb, short m[9])
 
 void jer_anim_clear_bone_matrices(void)
 {
-	memset(gJerBoneMatOn, 0, sizeof(gJerBoneMatOn));
-	gJerBoneMatPed = NULL;
+	memset(gJerBoneSlots, 0, sizeof(gJerBoneSlots));
+}
+
+void jer_anim_clear_bone_matrices_ped(void* ped)
+{
+	int s = JerBoneSlotFor(ped, 0);
+
+	if (s >= 0)
+		memset(&gJerBoneSlots[s], 0, sizeof(JerBoneSlot));
 }
 
 /* fixed-point rotate (RSIN/RCOS are 4096-scaled): the offset's +Z maps to the
@@ -1302,6 +1341,14 @@ int bodyShiftEnabled = 1;
 int bodyShiftValue = BODY_OFFSET;
 int torsoShiftValue = TORSO_OFFSET;
 
+/* JERICHO: baked entries whose torso lacks a neck (Civilian, Civilian 2, Police) borrow Tanner's NECK */
+static int JerEntryNeckless(int entry)
+{
+	const char* nm = JerPedEntryName(entry);
+
+	return nm != NULL && (strncmp(nm, "Civilian", 8) == 0 || strcmp(nm, "Police") == 0);
+}
+
 // [D] [T]
 void SetupTannerSkeleton(LPPEDESTRIAN pDrawingPed)
 {
@@ -1882,6 +1929,10 @@ SVECTOR* GetModelVertPtr(LPPEDESTRIAN pDrawingPed, int boneId, int modelType)
 			return JER_VERTS(base, cJerichoVNumbers[entry][0]);
 		case HEAD:
 			return JER_VERTS(base, cJerichoVNumbers[entry][1]);
+		case NECK:
+			if (JerEntryNeckless(entry) && cTannerVNumbers[NECK] != -1)
+				return vTannerList + cTannerVNumbers[NECK];
+			return NULL;
 		case LELBOW:
 			return JER_VERTS(base, cJerichoVNumbers[entry][2]);
 		case LHAND:
@@ -1942,6 +1993,8 @@ void newRotateBones(LPPEDESTRIAN pDrawingPed, BONE* poBone)
 	SVECTOR _svBone[2];
 	SVECTOR _pD;
 	VECTOR _vBoneRotated;
+
+	int jerBoneSlot = JerBoneSlotFor(pDrawingPed, 0);	/* JERICHO: this ped's module-solved bones, if any */
 
 	/* JERICHO: nothing is posed yet this draw */
 	memset(gJerPoseModel, 0, sizeof(gJerPoseModel));
@@ -2012,13 +2065,13 @@ void newRotateBones(LPPEDESTRIAN pDrawingPed, BONE* poBone)
 			gJerAnimMatPed = pDrawingPed;
 
 			/* JERICHO: a module-solved bone orientation (jer_anim_set_bone_matrix) */
-			if (gJerBoneMatPed == pDrawingPed && gJerBoneMatOn[id & 127])
+			if (jerBoneSlot >= 0 && gJerBoneSlots[jerBoneSlot].on[id & 127])
 			{
 				int mr, mc;
 
 				for (mr = 0; mr < 3; mr++)
 					for (mc = 0; mc < 3; mc++)
-						_oMatrix.m[mr][mc] = gJerBoneMat[id & 127].m[mr][mc];
+						_oMatrix.m[mr][mc] = gJerBoneSlots[jerBoneSlot].mat[id & 127].m[mr][mc];
 			}
 			gte_SetRotMatrix(&_oMatrix);
 
@@ -2440,7 +2493,19 @@ int DrawCharacter(LPPEDESTRIAN pPed)
 	/* JERICHO: this is the main (non-shadow) pass, same as DrawTanner; a
 	 * shadow flag left set by an earlier draw must not reach the PED_SKELETON
 	 * phases newShowTanner fires below (jerSkel.shadow) */
+	char* jerSavedMotion = pPed->motion;
+	char jerSavedFrame = pPed->frame1;
+
 	bDoingShadow = 0;
+
+	/* JERICHO: a baked / Jericho ped that is standing (speed 0 on a walk or run clip) held the walk
+	 * cycle's frames and read as shuffling in place: show the stock idle pose (BACK, frame 0) */
+	if (pPed->pedType == OTHER_MODEL && pPed->speed == 0 && pPed->type < PED_ACTION_BACK &&
+		!(pPed->flags & 4) && PED_ACTION_BACK < ThisMotion && MotionCaptureData[PED_ACTION_BACK] != NULL)
+	{
+		pPed->motion = MotionCaptureData[PED_ACTION_BACK];
+		pPed->frame1 = 0;
+	}
 
 	SetSkelModelPointersForEntry(pPed->pedType, pPed->pedEntry);
 	SetupTannerSkeleton(pPed);
@@ -2454,6 +2519,9 @@ int DrawCharacter(LPPEDESTRIAN pPed)
 
 	iCurrBone = 0;
 	newShowTanner(pPed);
+
+	pPed->motion = jerSavedMotion;
+	pPed->frame1 = jerSavedFrame;
 
 	/* JERICHO: the player as Jericho (cheat12) is OTHER_MODEL and was never given a
 	 * shadow; DrawTanner shadows any padId 0 ped, so do the same here */
@@ -2506,6 +2574,244 @@ int DrawCharacter(LPPEDESTRIAN pPed)
 	return 1;
 }
 
+
+/* JERICHO: a civilian or roadblock police officer drawn with the 23-bone skeleton (jer_civ_promote).
+ * The ped stays a CIVILIAN for the whole game (the stock AI drives and removes it); only its draw changes.
+ * When JMPPED.LEV carries baked Civilian / Police entries, DrawSkelCiv binds OTHER_MODEL to the matching
+ * entry instead of falling back to Tanner placeholders. Roadblock police (COPSTAND / COPCROUCH) hold a
+ * two-handed pistol stance over the standing / tactical-crouch skeleton clip. */
+static int gJerCivPhase[MAX_PEDESTRIANS];	/* 1/16 frame units */
+static int gJerCivPhaseTick[MAX_PEDESTRIANS];
+static int gJerCivLastX[MAX_PEDESTRIANS], gJerCivLastZ[MAX_PEDESTRIANS];
+static int gJerCivMoving[MAX_PEDESTRIANS];	/* moved on the last tick */
+
+static int JerSkelCivEntryReady(int entry)
+{
+	return entry >= 0 && entry < JER_PED_MAX_ENTRIES &&
+		JerPedImportReady() &&
+		pmJerichoModels[entry][0] != NULL &&
+		cJerichoVNumbers[entry][0] != -1;
+}
+
+static void JerResolveCivEntries(int* outCiv0, int* outCiv1, int* outPolice)
+{
+	static int cachedGen = -1;
+	static int cachedCount = -1;
+	static int sCiv0 = -1, sCiv1 = -1, sPolice = -1;
+	int gen = JerPedSkeletonGeneration();
+	int count = JerPedEntryCount();
+
+	if (gen != cachedGen || count != cachedCount)
+	{
+		int e;
+
+		sCiv0 = -1;
+		sCiv1 = -1;
+		sPolice = -1;
+
+		for (e = 0; e < count && e < JER_PED_MAX_ENTRIES; e++)
+		{
+			const char* nm = JerPedEntryName(e);
+
+			if (nm == NULL)
+				continue;
+
+			if (strcmp(nm, "Civilian") == 0)
+				sCiv0 = e;
+			else if (strcmp(nm, "Civilian 2") == 0)
+				sCiv1 = e;
+			else if (strcmp(nm, "Police") == 0)
+				sPolice = e;
+		}
+
+		cachedGen = gen;
+		cachedCount = count;
+	}
+
+	*outCiv0 = JerSkelCivEntryReady(sCiv0) ? sCiv0 : -1;
+	*outCiv1 = JerSkelCivEntryReady(sCiv1) ? sCiv1 : -1;
+	*outPolice = JerSkelCivEntryReady(sPolice) ? sPolice : -1;
+}
+
+void DrawSkelCiv(LPPEDESTRIAN pPed)
+{
+	SVECTOR copRot[NUM_BONES];
+	char* savedMotion;
+	char savedFrame;
+	char savedType;
+	unsigned char savedEntry;
+	int slot = (int)(pPed - pedestrians);
+	int lump, cycle, rate, sp, fixedFrame = -1;
+	int isPolice, copAimPose = 0;
+	int drawModelType = TANNER_MODEL;
+	int drawEntry = 0;
+	int eCiv0, eCiv1, ePolice;
+	CVECTOR cv;
+	VECTOR pos;
+
+	if (slot < 0 || slot >= MAX_PEDESTRIANS)
+	{
+		DrawCiv(pPed);
+		return;
+	}
+
+	isPolice = ((pPed->flags & 8) != 0 || pPed->pallet == 85 ||
+		pPed->type == PED_ACTION_COPSTAND || pPed->type == PED_ACTION_COPCROUCH);
+
+	if (pPed->type == PED_ACTION_CIVWALK)
+	{
+		lump = PED_ACTION_WALK;
+		cycle = 16;
+	}
+	else if (pPed->type == PED_ACTION_CIVRUN || pPed->type == PED_ACTION_JUMP)
+	{
+		lump = PED_ACTION_RUN;
+		cycle = 17;
+	}
+	else if (pPed->type == PED_ACTION_COPSTAND)
+	{
+		lump = PED_ACTION_BACK;
+		cycle = 16;
+		fixedFrame = 0;
+		copAimPose = 1;
+	}
+	else if (pPed->type == PED_ACTION_COPCROUCH)
+	{
+		lump = PED_ACTION_SIT;
+		cycle = 16;
+		fixedFrame = 7;	/* mid-kneel tactical crouch */
+		copAimPose = 1;
+	}
+	else
+	{
+		DrawCiv(pPed);	/* sit, talk: keep stock sprite path */
+		return;
+	}
+
+	if (lump >= ThisMotion || MotionCaptureData[lump] == NULL)
+	{
+		DrawCiv(pPed);
+		return;
+	}
+
+	/* fading out: a dither (draws on `fade` of every 8 ticks) */
+	{
+		int fade = jer_civ_fade(pPed);
+
+		if (fade < 8 && (FrameCnt & 7) >= fade)
+			return;
+	}
+
+	if (fixedFrame < 0)
+	{
+		if (gJerCivPhaseTick[slot] != FrameCnt)
+		{
+			if (!pauseflag && FrameCnt - gJerCivPhaseTick[slot] < 8)
+			{
+				/* advance by the ground actually covered, so the feet match the pace (the Tanner clips
+				 * cover about 14 units per frame walking, 40 running) and a ped that is not moving does
+				 * not run the cycle on the spot */
+				int dx = pPed->position.vx - gJerCivLastX[slot];
+				int dz = pPed->position.vz - gJerCivLastZ[slot];
+				int dist = (dx < 0 ? -dx : dx) + (dz < 0 ? -dz : dz);
+
+				gJerCivMoving[slot] = dist > 1;
+				rate = (lump == PED_ACTION_WALK) ? dist * 16 / 14 : dist * 16 / 40;
+				gJerCivPhase[slot] = (gJerCivPhase[slot] + cycle * 16 - rate % (cycle * 16)) % (cycle * 16);	/* the clip plays backwards for a civilian's heading */
+			}
+			else
+				gJerCivMoving[slot] = 1;
+
+			gJerCivLastX[slot] = pPed->position.vx;
+			gJerCivLastZ[slot] = pPed->position.vz;
+			gJerCivPhaseTick[slot] = FrameCnt;
+		}
+
+		/* standing: the stock idle pose, not a frozen mid-stride */
+		if (!gJerCivMoving[slot] && PED_ACTION_BACK < ThisMotion && MotionCaptureData[PED_ACTION_BACK] != NULL)
+		{
+			lump = PED_ACTION_BACK;
+			cycle = 16;
+			fixedFrame = 0;
+		}
+	}
+
+	JerResolveCivEntries(&eCiv0, &eCiv1, &ePolice);
+
+	if (isPolice && ePolice >= 0)
+	{
+		drawModelType = OTHER_MODEL;
+		drawEntry = ePolice;
+	}
+	else if (!isPolice && (eCiv0 >= 0 || eCiv1 >= 0))
+	{
+		drawModelType = OTHER_MODEL;
+		if (eCiv0 >= 0 && eCiv1 >= 0)
+			drawEntry = (((slot + (pPed->pallet & 0xf)) & 3) == 0) ? eCiv1 : eCiv0;
+		else
+			drawEntry = (eCiv0 >= 0) ? eCiv0 : eCiv1;
+	}
+
+	savedMotion = pPed->motion;
+	savedFrame = pPed->frame1;
+	savedType = pPed->pedType;
+	savedEntry = pPed->pedEntry;
+
+	pPed->motion = MotionCaptureData[lump];
+	pPed->frame1 = (char)((fixedFrame >= 0) ? fixedFrame : ((gJerCivPhase[slot] / 16) % cycle));
+	pPed->pedType = (char)drawModelType;
+	pPed->pedEntry = (unsigned char)drawEntry;
+
+	bDoingShadow = 0;
+
+	SetSkelModelPointersForEntry(drawModelType, drawEntry);
+	SetupTannerSkeleton(pPed);
+
+	/* Layer two-handed pistol aiming stance onto standing/crouching roadblock officers
+	 * using a private rotation buffer so shared MotionCaptureData is never mutated. */
+	if (copAimPose)
+	{
+		int jb;
+
+		for (jb = 0; jb < NUM_BONES; jb++)
+		{
+			if (Skel[jb].pvRotation == NULL)
+				continue;
+
+			copRot[jb] = *Skel[jb].pvRotation;
+			Skel[jb].pvRotation = &copRot[jb];
+		}
+
+		/* Right arm extended aiming pistol; left arm brought across in two-handed grip */
+		copRot[RSHOULDER].vx = 21;   copRot[RSHOULDER].vy = 726;  copRot[RSHOULDER].vz = -56;
+		copRot[RELBOW].vx = -14;     copRot[RELBOW].vy = 404;     copRot[RELBOW].vz = -56;
+		copRot[RHAND].vx = 0;        copRot[RHAND].vy = 0;        copRot[RHAND].vz = 0;
+		copRot[LSHOULDER].vx = -21;  copRot[LSHOULDER].vy = -680; copRot[LSHOULDER].vz = 56;
+		copRot[LELBOW].vx = -14;     copRot[LELBOW].vy = -440;    copRot[LELBOW].vz = 56;
+		copRot[LHAND].vx = 0;        copRot[LHAND].vy = 0;        copRot[LHAND].vz = 0;
+	}
+
+	JerPedPoseHook(pPed);
+	newRotateBones(pPed, &Skel[LOWERBACK]);
+	gte_SetRotMatrix(&inv_camera_matrix);
+	iCurrBone = 0;
+	newShowTanner(pPed);
+
+	pPed->motion = savedMotion;
+	pPed->frame1 = savedFrame;
+	pPed->pedType = savedType;
+	pPed->pedEntry = savedEntry;
+
+	/* the round blob civilians have always had */
+	pos.vx = pPed->position.vx;
+	pos.vy = pPed->position.vy;
+	pos.vz = pPed->position.vz;
+	pos.vy = (30 - MapHeight(&pos)) - camera_position.vy;
+	pos.vx -= camera_position.vx;
+	pos.vz -= camera_position.vz;
+	cv.b = cv.g = cv.r = 40;
+	RoundShadow(&pos, &cv, 88);
+}
 
 POLY_FT4 ft4TannerShadow[2];
 TILE tileTannerClear[2];

@@ -11,6 +11,8 @@
 #include "pedhacks.h"
 #include "ragdoll/ragdoll.h"
 #include "anim/anim.h"
+#include "dualstick/dualstick.h"
+#include "npc/civs.h"
 #include "jer_ped_archive.h"
 
 #include "driver2.h"
@@ -324,4 +326,6 @@ void pedhacks_register(JERICHO_CONTEXT* ctx)
 	ctx->jer_log(ctx, "[pedhacks] registered (JMPPED asset module)\n");
 	ragdoll_register(ctx);
 	anim_register(ctx);
+	dualstick_register(ctx);
+	civs_register(ctx);
 }

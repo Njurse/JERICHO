@@ -67,8 +67,10 @@ JERICHO_COMPILED_MODS = {}
 JERICHO_OPTIONAL_MODS = { d2pl = true }
 
 local function jericho_optional_enabled(id)
+	-- default ON when the mod folder is installed (dev tree); JERICHO_WITH_<ID>=0 opts out.
+	-- Release builds still only carry JERICHO_RELEASE_MODS, so d2pl never ships by accident.
 	local v = os.getenv("JERICHO_WITH_" .. id:upper())
-	return v ~= nil and v ~= "" and v ~= "0"
+	return v == nil or v == "" or v ~= "0"
 end
 
 for _, id in ipairs(jericho_scan_mods()) do
@@ -890,6 +892,10 @@ project "JERICHO"
             -- carhacks/D1CARS (see JER_MIRROR_STRIP): play-time bake data, listed
             -- in mirror_exclude.txt so dest is neither overwritten nor deleted.
             "xcopy /E /I /Y /EXCLUDE:..\\mirror_exclude.txt \"..\\..\\JERICHO\\MODS\" \"%{cfg.buildtarget.directory}JERICHO\\MODS\"",
+            -- d2pl is a junction under JERICHO/MODS (source in JERICHO/d2pl): the recursive xcopy above
+            -- fails on it ("The directory is not empty") whenever dest exists and leaves stale files, so copy it
+            -- with robocopy (exit codes below 8 are success; `cmd /c exit 0` resets the errorlevel for MSBuild).
+            "if exist \"..\\..\\JERICHO\\MODS\\d2pl\\mod.toml\" (robocopy \"..\\..\\JERICHO\\MODS\\d2pl\" \"%{cfg.buildtarget.directory}JERICHO\\MODS\\d2pl\" /E /XD .git obj lib /NFL /NDL /NJH /NJS /NP & cmd /c exit 0)",
             "if not exist \"%{cfg.buildtarget.directory}JERICHO\\CONFIG\" xcopy /E /I \"..\\..\\JERICHO\\CONFIG\" \"%{cfg.buildtarget.directory}JERICHO\\CONFIG\"",
             -- modlist.ini is the single source of truth for which modules run, but the
             -- seeded-once CONFIG copy above meant a repo-side edit to it never reached

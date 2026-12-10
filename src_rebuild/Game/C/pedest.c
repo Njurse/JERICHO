@@ -118,6 +118,43 @@ int pinginPedAngle = 0;
 
 PEDESTRIAN pedestrians[MAX_PEDESTRIANS];
 
+/* JERICHO: pedestrian density. Stock Driver 2 allows MAX_PLACED_PEDS (15) pedestrians at once and only
+ * spawns one where no other ped stands within 4000 units (15999999 = 4000^2 - 1). A module scales both
+ * through pedestrian_set_density(); the pool (MAX_PEDESTRIANS) is the hard ceiling. */
+int gJerPedMaxPlaced = MAX_PLACED_PEDS;
+int gJerPedSpacingSq = 15999999;
+
+void pedestrian_set_density(int percent)
+{
+	int d;
+
+	if (percent < 25)
+		percent = 25;
+
+	if (percent > 400)
+		percent = 400;
+
+	gJerPedMaxPlaced = MAX_PLACED_PEDS * percent / 100;
+
+	/* keep room in the pool for the player, cops and module peds */
+	if (gJerPedMaxPlaced > MAX_PEDESTRIANS - 12)
+		gJerPedMaxPlaced = MAX_PEDESTRIANS - 12;
+
+	if (gJerPedMaxPlaced < 4)
+		gJerPedMaxPlaced = 4;
+
+	/* the spawn spacing shrinks more slowly than the crowd grows, so a doubled crowd is not clumped */
+	if (percent > 100)
+		d = 4000 * 100 / (100 + (percent - 100) * 3 / 4);
+	else
+		d = 4000 * 100 / percent;
+
+	if (d < 1200)
+		d = 1200;
+
+	gJerPedSpacingSq = d * d - 1;
+}
+
 LPPEDESTRIAN pUsedPeds = NULL;	// linked list of pedestrians
 LPPEDESTRIAN pFreePeds = NULL;
 LPPEDESTRIAN pHold = NULL;
@@ -153,7 +190,7 @@ extern void add_seated(SEATEDPTR seatedptr, int seat_index); // 0x000718C8
  * the CLUT address into each primitive, so nothing leaks to other pedestrians.
  */
 
-#define PED_PAL_MAX_PAIRS 48	/* Tanner (2) + every JMPPED entry's torso/arms/legs/hands pages */
+#define PED_PAL_MAX_PAIRS 96	/* Tanner (2) + up to JER_PED_MAX_ENTRIES (8) JMPPED entries' part pages */
 
 typedef struct
 {
@@ -797,6 +834,7 @@ void InitPedestrians(void)
 	SEATEDPTR seatedptr;
 
 	memset((u_char*)pedestrians, 0, sizeof(pedestrians));
+	jer_civ_reset_all();	/* JERICHO: the pool was wiped, so every skeleton flag with it */
 	DestroyPedestrians();
 
 	LPPEDESTRIAN lastPed = &pedestrians[0];
@@ -877,6 +915,8 @@ void DestroyCivPedestrians(void)
 // [D] [T]
 void DestroyPedestrian(LPPEDESTRIAN pPed)
 {
+	jer_civ_destroyed(pPed);	/* JERICHO: a skeleton civilian's module state and flag go with it */
+
 	if (pPed->flags & 8)
 		numCopPeds--; // or road block pedestrians
 
@@ -951,6 +991,14 @@ LPPEDESTRIAN CreatePedestrian(void)
 		pNewPed->pPrev = NULL;
 		pNewPed->pNext = pUsedPeds;
 		pNewPed->pedEntry = 0;
+
+		// [JERICHO] a pooled slot kept its previous padId (InitPedestrians memsets the pool
+		// to 0 and DestroyPedestrian never clears it), so every ambient civilian read as
+		// "player 0's ped": PED_MOVE fired for it and a module learned a civilian as the
+		// player (the d2pl follower trailed the nearest pedestrian), jer_npc_nearest skipped
+		// it as "a player", and ActivatePlayerPedestrian could adopt it as the player's own.
+		// -1 = no player. Player peds set padId right after this call.
+		pNewPed->padId = -1;
 
 		num_pedestrians++;
 		pUsedPeds = pNewPed;
@@ -1031,7 +1079,7 @@ int CreatePedAtLocation(LONGVECTOR4* pPos, int pedType)
 {
 	LPPEDESTRIAN pPed;
 
-	if (num_pedestrians >= MAX_PLACED_PEDS)
+	if (num_pedestrians >= gJerPedMaxPlaced)
 		return 0;
 
 	pPed = CreatePedestrian();
@@ -1107,6 +1155,11 @@ void DrawAllPedestrians(void)
 			{
 				DrawCharacter(pPed);
 			}
+			else if (gJerCivSkeletonOn && jer_civ_skeletal(pPed))
+			{
+				/* JERICHO: a promoted civilian wears the Tanner skeleton (jer_civ_promote) */
+				DrawSkelCiv(pPed);
+			}
 			else
 			{
 				DrawCiv(pPed);
@@ -1170,7 +1223,8 @@ void ControlPedestrians(void)
 			{
 				pCar = CheckForCar(pPed);
 
-				if (pCar)
+				/* JERICHO: a skeleton civilian may be left for the car to hit (jer_civ_dodge_vetoed) */
+				if (pCar && !jer_civ_dodge_vetoed(pPed, pCar))
 					SetupCivJump(pPed, pCar);
 			}
 
@@ -2078,7 +2132,7 @@ void PingInPedestrians(void)
 	VECTOR randomLoc;
 	VECTOR baseLoc;
 
-	if (num_pedestrians >= MAX_PLACED_PEDS || pFreePeds == NULL || pFreePeds->pNext == NULL)
+	if (num_pedestrians >= gJerPedMaxPlaced || pFreePeds == NULL || pFreePeds->pNext == NULL)
 		return;
 
 	baseLoc.vx = MainPlayer.pos[0];
@@ -2113,7 +2167,7 @@ void PingInPedestrians(void)
 
 				bFound = 0;
 
-				while (dx * dx + dz * dz > 15999999)
+				while (dx * dx + dz * dz > gJerPedSpacingSq)
 				{
 					pPed = pPed->pNext;
 

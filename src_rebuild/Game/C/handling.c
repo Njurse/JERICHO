@@ -801,6 +801,9 @@ void GlobalTimeStep(void)
 	// (the crumple d-pad simulation + repair animation moved into the
 	//  crumple JERICHO package; this tick feeds it)
 
+	// JERICHO-HOOK: the step is done; a module holding a car re-pins it now.
+	jer_fire(JER_EVENT_POST_STEP, NULL);
+
 	for (i = 0; i < num_active_cars; i++)
 	{
 		cp = active_car_list[i];
@@ -1253,7 +1256,10 @@ void ProcessCarPad(CAR_DATA* cp, u_int pad, char PadSteer, char use_analogue)
 	 * BEFORE the array and could land on anything. Clamp ONCE, here, and use this
 	 * everywhere in this function: the lock test below and the CAR_PAD hook's
 	 * `live` flag both needed it and only the first one had it. */
-	padIdx = (cp->ai.padid != NULL && *cp->ai.padid >= 0 && *cp->ai.padid < 2) ? *cp->ai.padid : 0;
+	/* ai is a union: only a player (or cutscene) car has a padid in it. A Lead AI car
+	 * (traffic panic, getaway) also reaches here and its union bytes are not a pointer. */
+	padIdx = ((cp->controlType == CONTROL_TYPE_PLAYER || cp->controlType == CONTROL_TYPE_CUTSCENE) &&
+		cp->ai.padid != NULL && *cp->ai.padid >= 0 && *cp->ai.padid < 2) ? *cp->ai.padid : 0;
 
 	// Handle player car controls...
 	if (cp->controlType == CONTROL_TYPE_PLAYER)

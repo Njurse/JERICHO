@@ -131,6 +131,9 @@ int jer_anim_get_bone_matrix(void* ped, int limb, short m[9]);
 /* drop every override - physics poses call this when they stop */
 void jer_anim_clear_bone_matrices(void);
 
+/* drop one ped's overrides (a ragdoll ending must not clear the others') */
+void jer_anim_clear_bone_matrices_ped(void* ped);
+
 /* --- skeleton queries ----------------------------------------------- */
 
 /* a bone's parent limb, or -1 for the root (and for an out-of-range limb).

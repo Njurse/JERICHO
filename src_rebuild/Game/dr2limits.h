@@ -117,7 +117,7 @@
 #define SPECIAL_CAR_SLOT        (MAX_CAR_RESIDENT_MODELS-1)
 #endif
 
-#define MAX_PEDESTRIANS			28
+#define MAX_PEDESTRIANS			48
 #define MAX_SEATED_PEDS			20
 #define MAX_PLACED_PEDS			15
 // JERICHO: raised from 5 so a weapon barrage (cluster missiles fire 5 delayed

@@ -23,6 +23,7 @@ extern void StoreVertexLists(int entry); // 0x0006594C
 extern int vStored;	// JERICHO: 0 = take the Tanner rest snapshot on the next StoreVertexLists (InitTanner)
 
 extern void DrawCiv(LPPEDESTRIAN pPed); // 0x000670CC
+extern void DrawSkelCiv(LPPEDESTRIAN pPed);	/* JERICHO: a civilian drawn with the Tanner skeleton */
 extern void SetSkelModelPointers(int type); // 0x00069AD8
 extern void SetSkelModelPointersForEntry(int type, int entry);
 

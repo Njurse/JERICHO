@@ -4,7 +4,8 @@
 #include "jer_events.h"	// JERICHO-HOOK: event argument structs
 #include "jer_hud.h"	// JERICHO-HOOK: on-screen HUD messages
 #include "jer_arrow.h"	// JERICHO-HOOK: module target arrows (stock Draw3DTarget)
-#include "jer_console.h"	// JERICHO-HOOK: unified status console stream
+#include "jer_console.h"
+#include "jer_config.h"	// [CHRISTMAS] scenery snow flag	// JERICHO-HOOK: unified status console stream
 #include "jer_texture.h"	// JERICHO-HOOK: custom texture injection (reload/free)
 #include "jer_car_palette.h"	// JERICHO-HOOK: per-instance car colour (inert table)
 #include "jer_joinmods.h"	// JERICHO-HOOK: a refused join's addon offer (-joinmods relaunch)
@@ -638,6 +639,8 @@ void State_GameInit(void* param)
 	{
 		LoadGameLevel();
 		IconsLoaded = 1;
+		gSnowScenery = jer_config_get_bool("christmasevent", "scenery", 0);
+		gSnowIce = jer_config_get_bool("christmasevent", "ice", 0);
 		LoadSky();
 		LoadFont(NULL);
 	}
@@ -1630,6 +1633,26 @@ void StepGame(void)
 	HandleExplosion();
 
 	combointensity = NightAmbient | NightAmbient << 8 | NightAmbient << 0x10;
+
+	// [CHRISTMAS] static snow cover & icy roads: re-read the mod's flags ~1/s, lift + cool the light
+	if ((CameraCnt & 31) == 0)
+	{
+		int prevSnow = gSnowScenery;
+		gSnowScenery = jer_config_get_bool("christmasevent", "scenery", 0);
+		gSnowIce = jer_config_get_bool("christmasevent", "ice", 0);
+		if (gSnowScenery != prevSnow)
+			LoadSky();
+	}
+
+	if (gSnowScenery)
+	{
+		int r = NightAmbient - (NightAmbient >> 4);	// slightly cold, desaturated: small red-down / blue-up
+		int b = NightAmbient + (NightAmbient >> 4) + 4;
+
+		if (r > 160) r = 160;
+		if (b > 175) b = 175;
+		combointensity = r | r << 8 | b << 0x10;	// CVECTOR order: r | g<<8 | b<<16
+	}
 
 	if (NoPlayerControl && AttractMode == 0)
 		ShowReplayOptions();

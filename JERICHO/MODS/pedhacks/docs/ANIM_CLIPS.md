@@ -1,3 +1,5 @@
+> **Asset request list: see `JERICHO/d2pl/ASSET_REQUESTS.md`** (current names, paths, export settings, what is wired). This file is the format/tooling reference.
+
 # Anim clips (pedhacks/anim)
 
 A clip is a JSON file of per-frame bone rotations. The game plays it on the player ped by
@@ -8,6 +10,19 @@ Files: `anim/anim.c` (player, dumper, menu, mailbox), `tools/anim_companion.py` 
 `tools/dump_stock_offline.py`, `tools/blender/` (rig + import/export). Clips live in
 `JERICHO/MODS/pedhacks/anims/*.json`; dumped stock clips in `anims/_stock/`, rig in `anims/_rig/`.
 Verified = checked against the code or run; **untested in game** = built but I have not seen it play.
+
+## 0. Hold poses (d2pl idle clips, round 27)
+
+`anim_hold_pose(skel, name, mirror, weight)` (`anim/anim.c`, declared in `anim.h`; `anim_clip_exists(name)` beside it)
+applies a clip's **first frame** as a pose from inside `PED_POSE`, without the clip player. Rules:
+* bones **1-12 only** (LOWERBACK..RFINGERS); ROOT, hips, legs and JOINT are never written, so stock locomotion shows through;
+* `null` and all-zero rows are "not keyed" and skipped (an all-zero row is what an export of an unposed bone looks like);
+* `mirror=1` writes left-side keys to the right bone and right-side keys to the left (table `kMirror`), arms only (bones 5-12),
+  x kept, y and z **negated** (a reflection across the body; negating all three twisted one hand the wrong way); if a mirrored
+  arm looks wrong, author a `dualwield_idle` clip instead (it takes priority);
+* `weight` 0..1 blends from the current rotation (angle lerp).
+It is the seed of the layer system (`ANIM_LAYERS_IMPL.md` phase 0): one fixed mask (bones 1-12), no fade, no stack. d2pl calls it
+for `<holdtype>_idle` while a weapon is out and not aiming (see `d2pl/HOLDTYPES.md`).
 
 ## 1. Clip schema (30 fps)
 
@@ -77,6 +92,18 @@ Files in `anims/_rig/`: `ped_rig.fbx/.blend` (armature only), `ped_rig_tanner.fb
 `ped_rig_jericho.fbx/.blend` (armature + that character's mesh, rigid skin: each part has weight 1 on the bone
 that turns it). Rebuild: `"C:\Program Files\Blender Foundation\Blender 5.0\blender.exe" -b -P tools/blender/build_rig.py`.
 Rig scale 1 unit = 1 m at 1/160 (about 1.8 m tall). Meshes are untextured.
+
+**Animate in `anims/_rig/ped_rig_all.blend`** (round 26): ONE armature (`JERICHO_Ped`, 23 bones, one root) with the Tanner and
+Jericho meshes both skinned to it. Use the JERICHO sidebar tab -> "Preview mesh" to swap which character you see; the skeleton and every
+keyframe are shared, so one exported clip plays on Tanner, Jericho, Tanner D3 and every JMPPED model (use the Jericho preview for the
+non-Tanner ones). The per-character files below stay for reference. Rebuild with `build_rig.py`; check with
+`blender -b anims/_rig/ped_rig_all.blend -P tools/blender/test_master_rig.py` (one armature, one root, 23 bones in engine order, meshes bound to it).
+Rig tidy (round 27, `jer_rig.py`): bone tails now sit on the main child's head, so chains read as one skeleton (ROOT>LOWERBACK>JOINT_1>NECK>HEAD,
+shoulder>elbow>hand>fingers, hip>knee>foot>toe); **hand and finger bones point along the forearm** (the engine's wrist/finger joints zigzag,
+so they used to look crooked); heads, and therefore every pose and clip value, are unchanged. A "Show character" operator picks the preview mesh.
+`tools/gen_hold_clips.py` (the placeholder `pistol_*`/`rifle_*` clips) now solves in **engine draw space (y down)**; regenerate with
+`python tools/gen_hold_clips.py [anims-dir]` and replace with authored clips of the same names.
+Author clips per **d2pl holdtype** (see `JERICHO/d2pl/HOLDTYPES.md`: `pistol_*`, `rifle_*`, `shotgun_*`, `fist_*`, `melee_*`, `physgun_*`), not per weapon.
 
 **Round 25 changes / which rig for which character**
 * There is ONE skeleton: the 23-bone motion-block hierarchy and bind offsets are shared by Tanner, Jericho and every

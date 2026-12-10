@@ -85,22 +85,37 @@ void jer_sound_request_menu_bank(void);
  * Returns the channel, or -1 when the bank is not resident or no voice. */
 int jer_sound_menu_play(int sample);
 
+/* Driver 2's native PSX SPU SFX sample rate (11025 Hz mono, 4-bit VAG ADPCM). */
+#define JER_D2_SFX_RATE		11025
+
 /* Play <root>/MODS/<modId>/sounds/<name>.wav (the repo copy first, as textures)
- * once, non-positional, at the master volume. A loose mod-folder file, not a LEV
- * bank: optional assets a module can fall back from. Returns 1 when it played, 0
- * when the file is absent or unreadable (cached: a missing file costs one look).
+ * once, non-positional, at the master volume, downsampled at runtime to
+ * Driver 2's PSX SPU quality (JER_D2_SFX_RATE Hz mono + 4-bit VAG ADPCM) and
+ * cached under <root>/CACHE/wav/. Returns 1 when it played, 0 when the file is
+ * absent or unreadable (cached: a missing file costs one look).
  * Desktop builds only; always 0 on PSX. */
 int jer_sound_mod_wav_play(const char* modId, const char* name);
 
 /* Play <root>/MODS/<modId>/<rel>.wav (rel may include sub-folders, no
- * extension) once, non-positional, RESAMPLED ON LOAD: a source above
- * targetRate Hz is box-filtered down to it (16-bit mono either way; 8-bit and
- * stereo sources are converted), so loose WAVs sit in the game's SFX rate
- * range without touching the files. targetRate <= 0 keeps the source rate.
- * gainPct / pitchPct are 100 = unchanged. Cached per (file, rate). Returns 1
+ * extension) once, non-positional, RESAMPLED AND VAG-PROCESSED ON LOAD:
+ * a source above targetRate Hz (<= 0 defaults to JER_D2_SFX_RATE, 11025 Hz)
+ * is low-pass box-filtered down to it (16-bit mono; 8-bit and stereo sources
+ * are converted) and passed through a PSX SPU 4-bit VAG ADPCM roundtrip to
+ * match Driver 2's native SFX bitrate/quality. Processed audio is cached on
+ * disk under <root>/CACHE/wav/ (invalidated when the source WAV changes) and
+ * in RAM per (file, rate). gainPct / pitchPct are 100 = unchanged. Returns 1
  * when it played, 0 when the file is absent/unreadable. Desktop builds only. */
 int jer_sound_mod_wav_play_ex(const char* modId, const char* rel, int targetRate,
 			      int gainPct, int pitchPct);
+
+/* A looping loose WAV (an engine hum, a rocket in flight), on its own voice so a one-shot
+ * never steals it. Returns a handle (> 0) or 0 when the file is absent or no voice is free.
+ * It plays until jer_sound_mod_wav_loop_stop(handle); the owner must stop it when the thing
+ * making the sound stops existing. jer_sound_mod_wav_loop_stop_all() stops every loop (a
+ * level restart). Desktop builds only; always 0 on PSX. */
+int jer_sound_mod_wav_loop_start(const char* modId, const char* rel, int targetRate, int gainPct);
+void jer_sound_mod_wav_loop_stop(int handle);
+void jer_sound_mod_wav_loop_stop_all(void);
 
 /* ---- extra lumps at level load ----------------------------------------
  * Ask for a sound lump to be loaded into `bank` (a SOUND_BANK_* destination)

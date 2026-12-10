@@ -4,7 +4,10 @@
 
 --out    default ../../anims/_rig
 --models default ../../../bake/tools/ped/out/source/havana/source_models  (tanner/ + jericho/ model.obj)
-Writes ped_rig.fbx/.blend (bare), ped_rig_tanner.fbx/.blend and ped_rig_jericho.fbx/.blend (rig + that character's mesh).
+Writes ped_rig.fbx/.blend (bare), ped_rig_tanner.fbx/.blend and ped_rig_jericho.fbx/.blend (rig + that character's mesh),
+and ped_rig_all.fbx/.blend: THE rig to animate in. ONE armature (JERICHO_Ped, 23 bones, one root) with every
+character mesh skinned to it as a swappable preview (JERICHO sidebar tab -> "Show character"). Animate once, export a clip
+JSON; it plays on Tanner, Jericho, Tanner D3 and every JMPPED model, because they all share this skeleton.
 """
 import os
 import sys
@@ -37,6 +40,25 @@ def fbx(path, objs):
     print("wrote", path)
 
 
+def build_all(out, models):
+    """One armature, every available character mesh skinned to it; only one shown at a time."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig = J.build_armature()
+    meshes = []
+    for variant in ("tanner", "jericho"):
+        p = os.path.join(models, variant, "model.obj")
+        if os.path.isfile(p):
+            meshes.append(J.add_mesh(rig, p, variant, variant.capitalize() + "_mesh"))
+    for i, m in enumerate(meshes):
+        m.hide_viewport = i > 0
+        m.hide_render = i > 0
+    rig["characters"] = ",".join(m.name for m in meshes)
+    rig["note"] = "One skeleton for all characters. Animate this armature; Show character swaps the preview mesh only."
+    fbx(os.path.join(out, "ped_rig_all.fbx"), [rig] + meshes)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "ped_rig_all.blend"))
+    print("wrote", os.path.join(out, "ped_rig_all.blend"), [m.name for m in meshes])
+
+
 def main():
     out, models = _args()
     os.makedirs(out, exist_ok=True)
@@ -59,6 +81,7 @@ def main():
         fbx(os.path.join(out, "ped_rig_%s.fbx" % variant), [rig, m])
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "ped_rig_%s.blend" % variant))
         print("wrote", os.path.join(out, "ped_rig_%s.blend" % variant))
+    build_all(out, models)
 
 
 if __name__ == "__main__":

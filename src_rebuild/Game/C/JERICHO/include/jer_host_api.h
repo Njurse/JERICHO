@@ -218,6 +218,11 @@ typedef struct JER_HOST_CAR_API
 	 * JER_HOST_OBSTACLE entries and returns how many. Appended at the END of the table:
 	 * check `size` covers it before calling (older hosts end earlier). */
 	int  (*cell_scan)(const JER_VEC* centre, int range, JER_HOST_OBSTACLE* out, int max);
+	/* A bullet at world point `p` (render frame, y down) against this car's collision
+	 * box. Outside the box returns 0. Inside, applies `value` damage (the engine's
+	 * ApplyDamage scale: a hard crash is ~2048, a region caps at 4095) to the body region
+	 * the point falls in, and returns 1. Appended at the END: check `size` covers it. */
+	int  (*shot_hit)(void* car, const JER_VEC* p, int value);
 } JER_HOST_CAR_API;
 
 typedef struct JER_HOST_PLAYER_API
