@@ -245,7 +245,7 @@ static void StumbleBalance(void)
 
 	sStmFootPrev[0] = sStmFootTgt[0];
 	sStmFootPrev[1] = sStmFootTgt[1];
-	maxStride = sStmLegL * 0.72f;	/* bigger steps */
+	maxStride = sStmLegL * 0.85f;	/* bigger steps */
 
 	/* inverted-pendulum capture point on the ground */
 	chestOff = v3(sP[J_JOINT_1].x - sP[J_HIPS].x, 0.0f, sP[J_JOINT_1].z - sP[J_HIPS].z);
@@ -258,8 +258,8 @@ static void StumbleBalance(void)
 		if (sStmAge <= 1)
 			capF = cap;
 
-		capF.x += (cap.x - capF.x) * 0.10f;
-		capF.z += (cap.z - capF.z) * 0.10f;
+		capF.x += (cap.x - capF.x) * 0.055f;
+		capF.z += (cap.z - capF.z) * 0.055f;
 		cap = v3(capF.x, 0.0f, capF.z);
 	}
 
@@ -291,7 +291,7 @@ static void StumbleBalance(void)
 		gy = GroundY(&ft) - sStmAnkleH;
 		stride = sqrtf((sStmStepTo.x - sStmStepFrom.x) * (sStmStepTo.x - sStmStepFrom.x) +
 			       (sStmStepTo.z - sStmStepFrom.z) * (sStmStepTo.z - sStmStepFrom.z));
-		lift = fminf(34.0f, 10.0f + stride * 0.34f) * sinf(3.14159265f * u);
+		lift = fminf(38.0f, 10.0f + stride * 0.36f) * sinf(3.14159265f * u);
 		ft.y = ((1.0f - u) * sStmStepFrom.y + u * gy) - lift;	/* -Y is up */
 
 		sStmAnchor[st].y = GroundY(&sStmAnchor[st]) - sStmAnkleH;
@@ -309,7 +309,7 @@ static void StumbleBalance(void)
 			sStmFootTgt[s] = ft;
 			sStmLastLeg = s;
 			sStmSwing = -1;
-			sStmCooldown = 7;	/* a beat of double support between steps */
+			sStmCooldown = 12;	/* a beat of double support between steps */
 
 			if (along > 0.4f)
 			{
@@ -343,7 +343,7 @@ static void StumbleBalance(void)
 
 		{ static int hold; hold = (need > 18.0f || dL > maxStride * 0.92f || dR > maxStride * 0.92f) ? hold + 1 : 0; sStmNeedHold = hold; }
 
-		if (sStmCooldown == 0 && sStmNeedHold >= 4 && (need > 18.0f || dL > maxStride * 0.92f || dR > maxStride * 0.92f))
+		if (sStmCooldown == 0 && sStmNeedHold >= 8 && (need > 18.0f || dL > maxStride * 0.92f || dR > maxStride * 0.92f))
 		{
 			float latErr = (cap.x - mid.x) * latL.x + (cap.z - mid.z) * latL.z;
 			int s;
@@ -361,7 +361,7 @@ static void StumbleBalance(void)
 
 			sideS = (s == 0) ? 1.0f : -1.0f;
 			hipJ = (s == 0) ? J_LHIP : J_RHIP;
-			raw = v3(cap.x + latL.x * sideS * hipHalfW, 0.0f, cap.z + latL.z * sideS * hipHalfW);
+			raw = v3(cap.x + comV.x * 5.0f + latL.x * sideS * hipHalfW, 0.0f, cap.z + comV.z * 5.0f + latL.z * sideS * hipHalfW);
 			hipPred = v3(sP[hipJ].x + comV.x * 3.5f, sP[hipJ].y, sP[hipJ].z + comV.z * 3.5f);
 			to = StmClampStepTarget(s, raw, sStmAnchor[1 - s], hipPred, latL, maxStride);
 			moveDist = sqrtf((to.x - sStmAnchor[s].x) * (to.x - sStmAnchor[s].x) +
@@ -373,8 +373,8 @@ static void StumbleBalance(void)
 
 				sStmSwing = s;
 				sStmStepAge = 0;
-				sStmStepDur = 18 - (int)(urg * 6.0f);	/* 12..18 ticks: slow, deliberate steps */
-				if (sStmStepDur < 12) sStmStepDur = 12;
+				sStmStepDur = 26 - (int)(urg * 6.0f);	/* 20..26 ticks: slow, deliberate, long steps */
+				if (sStmStepDur < 20) sStmStepDur = 20;
 				sStmStepFrom = sStmAnchor[s];
 				sStmStepTo = to;
 			}
@@ -471,6 +471,8 @@ static void StumbleBalance(void)
 		/* stability returning (calm drive): arms come down to the standing pose to help straighten up */
 		{
 			float k = (0.40f - sStmUrg) / 0.28f;
+			/* relaxed guard: upper arm down but tucked a little forward, forearm bent up toward the torso */
+			static const ActDir kRelax[3] = { { 0.18f, -0.80f, 0.22f }, { 0.60f, -0.30f, 0.10f }, { 0.60f, -0.20f, 0.10f } };
 			int a;
 
 			k = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k;
@@ -478,12 +480,12 @@ static void StumbleBalance(void)
 
 			for (a = 0; a < 3; a++)
 			{
-				sStmArmL[a].f -= sStmArmL[a].f * k;
-				sStmArmL[a].u += (-0.95f - sStmArmL[a].u) * k;
-				sStmArmL[a].l += (0.12f - sStmArmL[a].l) * k;
-				sStmArmR[a].f -= sStmArmR[a].f * k;
-				sStmArmR[a].u += (-0.95f - sStmArmR[a].u) * k;
-				sStmArmR[a].l += (-0.12f - sStmArmR[a].l) * k;
+				sStmArmL[a].f += (kRelax[a].f - sStmArmL[a].f) * k;
+				sStmArmL[a].u += (kRelax[a].u - sStmArmL[a].u) * k;
+				sStmArmL[a].l += (kRelax[a].l - sStmArmL[a].l) * k;
+				sStmArmR[a].f += (kRelax[a].f - sStmArmR[a].f) * k;
+				sStmArmR[a].u += (kRelax[a].u - sStmArmR[a].u) * k;
+				sStmArmR[a].l += (-kRelax[a].l - sStmArmR[a].l) * k;
 			}
 		}
 
