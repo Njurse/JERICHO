@@ -13,7 +13,8 @@
 #define STM_SUG_ACCEL	0.32f	/* peak suggestion push, units/tick^2, at mag 1 and 100% strength */
 #define STM_DUR_MIN	24	/* suggestion length at mag 0, ticks */
 #define STM_DUR_SPAN	96	/* ... plus this at mag 1 (about 4 s) */
-#define STM_LEAN_LOST	0.88f	/* head offset from hips / head height above hips -> give up and fall */
+#define STM_ANG_DAMP	0.22f	/* share of each joint's velocity relative to the hips removed per tick */
+#define STM_LEAN_LOST	0.98f	/* head offset from hips / head height above hips -> give up and fall */
 #define STM_LOST_FADE	8	/* ticks over which legs/arms buckle once balance is lost */
 
 static V3 PedFwd(LPPEDESTRIAN ped);
@@ -516,9 +517,9 @@ static void StumbleBalance(void)
 					vel[n].f = vel[n].u = vel[n].l = 0.0f;
 				}
 
-				vel[n].f = vel[n].f * 0.88f + (tgt[n]->f - cur[n].f) * 0.018f;
-				vel[n].u = vel[n].u * 0.88f + (tgt[n]->u - cur[n].u) * 0.018f;
-				vel[n].l = vel[n].l * 0.88f + (tgt[n]->l - cur[n].l) * 0.018f;
+				vel[n].f = vel[n].f * 0.80f + (tgt[n]->f - cur[n].f) * 0.011f;
+				vel[n].u = vel[n].u * 0.80f + (tgt[n]->u - cur[n].u) * 0.011f;
+				vel[n].l = vel[n].l * 0.80f + (tgt[n]->l - cur[n].l) * 0.011f;
 				cur[n].f += vel[n].f;
 				cur[n].u += vel[n].u;
 				cur[n].l += vel[n].l;
@@ -630,7 +631,7 @@ static void StumbleSolveIK(V3 fwd, V3 down, V3 latL)
 			for (i = 0; i < 4; i++)
 			{
 				int j = kSpine[i];
-				float k = 0.028f * lever * kSW[i];
+				float k = 0.020f * lever * kSW[i];
 
 				sP[j].x += (sStmSup.x - sP[j].x) * k;
 				sP[j].z += (sStmSup.z - sP[j].z) * k;
@@ -679,6 +680,24 @@ static void StumblePostStep(V3 comVelPre, int hadExternalHit)
 
 			sQ[footJ] = vsub(sP[footJ], sv);
 			sQ[toeJ] = vsub(sP[toeJ], sv);
+		}
+	}
+
+	/* angular damping: bleed each joint's velocity relative to the hips, so the trunk and limbs swing with
+	 * momentum but don't whip or oscillate (the hips' own motion is the stumble and is left alone) */
+	{
+		V3 hv = vsub(sP[J_HIPS], sQ[J_HIPS]);
+		float d = STM_ANG_DAMP * b;
+
+		for (i = 0; i < RD_NJ; i++)
+		{
+			V3 rel;
+
+			if (i == J_HIPS || i == J_ROOT || i == J_LFOOT || i == J_RFOOT || i == J_LTOE || i == J_RTOE)
+				continue;
+
+			rel = vsub(vsub(sP[i], sQ[i]), hv);
+			sQ[i] = vadd(sQ[i], vmul(rel, d));
 		}
 	}
 
