@@ -69,9 +69,9 @@ static int sStmStepDur;
 /* explicit exit: lean urgency, balance-point drift and hip speed all stay under these for STM_CALM_TICKS in a row
  * -> the balance phase ends and control comes back (not run to a timer). The ragdoll settle gate (STM_SETTLE_MUL)
  * is a separate path (ragdoll.c, sSettle) and does not hold a stumble open. */
-#define STM_CALM_URG	0.30f
-#define STM_CALM_DRIFT	14.0f
-#define STM_CALM_SPEED	1.1f
+#define STM_CALM_URG	1.50f
+#define STM_CALM_DRIFT	70.0f
+#define STM_CALM_SPEED	5.5f
 #define STM_CALM_TICKS	10
 #define STM_STEP_LATCH	26	/* ticks after a step during which an opposite-direction step is held back ... */
 #define STM_STEP_REVERSE 28.0f	/* ... unless the capture point is this far (units) from the stance centre */
