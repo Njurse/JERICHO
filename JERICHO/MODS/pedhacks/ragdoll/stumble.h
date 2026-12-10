@@ -73,6 +73,13 @@ static int sStmStepDur;
 #define STM_CALM_DRIFT	70.0f
 #define STM_CALM_SPEED	5.5f
 #define STM_CALM_TICKS	10
+/* human joint limits during the balance phase (applied to the finished pose in StumblePostStep) */
+#define STM_KNEE_BACK_MAX	0.0f	/* knee may not sit behind the hip-ankle line (units): no hyperextension */
+#define STM_ELBOW_FWD_MAX	2.0f	/* elbow may not sit in front of the shoulder-wrist line (units): bends one way */
+#define STM_ARM_MIN_LAT		7.0f	/* elbow / wrist keep at least this far to their own side of the body midline (no swing through the torso) */
+#define STM_FOOT_MIN_LAT	3.0f	/* feet keep at least this far to their own side of the hips (legs cannot cross) */
+#define STM_REACH_MAX		0.97f	/* foot-hip distance <= this x leg length (max stride, no overstretch) */
+#define STM_MAX_ANG		0.10f	/* max change of a limb joint's angle per tick, radians: relative speed <= bone length x this */
 #define STM_STEP_LATCH	26	/* ticks after a step during which an opposite-direction step is held back ... */
 #define STM_STEP_REVERSE 28.0f	/* ... unless the capture point is this far (units) from the stance centre */
 #define STM_STEP_NEED	9.0f	/* capture point this far (units) outside the stance centre starts a catch step */
@@ -684,6 +691,98 @@ static void StumbleSolveIK(V3 fwd, V3 down, V3 latL)
 }
 
 /* right after ground friction in Step(): pin planted-foot velocity, track swing-foot velocity, cap CoM energy */
+static void StumbleConstrainJoints(void)
+{
+	static const int kHip[2] = { J_LHIP, J_RHIP }, kKnee[2] = { J_LKNEE, J_RKNEE }, kFoot[2] = { J_LFOOT, J_RFOOT };
+	static const int kSh[2] = { J_LSHOULDER, J_RSHOULDER }, kEl[2] = { J_LELBOW, J_RELBOW }, kHa[2] = { J_LHAND, J_RHAND };
+	V3 fwd, down, latL, mid;
+	int side, i;
+
+	BodyAxes(&fwd, &down, &latL);
+	fwd.y = 0.0f;
+	fwd = vnorm(fwd, v3(0, 0, 1));
+	mid = vmul(vadd(sP[J_LHIP], sP[J_RHIP]), 0.5f);
+
+	for (side = 0; side < 2; side++)
+	{
+		float sg = side ? -1.0f : 1.0f;	/* +latL is the left side */
+		V3 m, off;
+		float c, d, lat;
+
+		/* knee: bends forward only */
+		m = vmul(vadd(sP[kHip[side]], sP[kFoot[side]]), 0.5f);
+		off = vsub(sP[kKnee[side]], m);
+		c = vdot(off, fwd);
+
+		if (c < STM_KNEE_BACK_MAX)
+			sP[kKnee[side]] = vsub(sP[kKnee[side]], vmul(fwd, c - STM_KNEE_BACK_MAX));
+
+		/* feet: stay on their own side of the hips, within the maximum stride */
+		lat = sg * vdot(vsub(sP[kFoot[side]], mid), latL);
+
+		if (lat < STM_FOOT_MIN_LAT)
+			sP[kFoot[side]] = vadd(sP[kFoot[side]], vmul(latL, sg * (STM_FOOT_MIN_LAT - lat)));
+
+		{
+			V3 hf = vsub(sP[kFoot[side]], sP[kHip[side]]);
+			float hl = sqrtf(hf.x * hf.x + hf.z * hf.z), maxH = STM_REACH_MAX * sStmLegL;
+
+			if (hl > maxH)
+			{
+				float k = maxH / hl;
+
+				sP[kFoot[side]].x = sP[kHip[side]].x + hf.x * k;
+				sP[kFoot[side]].z = sP[kHip[side]].z + hf.z * k;
+			}
+		}
+
+		/* elbow: bends one way (forearm swings forward, elbow stays behind the shoulder-wrist line) */
+		m = vmul(vadd(sP[kSh[side]], sP[kHa[side]]), 0.5f);
+		off = vsub(sP[kEl[side]], m);
+		d = vdot(off, fwd);
+
+		if (d > STM_ELBOW_FWD_MAX)
+			sP[kEl[side]] = vsub(sP[kEl[side]], vmul(fwd, d - STM_ELBOW_FWD_MAX));
+
+		/* arms never swing through the torso */
+		lat = sg * vdot(vsub(sP[kEl[side]], mid), latL);
+
+		if (lat < STM_ARM_MIN_LAT)
+			sP[kEl[side]] = vadd(sP[kEl[side]], vmul(latL, sg * (STM_ARM_MIN_LAT - lat)));
+
+		lat = sg * vdot(vsub(sP[kHa[side]], mid), latL);
+
+		if (lat < STM_ARM_MIN_LAT)
+			sP[kHa[side]] = vadd(sP[kHa[side]], vmul(latL, sg * (STM_ARM_MIN_LAT - lat)));
+	}
+
+	/* restore bone lengths after the nudges */
+	for (i = 0; i < 2; i++)
+	{
+		SolveDistance(kHip[i], kKnee[i], sLen[kKnee[i]]);
+		SolveDistance(kKnee[i], kFoot[i], sLen[kFoot[i]]);
+		SolveDistance(kSh[i], kEl[i], sLen[kEl[i]]);
+		SolveDistance(kEl[i], kHa[i], sLen[kHa[i]]);
+	}
+
+	/* limb angular rate: a joint's velocity relative to its parent is capped (bone length x STM_MAX_ANG per tick) */
+	for (i = 0; i < 2; i++)
+	{
+		static const int kLimb[2][6] = { { J_LKNEE, J_LFOOT, J_LELBOW, J_LHAND, J_LFINGERS, J_LTOE }, { J_RKNEE, J_RFOOT, J_RELBOW, J_RHAND, J_RFINGERS, J_RTOE } };
+		int n;
+
+		for (n = 0; n < 6; n++)
+		{
+			int j = kLimb[i][n], pj = kPrev[j];
+			V3 rel = vsub(vsub(sP[j], sQ[j]), vsub(sP[pj], sQ[pj]));
+			float lim = sLen[j] * STM_MAX_ANG, rl = vlen(rel);
+
+			if (rl > lim && rl > 1e-4f)
+				sQ[j] = vadd(sQ[j], vmul(rel, (rl - lim) / rl));
+		}
+	}
+}
+
 static void StumblePostStep(V3 comVelPre, int hadExternalHit)
 {
 	float b = sStmBalStr;
@@ -734,6 +833,8 @@ static void StumblePostStep(V3 comVelPre, int hadExternalHit)
 			sQ[i] = vadd(sQ[i], vmul(rel, d));
 		}
 	}
+
+	StumbleConstrainJoints();
 
 	/* sanity cap so internal IK + ground support can never launch or accelerate the body unstably */
 	if (!hadExternalHit)
