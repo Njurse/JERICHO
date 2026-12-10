@@ -1334,7 +1334,7 @@ store_jericho:
 #define TORSO_OFFSET -2
 
 #define JERICHO_BODY_OFFSET 8
-#define JERICHO_TORSO_OFFSET -5
+#define JERICHO_TORSO_OFFSET 0
 
 int bodyShiftEnabled = 1;
 
