@@ -58,6 +58,9 @@ static int sStmSwing;			/* -1 = double support, 0 = left swinging, 1 = right swi
 static int sStmLastLeg;			/* last leg that completed a step */
 static int sStmStepAge;
 static int sStmStepDur;
+#define STM_STEP_NEED	9.0f	/* capture point this far (units) outside the stance centre starts a catch step */
+#define STM_STEP_HOLD	3	/* ... for this many ticks in a row (reaction time) */
+static V3 sStmCapRaw;			/* unfiltered capture point (trigger); the filtered one only aims the landing */
 static int sStmNeedHold;		/* ticks the step trigger has held (reaction delay) */
 static int sStmCooldown;		/* brief double-support beat between catch steps */
 static V3 sStmStepFrom;
@@ -192,10 +195,10 @@ static void StumbleBalance(void)
 	{
 		float sp = sqrtf(comV.x * comV.x + comV.z * comV.z);
 
-		if (sp < 0.6f)
+		if (sp < 0.25f)
 			comV = v3(0.0f, comV.y, 0.0f);
 		else
-			comV = v3(comV.x * (sp - 0.6f) / sp, comV.y, comV.z * (sp - 0.6f) / sp);
+			comV = v3(comV.x * (sp - 0.25f) / sp, comV.y, comV.z * (sp - 0.25f) / sp);
 	}
 
 	if (!sStmIkInit)
@@ -255,6 +258,8 @@ static void StumbleBalance(void)
 	{
 		static V3 capF;
 
+		sStmCapRaw = cap;
+
 		if (sStmAge <= 1)
 			capF = cap;
 
@@ -309,11 +314,11 @@ static void StumbleBalance(void)
 			sStmFootTgt[s] = ft;
 			sStmLastLeg = s;
 			sStmSwing = -1;
-			sStmCooldown = 12;	/* a beat of double support between steps */
+			sStmCooldown = 8;	/* a beat of double support between steps */
 
 			if (along > 0.4f)
 			{
-				V3 check = vmul(stepDir, along * 0.22f * sStmBalStr);
+				V3 check = vmul(stepDir, along * 0.10f * sStmBalStr);
 
 				for (i = 0; i < RD_NJ; i++)
 					if (i != J_LFOOT && i != J_LTOE && i != J_RFOOT && i != J_RTOE)
@@ -335,15 +340,19 @@ static void StumbleBalance(void)
 			sStmCooldown--;
 
 		mid = vmul(vadd(sStmAnchor[0], sStmAnchor[1]), 0.5f);
-		need = sqrtf((cap.x - mid.x) * (cap.x - mid.x) + (cap.z - mid.z) * (cap.z - mid.z));
+		need = sqrtf((sStmCapRaw.x - mid.x) * (sStmCapRaw.x - mid.x) + (sStmCapRaw.z - mid.z) * (sStmCapRaw.z - mid.z));
 		dL = sqrtf((sP[J_LHIP].x - sStmAnchor[0].x) * (sP[J_LHIP].x - sStmAnchor[0].x) +
 			   (sP[J_LHIP].z - sStmAnchor[0].z) * (sP[J_LHIP].z - sStmAnchor[0].z));
 		dR = sqrtf((sP[J_RHIP].x - sStmAnchor[1].x) * (sP[J_RHIP].x - sStmAnchor[1].x) +
 			   (sP[J_RHIP].z - sStmAnchor[1].z) * (sP[J_RHIP].z - sStmAnchor[1].z));
 
-		{ static int hold; hold = (need > 18.0f || dL > maxStride * 0.92f || dR > maxStride * 0.92f) ? hold + 1 : 0; sStmNeedHold = hold; }
+		{ static int hold; hold = (need > STM_STEP_NEED || dL > maxStride * 0.92f || dR > maxStride * 0.92f) ? hold + 1 : 0; sStmNeedHold = hold; }
 
-		if (sStmCooldown == 0 && sStmNeedHold >= 8 && (need > 18.0f || dL > maxStride * 0.92f || dR > maxStride * 0.92f))
+		if ((sStmAge % 20) == 0 && sStmAge < 400)
+			jer_log("stumble: age=%d need=%d (step at %d) hold=%d cooldown=%d dL=%d dR=%d maxStride=%d urg=%d%%\n", sStmAge, (int)need, (int)STM_STEP_NEED,
+				sStmNeedHold, sStmCooldown, (int)dL, (int)dR, (int)maxStride, (int)(sStmUrg * 100.0f));
+
+		if (sStmCooldown == 0 && sStmNeedHold >= STM_STEP_HOLD && (need > STM_STEP_NEED || dL > maxStride * 0.92f || dR > maxStride * 0.92f))
 		{
 			float latErr = (cap.x - mid.x) * latL.x + (cap.z - mid.z) * latL.z;
 			int s;
@@ -403,15 +412,15 @@ static void StumbleBalance(void)
 		if (sStmAge <= 1)
 			holdOpp = v3(0.0f, 0.0f, 0.0f);
 
-		if (sStmDriftLen > 9.0f)
+		if (sStmDriftLen > 4.0f)
 		{
 			V3 nw = v3(-drift.x / sStmDriftLen, 0.0f, -drift.z / sStmDriftLen);
 
-			holdOpp = vnorm(vadd(vmul(holdOpp, 0.75f), vmul(nw, 0.25f)), nw);
+			holdOpp = vnorm(vadd(vmul(holdOpp, 0.85f), vmul(nw, 0.15f)), nw);
 		}
 
 		sStmOpp = holdOpp;
-		sStmUrg *= (sStmDriftLen > 9.0f) ? 1.0f : sStmDriftLen / 9.0f;
+		sStmUrg *= (sStmDriftLen > 4.0f) ? 1.0f : sStmDriftLen / 4.0f;
 	}
 
 	/* low-pass the drive so noise in the drift doesn't make the arms (and steps) twitch */
@@ -422,8 +431,8 @@ static void StumbleBalance(void)
 		if (sStmAge <= 1) { fU = sStmUrg; fF = rawF; fL = rawL; }
 
 		fU += (sStmUrg - fU) * 0.07f;
-		fF += (rawF * sStmUrg - fF) * 0.035f;
-		fL += (rawL * sStmUrg - fL) * 0.035f;
+		fF += (rawF * sStmUrg - fF) * 0.05f;
+		fL += (rawL * sStmUrg - fL) * 0.05f;
 		sStmUrg = fU;
 		cf = (fU > 0.02f) ? fF / fU : 0.0f;
 		cl = (fU > 0.02f) ? fL / fU : 0.0f;
@@ -432,7 +441,7 @@ static void StumbleBalance(void)
 	}
 
 	/* a slow, uneven flail: the arms wave in opposition, bigger when the fall is closer */
-	pump = sinf((float)sStmAge * 0.07f) * (0.03f + 0.05f * sStmUrg);
+	pump = sinf((float)sStmAge * 0.11f) * (0.10f + 0.16f * sStmUrg);
 
 	/* arms reach and windmill opposite the fall as counterweight levers:
 	 * - tipping forward (cf < 0): arms sweep back & high; tipping back (cf > 0): arms thrust forward & up
@@ -448,7 +457,7 @@ static void StumbleBalance(void)
 		if (rOut < 0.08f) rOut = 0.08f;
 
 		sStmArmL[0].f = lf;
-		sStmArmL[0].u = uBase + 0.22f * fmaxf(0.0f, cl);
+		sStmArmL[0].u = 0.12f * cosf((float)sStmAge * 0.11f) * (0.5f + sStmUrg) + uBase + 0.22f * fmaxf(0.0f, cl);
 		sStmArmL[0].l = lOut;
 
 		sStmArmL[1].f = lf * 1.15f;
@@ -492,6 +501,30 @@ static void StumbleBalance(void)
 		sStmHeadDir.f = 0.25f * cf * sStmUrg;
 		sStmHeadDir.u = 1.0f;
 		sStmHeadDir.l = 0.20f * cl * sStmUrg;
+
+		/* momentum: limbs are driven through a damped spring so they accelerate and decelerate, never snap */
+		{
+			static ActDir cur[7], vel[7];
+			ActDir* tgt[7] = { &sStmArmL[0], &sStmArmL[1], &sStmArmL[2], &sStmArmR[0], &sStmArmR[1], &sStmArmR[2], &sStmHeadDir };
+			int n;
+
+			for (n = 0; n < 7; n++)
+			{
+				if (sStmAge <= 1)
+				{
+					cur[n] = *tgt[n];
+					vel[n].f = vel[n].u = vel[n].l = 0.0f;
+				}
+
+				vel[n].f = vel[n].f * 0.88f + (tgt[n]->f - cur[n].f) * 0.018f;
+				vel[n].u = vel[n].u * 0.88f + (tgt[n]->u - cur[n].u) * 0.018f;
+				vel[n].l = vel[n].l * 0.88f + (tgt[n]->l - cur[n].l) * 0.018f;
+				cur[n].f += vel[n].f;
+				cur[n].u += vel[n].u;
+				cur[n].l += vel[n].l;
+				*tgt[n] = cur[n];
+			}
+		}
 	}
 }
 
@@ -579,7 +612,7 @@ static void StumbleSolveIK(V3 fwd, V3 down, V3 latL)
 		/* planted leg extension holds the pelvis up against gravity (+Y is down) */
 		if (sP[J_HIPS].y > wantHipY)
 		{
-			float lift = (wantHipY - sP[J_HIPS].y) * 0.24f * b * plantW;
+			float lift = (wantHipY - sP[J_HIPS].y) * 0.14f * b * plantW;
 
 			sP[J_HIPS].y += lift;
 			sP[J_ROOT].y += lift;
@@ -597,7 +630,7 @@ static void StumbleSolveIK(V3 fwd, V3 down, V3 latL)
 			for (i = 0; i < 4; i++)
 			{
 				int j = kSpine[i];
-				float k = 0.042f * lever * kSW[i];
+				float k = 0.028f * lever * kSW[i];
 
 				sP[j].x += (sStmSup.x - sP[j].x) * k;
 				sP[j].z += (sStmSup.z - sP[j].z) * k;
