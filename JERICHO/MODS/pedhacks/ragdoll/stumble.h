@@ -234,7 +234,7 @@ static void StumbleBalance(void)
 
 	sStmFootPrev[0] = sStmFootTgt[0];
 	sStmFootPrev[1] = sStmFootTgt[1];
-	maxStride = sStmLegL * 0.56f;
+	maxStride = sStmLegL * 0.72f;	/* bigger steps */
 
 	/* inverted-pendulum capture point on the ground */
 	chestOff = v3(sP[J_JOINT_1].x - sP[J_HIPS].x, 0.0f, sP[J_JOINT_1].z - sP[J_HIPS].z);
@@ -268,7 +268,7 @@ static void StumbleBalance(void)
 		gy = GroundY(&ft) - sStmAnkleH;
 		stride = sqrtf((sStmStepTo.x - sStmStepFrom.x) * (sStmStepTo.x - sStmStepFrom.x) +
 			       (sStmStepTo.z - sStmStepFrom.z) * (sStmStepTo.z - sStmStepFrom.z));
-		lift = fminf(28.0f, 8.0f + stride * 0.32f) * sinf(3.14159265f * u);
+		lift = fminf(34.0f, 10.0f + stride * 0.34f) * sinf(3.14159265f * u);
 		ft.y = ((1.0f - u) * sStmStepFrom.y + u * gy) - lift;	/* -Y is up */
 
 		sStmAnchor[st].y = GroundY(&sStmAnchor[st]) - sStmAnkleH;
@@ -286,7 +286,7 @@ static void StumbleBalance(void)
 			sStmFootTgt[s] = ft;
 			sStmLastLeg = s;
 			sStmSwing = -1;
-			sStmCooldown = 2;
+			sStmCooldown = 7;	/* a beat of double support between steps */
 
 			if (along > 0.4f)
 			{
@@ -318,7 +318,7 @@ static void StumbleBalance(void)
 		dR = sqrtf((sP[J_RHIP].x - sStmAnchor[1].x) * (sP[J_RHIP].x - sStmAnchor[1].x) +
 			   (sP[J_RHIP].z - sStmAnchor[1].z) * (sP[J_RHIP].z - sStmAnchor[1].z));
 
-		if (sStmCooldown == 0 && (need > 12.0f || dL > maxStride * 0.92f || dR > maxStride * 0.92f))
+		if (sStmCooldown == 0 && (need > 18.0f || dL > maxStride * 0.92f || dR > maxStride * 0.92f))
 		{
 			float latErr = (cap.x - mid.x) * latL.x + (cap.z - mid.z) * latL.z;
 			int s;
@@ -348,8 +348,8 @@ static void StumbleBalance(void)
 
 				sStmSwing = s;
 				sStmStepAge = 0;
-				sStmStepDur = 11 - (int)(urg * 5.0f);	/* 6..11 ticks: faster cadence when falling harder */
-				if (sStmStepDur < 6) sStmStepDur = 6;
+				sStmStepDur = 18 - (int)(urg * 6.0f);	/* 12..18 ticks: slow, deliberate steps */
+				if (sStmStepDur < 12) sStmStepDur = 12;
 				sStmStepFrom = sStmAnchor[s];
 				sStmStepTo = to;
 			}
@@ -373,21 +373,35 @@ static void StumbleBalance(void)
 	sStmUrg = fminf(1.0f, sStmDriftLen / 40.0f);
 	sStmOpp = (sStmDriftLen > 1.0f) ? v3(-drift.x / sStmDriftLen, 0.0f, -drift.z / sStmDriftLen) : v3(0.0f, 0.0f, 0.0f);
 
-	cf = vdot(sStmOpp, fwd);
-	cl = vdot(sStmOpp, latL);
-	pump = (sStmSwing >= 0 && sStmStepDur > 0)
-		? sinf(3.14159265f * (float)sStmStepAge / (float)sStmStepDur) * (sStmSwing == 0 ? 0.32f : -0.32f)
-		: 0.0f;
+	/* low-pass the drive so noise in the drift doesn't make the arms (and steps) twitch */
+	{
+		static float fU, fF, fL;
+		float rawF = vdot(sStmOpp, fwd), rawL = vdot(sStmOpp, latL);
+
+		if (sStmAge <= 1) { fU = sStmUrg; fF = rawF; fL = rawL; }
+
+		fU += (sStmUrg - fU) * 0.07f;
+		fF += (rawF * sStmUrg - fF) * 0.07f;
+		fL += (rawL * sStmUrg - fL) * 0.07f;
+		sStmUrg = fU;
+		cf = (fU > 0.02f) ? fF / fU : 0.0f;
+		cl = (fU > 0.02f) ? fL / fU : 0.0f;
+		cf = cf < -1.0f ? -1.0f : cf > 1.0f ? 1.0f : cf;
+		cl = cl < -1.0f ? -1.0f : cl > 1.0f ? 1.0f : cl;
+	}
+
+	/* a slow, uneven flail: the arms wave in opposition, bigger when the fall is closer */
+	pump = sinf((float)sStmAge * 0.17f) * (0.10f + 0.16f * sStmUrg);
 
 	/* arms reach and windmill opposite the fall as counterweight levers:
 	 * - tipping forward (cf < 0): arms sweep back & high; tipping back (cf > 0): arms thrust forward & up
 	 * - tipping right (cl > 0): left arm reaches wide & high left while right arm sweeps across; and vice versa */
 	{
-		float uBase = 0.05f + 0.62f * sStmUrg;
-		float lOut = 0.28f + 0.62f * sStmUrg + 0.58f * cl;
-		float rOut = 0.28f + 0.62f * sStmUrg - 0.58f * cl;
-		float lf = cf * (0.95f * sStmUrg) + pump;
-		float rf = cf * (0.95f * sStmUrg) - pump;
+		float uBase = -0.15f + 0.40f * sStmUrg;
+		float lOut = 0.10f + 0.30f * sStmUrg + 0.22f * cl;
+		float rOut = 0.10f + 0.30f * sStmUrg - 0.22f * cl;
+		float lf = cf * (0.55f * sStmUrg) + pump;
+		float rf = cf * (0.55f * sStmUrg) - pump;
 
 		if (lOut < 0.08f) lOut = 0.08f;
 		if (rOut < 0.08f) rOut = 0.08f;
