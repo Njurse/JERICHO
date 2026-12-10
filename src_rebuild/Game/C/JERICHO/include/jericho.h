@@ -319,6 +319,17 @@ enum
 					   in place (the physics gun): re-pin it here so the
 					   step's gravity/collisions leave no trace. */
 
+	JER_EVENT_GET_SNOW_TINT,	/* query: tint of the snow-cover pass. Fired once a
+					   frame from the main loop (main.c) while the
+					   scenery-snow flag is on. A module edits the world
+					   CLUT bias and the ambient light in place; no handler
+					   = the stock cold snow look (see JER_ARGS_SNOW_TINT) */
+
+	JER_EVENT_TYRE_FX,		/* per wheel, per frame: tyre smoke / track request.
+					   Fired from AddTyreTrack (shadow.c) for a skidding
+					   wheel and from handling.c for a wheel that is rolling.
+					   No handler = stock (see JER_ARGS_TYRE_FX) */
+
 	JER_EVENT_MODULE_CUSTOM = 1000	/* modules define custom ids from here */
 };
 

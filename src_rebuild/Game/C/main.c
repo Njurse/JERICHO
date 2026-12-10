@@ -1648,10 +1648,26 @@ void StepGame(void)
 	{
 		int r = NightAmbient - (NightAmbient >> 4);	// slightly cold, desaturated: small red-down / blue-up
 		int b = NightAmbient + (NightAmbient >> 4) + 4;
+		JER_ARGS_SNOW_TINT jerTint;
 
 		if (r > 160) r = 160;
 		if (b > 175) b = 175;
-		combointensity = r | r << 8 | b << 0x10;	// CVECTOR order: r | g<<8 | b<<16
+
+		// JERICHO-HOOK: let a module tint the snow cover (world CLUT bias + ambient light).
+		// Pre-filled with the stock values above; no handler leaves them untouched.
+		jerTint.ambient = NightAmbient;
+		jerTint.clutR = jerTint.clutG = jerTint.clutB = 0;
+		jerTint.lightR = r;
+		jerTint.lightG = r;
+		jerTint.lightB = b;
+		jer_fire(JER_EVENT_GET_SNOW_TINT, &jerTint);
+
+#define JER_CLAMP(v, lo, hi) ((v) < (lo) ? (lo) : ((v) > (hi) ? (hi) : (v)))
+		JerSnowTintSet(JER_CLAMP(jerTint.clutR, -16, 16), JER_CLAMP(jerTint.clutG, -16, 16), JER_CLAMP(jerTint.clutB, -16, 16));
+		r = JER_CLAMP(jerTint.lightR, 0, 255);
+		b = JER_CLAMP(jerTint.lightB, 0, 255);
+		combointensity = r | JER_CLAMP(jerTint.lightG, 0, 255) << 8 | b << 0x10;	// CVECTOR order: r | g<<8 | b<<16
+#undef JER_CLAMP
 	}
 
 	if (NoPlayerControl && AttractMode == 0)

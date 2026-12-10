@@ -6818,6 +6818,7 @@ int gSnowWorldActive = 0;
 static int sSnowPageSlot = -1;
 static int sFrostPageSlot = -1;
 static int sSnowCacheValid = 0;
+static int sSnowTint[3] = { 0, 0, 0 };	// JER_EVENT_GET_SNOW_TINT clut bias (r,g,b), 0 = stock
 static unsigned short sSnowSrcNow[256][64];
 static unsigned short sSnowSrcPrev[256][64];
 
@@ -6847,6 +6848,7 @@ static int JerLowerPoolPageAllocBack(void)
 static unsigned short SnowifyClutPixel(unsigned short c, int flat)
 {
 	int r, g, b, lum, nr, ng, nb;
+	int tint = 1;
 	unsigned short stp;
 
 	if (c == 0)
@@ -6897,6 +6899,7 @@ static unsigned short SnowifyClutPixel(unsigned short c, int flat)
 		else if (lum >= 23)
 		{
 			// Lit windows & signs -> keep warm glow
+			tint = 0;
 			nr = r;
 			ng = g;
 			nb = b;
@@ -6913,11 +6916,34 @@ static unsigned short SnowifyClutPixel(unsigned short c, int flat)
 		}
 	}
 
+	if (tint)
+	{
+		nr += sSnowTint[0];
+		ng += sSnowTint[1];
+		nb += sSnowTint[2];
+	}
+
 	if (nr > 31) nr = 31;
 	if (ng > 31) ng = 31;
 	if (nb > 31) nb = 31;
+	if (nr < 0) nr = 0;
+	if (ng < 0) ng = 0;
+	if (nb < 0) nb = 0;
 
 	return (unsigned short)(stp | (nb << 10) | (ng << 5) | nr);
+}
+
+// JERICHO: the snow-cover tint (JER_EVENT_GET_SNOW_TINT). A change drops the
+// row cache so JerSnowClutSync re-uploads the recoloured palettes next frame.
+void JerSnowTintSet(int r, int g, int b)
+{
+	if (r == sSnowTint[0] && g == sSnowTint[1] && b == sSnowTint[2])
+		return;
+
+	sSnowTint[0] = r;
+	sSnowTint[1] = g;
+	sSnowTint[2] = b;
+	sSnowCacheValid = 0;
 }
 
 void JerSnowClutSync(int enable)

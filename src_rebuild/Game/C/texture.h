@@ -257,6 +257,7 @@ void LoadPermanentTPagesFromTIM();
 // [CHRISTMAS] snow & frost lower-pool CLUT banks for world textures
 extern int gSnowWorldActive;
 extern void JerSnowClutSync(int enable);
+extern void JerSnowTintSet(int r, int g, int b);	// JER_EVENT_GET_SNOW_TINT clut bias, 0,0,0 = stock
 extern unsigned short JerWorldSnowClut(unsigned short clut, int flat);
 
 #endif

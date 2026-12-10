@@ -1954,6 +1954,13 @@ void CheckCarEffects(CAR_DATA* cp, int player_id)
 	} else \
 		last_track_state[player_id][trackIdx] = -1;
 
+#if MAX_TYRE_TRACK_WHEELS == 4
+	// JERICHO-HOOK: remember which wheels were laying a track, the block below resets it
+	int jerPrevTrack[4];
+	for (cnt = 0; cnt < 4; cnt++)
+		jerPrevTrack[cnt] = last_track_state[player_id][cnt];
+#endif
+
 	if (lay_down_tracks & 1) // rear
 	{
 #if MAX_TYRE_TRACK_WHEELS == 4
@@ -1989,6 +1996,23 @@ void CheckCarEffects(CAR_DATA* cp, int player_id)
 #endif
 
 #undef ADD_WHEEL_TYRE_TRACK
+
+#if MAX_TYRE_TRACK_WHEELS == 4
+	// JERICHO-HOOK: JER_EVENT_TYRE_FX for every wheel that is on the ground and NOT
+	// skidding (rear wheels 1,3 = lay_down_tracks bit 1, front 0,2 = bit 2), so a
+	// module can ask for smoke or a track at cruising speed. No handler = nothing.
+	if (wheels_on_ground && cp->totalDamage < MaxPlayerDamage[0])
+	{
+		for (cnt = 0; cnt < 4; cnt++)
+		{
+			if ((wheels_on_ground & (1 << cnt)) && !(lay_down_tracks & ((cnt & 1) ? 1 : 2)))
+			{
+				if (JerTyreRolling(cnt, tracks_and_smoke, player_id, jerPrevTrack[cnt] != -1))
+					last_track_state[player_id][cnt] = 1;
+			}
+		}
+	}
+#endif
 
 	SetTyreTrackOldPositions(player_id);
 }
