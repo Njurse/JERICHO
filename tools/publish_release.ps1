@@ -330,6 +330,14 @@ function New-Package {
         Copy-Item (Join-Path $RepoRoot 'JERICHO\CORE\wizard\*') $wzArt -Recurse -Force
         Remove-Item (Join-Path $wzArt 'originals') -Recurse -Force -ErrorAction SilentlyContinue
 
+        # Frozen Windows tools (PyInstaller): SETUP_JERICHO.exe, BAKE_D1_CARS.exe and the
+        # bundled jericho_py.exe the bake scripts run on, so players need no Python. The .bat/.py
+        # files above stay as the fallback and for source users.
+        $exeOut = Join-Path $RepoRoot 'dist_exe'
+        python (Join-Path $RepoRoot 'tools\build_exes.py') --out $exeOut
+        if ($LASTEXITCODE -ne 0) { throw 'build_exes.py failed (pip install pyinstaller pillow customtkinter numpy)' }
+        Copy-Item (Join-Path $exeOut 'jericho_tools\*') $stage -Recurse -Force
+
         # The store helper and the config merger, both at the package root.
         Copy-Item (Join-Path $RepoRoot 'JERICHO\CORE\modstore\modstore.bat') $stage -Force
         Copy-Item (Join-Path $RepoRoot 'JERICHO\CORE\modstore\modstore.sh') $stage -Force

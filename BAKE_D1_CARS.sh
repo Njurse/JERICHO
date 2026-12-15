@@ -320,6 +320,19 @@ else
 fi
 echo
 
+# The game reads DRIVER2/ beside the exe, not GAMES/DRIVER2. When that is a separate real
+# folder (hand-copied, copied in, or setup in copy mode) what was built above would be
+# invisible to it and the game would ask to bake at every launch: copy it across. Through
+# a link it is the same file already, so only copy when the two really differ.
+if [ -d "$HERE/DRIVER2/LEVELS" ] && [ "$(cd "$HERE/DRIVER2/LEVELS" && pwd -P)" != "$(cd "$D2" 2>/dev/null && pwd -P)" ]; then
+	[ -f "$D2/JMPPED.LEV" ] && cp -f "$D2/JMPPED.LEV" "$HERE/DRIVER2/LEVELS/" 2>/dev/null
+	if [ -d "$HERE/DRIVER2/MISSIONS" ]; then
+		for m in M942 M943 M1382 M1383; do
+			[ -f "$D2MISSIONS/$m.D2MS" ] && cp -f "$D2MISSIONS/$m.D2MS" "$HERE/DRIVER2/MISSIONS/" 2>/dev/null
+		done
+	fi
+fi
+
 # Driver 1 PC cars (PC CARS 1, PC CARS 2, PC TRAFFIC, PC NEWCASTLE): built from YOUR
 # Driver (PC) install, which SETUP_JERICHO keeps in GAMES/DRIVERPC. Independent of the
 # PS1 Driver 1 cars below, so it runs (or is skipped with a message) either way. A

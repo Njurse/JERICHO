@@ -95,10 +95,29 @@ static int RbFileInt(const char* path, const char* afterKey)
 	p = buf;
 	if (afterKey != NULL)
 	{
-		p = strstr(buf, afterKey);
+		/* The key must be followed by its number on the same line ("BAKE_VERSION=14").
+		 * The first hit used to be taken whatever came after it: the script's own
+		 * comment says "reads the first BAKE_VERSION= in this file", and the scan then
+		 * ran on to the next digit anywhere below. Skip hits that have no number. */
+		const char* hit = buf;
+
+		p = NULL;
+		while ((hit = strstr(hit, afterKey)) != NULL)
+		{
+			const char* q = hit + strlen(afterKey);
+
+			while (*q == ' ' || *q == '\t' || *q == '"')
+				q++;
+			if (isdigit((unsigned char)*q))
+			{
+				p = q;
+				break;
+			}
+			hit = q;
+		}
 		if (p == NULL)
 			return -1;
-		p += strlen(afterKey);
+		return atoi(p);
 	}
 	while (*p != 0 && !isdigit((unsigned char)*p))
 		p++;
@@ -462,6 +481,30 @@ static int RbLastBakeFailed(int wanted)
 	return RbFileInt(path, "version=") == wanted;
 }
 
+/* The last bake with this tooling finished with result=ok. If the first-launch check
+ * still finds something missing after that, running the bake again cannot add it (the
+ * player's files do not have it, or it is written somewhere the game does not read):
+ * asking again is the prompt -> bake -> relaunch -> prompt loop. */
+static int RbLastBakeOk(int wanted)
+{
+	char path[RB_PATH_MAX];
+	char buf[256];
+	size_t n;
+	FILE* f;
+
+	snprintf(path, sizeof(path), "%s/CONFIG/rebake.result", jer_root_dir());
+	f = fopen(path, "rb");
+	if (f == NULL)
+		return 0;
+	n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[n] = 0;
+
+	if (strstr(buf, "result=ok") == NULL)
+		return 0;
+	return wanted >= 0 && RbFileInt(path, "version=") == wanted;
+}
+
 /* Has BAKE_D1_CARS already run for this tooling (any result)? Its Vegas step is not
  * fatal, so a run that could not build the maps (a non-retail MISSIONS.BLK) must not
  * make the startup check ask again for them. */
@@ -637,6 +680,22 @@ void jer_rebake_frontend_tick(int onMainMenu)
 		carsOk = baked >= 0 || !RbDriver1Present();
 		/* asked once per tooling version: a run that could not build them is final */
 		vegasOk = !RbVegasArenasMissing() || RbBakeRanFor(wanted);
+		if ((!pedsOk || !carsOk || !vegasOk) && RbLastBakeOk(wanted))
+		{
+			/* The bake for this tooling already finished fine and these are still not
+			 * where the game reads them. Say so once and stop asking until the tooling
+			 * changes (Mods -> Bake and BAKE_D1_CARS still run on demand). */
+			char v[16];
+
+			snprintf(v, sizeof(v), "%d", wanted);
+			RbIniEnsure();
+			jer_config_set_line("rebake", "first_declined", v);
+			jer_log("[rebake] the bake finished but peds %s, Driver 1 cars %s, Vegas MP 2/3 %s - not asking again for tooling %d. "
+				"Check JERICHO/DRIVER2/LEVELS/JMPPED.LEV and the bake output, or run BAKE_D1_CARS by hand.\n",
+				pedsOk ? "ok" : "missing", carsOk ? "ok" : "missing", vegasOk ? "ok" : "missing", wanted);
+			jer_notify("The bake finished but some content is still missing. Run BAKE_D1_CARS by hand to see why.", 1, 8);
+			return;
+		}
 		if (!pedsOk || !carsOk || !vegasOk)
 		{
 			jer_log("[rebake] first launch: peds %s, Driver 1 cars %s, Vegas MP 2/3 %s\n",
@@ -669,6 +728,16 @@ void jer_rebake_frontend_tick(int onMainMenu)
 		return;
 	}
 	sRebakePortraitsOnly = 0;
+
+	/* This tooling already baked successfully, yet the cars read as older: the bake
+	 * landed somewhere the game does not load from, or a stale bake elsewhere wins.
+	 * Asking again repeats the same run forever. */
+	if (RbLastBakeOk(wanted))
+	{
+		jer_log("[rebake] Driver 1 bake reads as version %d (expected %d) although the last bake with this tooling finished ok - not asking again. "
+			"See the [d1cars] lines above for which folder the game chose.\n", baked, wanted);
+		return;
+	}
 
 	/* the re-bake needs the Driver 1 data again; without it the script skips the
 	 * cars and the bake would stay old -- the same loop as above */

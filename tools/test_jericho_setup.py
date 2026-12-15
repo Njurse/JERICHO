@@ -23,7 +23,7 @@ from jericho_setup.iniedit import get_value, set_value  # noqa: E402
 from jericho_setup.install import add_image, inspect  # noqa: E402
 from jericho_setup.profiles import D2_RELEASES, describe_release, identify, profile_for_serial, release_of, serial_from_paths, serial_from_system_cnf  # noqa: E402
 from jericho_setup.paths import find_game, register_existing, resolve  # noqa: E402
-from jericho_setup.store import find_repo_root,  list_games, load_game, publish_game, verify_game  # noqa: E402
+from jericho_setup.store import find_repo_root, heal_published, list_games, load_game, published_ok, publish_game, verify_game  # noqa: E402
 
 
 def _rec(name, extent, size, is_dir=False):
@@ -822,6 +822,65 @@ class T(unittest.TestCase):
         self.assertNotIn("Retry or Skip?", r.stdout)   # a manual run just fails
         self.assertEqual(r.returncode, 1)
 
+
+    def _d2_folder(self, root, with_engine=True):
+        names = ["LEVELS/HAVANA.LEV", "LEVELS/CHICAGO.LEV", "SOUND/X.BLK"]
+        if with_engine:
+            names += ["DATA/FEFONT.BNK", "GFX/FONT2.FNT"]
+        for n in names:
+            p = os.path.join(root, *n.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(n.encode() * 50)
+        return root
+
+    def _mkrepo(self):
+        repo = os.path.join(self.d, "repo"); os.makedirs(os.path.join(repo, "JERICHO"))
+        return repo
+
+    def test_cli_add_publishes_so_the_game_finds_it(self):
+        # The text/CLI path used to extract into GAMES/ and stop: the game reads DRIVER/ and said "not set up" forever.
+        cue, _ = write_disc(self.d, d1_tree())
+        repo = self._mkrepo()
+        self.assertEqual(main(["--games-dir", self.games, "add", "--repo", repo, cue]), 0)
+        self.assertTrue(os.path.isfile(os.path.join(repo, "DRIVER", "LEVELS", "MIAMI.LEV")))
+
+    def test_heal_relinks_an_installed_game_with_no_link(self):
+        repo = self._mkrepo()
+        import_folder(self._d1_folder(os.path.join(self.d, "src_d1")), self.games)
+        self.assertFalse(os.path.exists(os.path.join(repo, "DRIVER")))
+        got = heal_published(self.games, repo)
+        self.assertEqual([r for _, r in got], ["link"])
+        self.assertTrue(os.path.isfile(os.path.join(repo, "DRIVER", "LEVELS", "MIAMI.LEV")))
+        self.assertEqual(heal_published(self.games, repo), [])      # nothing left to heal
+
+    def test_link_to_a_folder_without_the_game_is_repointed(self):
+        repo = self._mkrepo()
+        g = import_folder(self._d1_folder(os.path.join(self.d, "src_d1")), self.games)
+        other = os.path.join(self.d, "old_redriver2"); os.makedirs(other)
+        dst = os.path.join(repo, "DRIVER")
+        if sys.platform == "win32":
+            subprocess.run(["cmd", "/c", "mklink", "/J", dst, other], capture_output=True, check=True)
+        else:
+            os.symlink(other, dst, target_is_directory=True)
+        self.assertFalse(published_ok(repo, g))
+        self.assertEqual(publish_game(self.games, g, repo), "link")
+        self.assertTrue(published_ok(repo, g))
+        self.assertTrue(os.path.isdir(other))                     # the old target is untouched
+
+    def test_driver2_folder_without_data_and_gfx_is_replaced_but_a_full_one_is_kept(self):
+        repo = self._mkrepo()
+        g = import_folder(self._d2_folder(os.path.join(self.d, "src_d2")), self.games)
+        part = self._d2_folder(os.path.join(repo, "DRIVER2"), with_engine=False)   # LEVELS only: hash-identical subset
+        self.assertFalse(published_ok(repo, g))
+        self.assertEqual(publish_game(self.games, g, repo), "link")
+        self.assertTrue(published_ok(repo, g))
+        # a complete hand-copied folder is never replaced
+        os.unlink(os.path.join(repo, "DRIVER2")) if os.path.islink(os.path.join(repo, "DRIVER2")) else None
+        self._d2_folder(os.path.join(repo, "DRIVER2"))
+        self.assertTrue(published_ok(repo, g))
+        with self.assertRaises(SetupError):
+            publish_game(self.games, g, repo)
 
 if __name__ == "__main__":
     unittest.main()

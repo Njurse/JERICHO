@@ -26,7 +26,8 @@ from .iniedit import get_value, set_value
 from .install import add_image
 from .profiles import BY_ID, describe_release, release_of
 from .paths import register_existing
-from .store import _is_link, default_games_dir, find_repo_root, list_games, load_game, publish_game, script_cmd, verify_game
+from .store import (_is_link, default_games_dir, find_repo_root, heal_published, list_games, load_game, published_ok,
+                    publish_game, script_cmd, verify_game)
 
 SHOW_DRIVER_PC = True        # set False to hide the Driver (PC) card
 ORDER = ("driver2", "driver1", "driver1-euro43") + (("driverpc",) if SHOW_DRIVER_PC else ())
@@ -301,8 +302,9 @@ def make_app(repo_root, games_dir):
             if not prof.legacy_dir or not self.repo:
                 return None
             d = os.path.join(self.repo, prof.legacy_dir)
-            # A Windows junction is a directory but is not os.path.islink.
-            return d if os.path.isdir(d) and not _is_link(d) else None
+            if not os.path.isdir(d) or load_game(self.games, prof.id):
+                return None
+            return d      # a link to someone's REDRIVER2 folder counts too: the game nags until it is imported
 
         def refresh_games(self):
             self.finish_btn.configure(state="normal" if any(load_game(self.games, p.id) for p in PROFILES) else "disabled")
@@ -614,10 +616,19 @@ def make_app(repo_root, games_dir):
                     self.log("done: %s" % payload["title"])
                     self.status.configure(text="%s is ready." % payload["title"])
                     if self.repo:
+                        # The game reads DRIVER2/ beside the exe, not GAMES/. If this step fails the
+                        # game says "not set up" forever, so the player must see it, not just the log.
                         try:
                             self.log("publish: %s" % publish_game(self.games, payload, self.repo))
-                        except SetupError as e:
-                            self.log("note: " + e.what)
+                            if not published_ok(self.repo, payload):
+                                self.status.configure(text="%s is installed, but the game cannot use it yet." % payload["title"])
+                                self.log("note: the game folder is missing files the game checks for (Driver 2 needs disc 1: DATA and GFX).")
+                        except (SetupError, OSError) as e:
+                            what = e.what if isinstance(e, SetupError) else "could not link the game folder (%s)" % (e.strerror or e)
+                            todo = e.todo if isinstance(e, SetupError) else "run setup again, or run: jericho_setup.py publish"
+                            self.log("publish failed: " + what)
+                            self.status.configure(text="Installed, but JERICHO cannot see it yet.")
+                            messagebox.showwarning("JERICHO setup", "%s was installed, but JERICHO could not be pointed at it, so the game would still say it is not set up.\n\n%s\n\nWhat to do: %s" % (payload["title"], what, todo))
             elif kind == "cancelled":
                 self.progress.set(0)
                 self.log("cancelled")
@@ -638,4 +649,7 @@ def run(games_dir=None, repo_root=None):
     if not ensure_customtkinter():
         raise ImportError("customtkinter")
     repo = repo_root or find_repo_root()
-    make_app(repo, games_dir or default_games_dir(repo)).mainloop()
+    games = games_dir or default_games_dir(repo)
+    if repo:
+        heal_published(games, repo)      # installed earlier but never linked: fix it before the player sees a card
+    make_app(repo, games).mainloop()

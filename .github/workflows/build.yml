@@ -413,6 +413,23 @@ jobs:
             if (-not (Test-Path $dll)) { throw "$dll missing - the core suite would refuse every addon" }
           }
 
+      # Frozen Windows tools (PyInstaller): SETUP_JERICHO.exe, BAKE_D1_CARS.exe and the bundled
+      # jericho_py.exe the bake scripts run on, so players need no Python. The .bat/.py files
+      # still ship beside them (the exes run the same scripts). Linux keeps raw .py/.sh.
+      - name: Build the frozen setup and bake tools
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pyinstaller pillow customtkinter numpy
+          python tools/build_exes.py --out dist_exe
+          if ($LASTEXITCODE -ne 0) { throw "build_exes.py failed" }
+          # smoke test: the bundled interpreter must run, import the bake's packages and the setup package
+          $py = "dist_exe/jericho_tools/jericho_py.exe"
+          & $py -c "import PIL, numpy, customtkinter, sys; sys.path.insert(0, 'tools'); import jericho_setup.cli; print('frozen tools ok')"
+          if ($LASTEXITCODE -ne 0) { throw "frozen jericho_py.exe smoke test failed" }
+          $env:JERICHO_NO_PAUSE = "1"
+          & "dist_exe/jericho_tools/SETUP_JERICHO.exe" --games-dir "$env:RUNNER_TEMP/jer_games" doctor
+          if ($LASTEXITCODE -ne 0) { throw "frozen SETUP_JERICHO.exe doctor failed" }
+
       - name: Package
         shell: pwsh
         run: |
@@ -545,6 +562,8 @@ jobs:
             # The game-setup wizard at the package root (the game offers to run it
             # when no game data is found): launcher, python package, pictures.
             Copy-Item "SETUP_JERICHO.bat","SETUP_JERICHO.sh","jericho_setup.py","requirements.txt" "$bin/" -Force
+            # the frozen tools (built above): exes at the package root plus their tools_runtime folder
+            Copy-Item "dist_exe/jericho_tools/*" "$bin/" -Recurse -Force
             New-Item -ItemType Directory -Force -Path "$bin/tools/jericho_setup" | Out-Null
             Copy-Item "tools/jericho_setup/*.py" "$bin/tools/jericho_setup/" -Force
             if (Test-Path "tools/car/requirements.txt") {

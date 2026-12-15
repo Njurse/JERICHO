@@ -10,8 +10,8 @@ from .folderimport import adopt_legacy, import_folder
 from .install import add_image, inspect
 from .paths import register_existing
 from .profiles import PROFILES, describe_release, release_of
-from .store import (default_games_dir, find_repo_root, game_root_dir, list_games, load_game, publish_game,
-                    verify_game)
+from .store import (default_games_dir, find_repo_root, game_root_dir, heal_published, list_games, load_game,
+                    published_ok, publish_game, verify_game)
 
 IMAGE_EXT = (".cue", ".iso", ".bin", ".img", ".ccd")
 
@@ -80,6 +80,30 @@ def cmd_scan(a):
     return 0
 
 
+def _publish_after(games, game, repo=None, custom_games=False):
+    """Link DRIVER*/ to what was just installed. Without this the game keeps saying \"not set up\"
+    (it reads DRIVER2/, not GAMES/). Prints the result; a failure is a warning, not a crash."""
+    if custom_games and not repo:
+        print("  note: a custom --games-dir was given, so DRIVER2/ beside the game was not linked. Run: publish --repo <JERICHO folder>")
+        return
+    root = repo or find_repo_root()
+    if not root:
+        print("  warning: could not find the JERICHO folder, so DRIVER2/ was not linked. Run: publish --repo <folder>")
+        return
+    try:
+        r = publish_game(games, game, root)
+    except SetupError as e:
+        print("  warning: " + e.what + " The game will not see these files until this is fixed.\n    cause: " + e.cause + "\n    to do: " + e.todo)
+        return
+    except OSError as e:
+        print("  warning: could not link the game folder (%s)." % (e.strerror or e))
+        return
+    if r != "already":
+        print("  linked: %s" % r)
+    if not published_ok(root, game):
+        print("  warning: %s does not have the files the game checks for yet (disc 2 only, or a half-copied folder?)." % game["title"])
+
+
 def cmd_add(a):
     games = a.games_dir or default_games_dir()
     rc = 0
@@ -91,6 +115,7 @@ def cmd_add(a):
         g = add_image(p, games, force_game=a.game, want_audio=not a.no_audio, force=a.force, progress=_bar)
         rel = describe_release(release_of(g))
         print("  done: %s%s (disc %d of this game, %d files so far)" % (g["title"], " " + rel if rel else "", len(g["discs"]), len(g["files"])))
+        _publish_after(games, g, a.repo, bool(a.games_dir))
         for s in g.pop("_skipped", []):
             print("  note: skipped a file with an unsafe name: %s" % s)
         if g["id"] == "driver2" and len(g["discs"]) < 2:
@@ -103,6 +128,7 @@ def cmd_import(a):
     if a.folder:
         g = import_folder(a.folder, games, force_game=a.game, move=a.move, progress=_bar)
         print("\n  %s: %d files %s into %s" % (g["title"], len(g["files"]), "moved" if a.move else "copied", games))
+        _publish_after(games, g, a.repo, bool(a.games_dir))
         return 0
     root = a.repo or find_repo_root()
     if not root:
@@ -113,6 +139,8 @@ def cmd_import(a):
         publish_game(games, g, root)
     if not got:
         print("No hand-copied DRIVER/DRIVER2/EURO43 folders found beside JERICHO/ to move.")
+    for t, r in (heal_published(games, root) if (a.repo or not a.games_dir) else []):
+        print("  %s: %s" % (t, r))
     return 0
 
 
@@ -154,7 +182,11 @@ def cmd_publish(a):
         g = load_game(games, i)
         if not g:
             raise SetupError("%s is not set up." % i, "it was never added.", "run: add <your disc image>")
-        print("%s -> %s" % (i, publish_game(games, g, root, "copy" if a.copy else "auto")))
+        r = publish_game(games, g, root, "copy" if a.copy else "auto")
+        if not a.quiet:
+            print("%s -> %s" % (i, r))
+        if not published_ok(root, g):
+            print("warning: %s does not have the files the game checks for (DATA/FEFONT.BNK, GFX/FONT2.FNT): add Driver 2 disc 1 too, or re-import the full folder." % i)
     return 0
 
 
@@ -186,6 +218,9 @@ def interactive(a):
     print("Every game is optional: press Enter to skip one. For each you can give")
     print("a disc image (.cue or .iso; drag it onto this window), or a folder you")
     print("already have (such as your REDRIVER2 DRIVER2 folder, which is copied).\n")
+    root = None if a.games_dir else find_repo_root()
+    for t, r in (heal_published(games, root) if root else []):
+        print("Repaired the game folder link for %s: %s\n" % (t, r))
     names = {"driver2": "Driver 2", "driver1": "Driver 1", "driver1-euro43": "Driver 1 Euro Demo 43 (for Beta Miami)", "driverpc": "Driver (PC)"}
     for p in PROFILES:
         if load_game(games, p.id) and p.id != "driver2":
@@ -205,6 +240,7 @@ def interactive(a):
                     for img in find_images([v]) or [v]:
                         add_image(img, games, force_game=p.id, progress=_bar)
                 print("  added %s\n" % names[p.id])
+                _publish_after(games, load_game(games, p.id), None, bool(a.games_dir))
                 if p.id != "driver2":
                     break
             except SetupError as e:
@@ -224,6 +260,7 @@ def build_parser():
     s.add_argument("--game", choices=["driver1", "driver1-euro43", "driver2", "driverpc"], help="skip auto-detection")
     s.add_argument("--no-audio", action="store_true", help="skip CD music tracks")
     s.add_argument("--force", action="store_true", help="extract again even if this disc was added")
+    s.add_argument("--repo", help="the JERICHO folder (default: found from where setup lives)")
     s = sub.add_parser("import", help="bring in a game folder you already have (copies it; --move moves it). No folder = move the DRIVER2/ etc. sitting beside JERICHO/ into GAMES/")
     s.add_argument("folder", nargs="?")
     s.add_argument("--game", choices=["driver1", "driver1-euro43", "driver2", "driverpc"])
@@ -235,6 +272,7 @@ def build_parser():
     s = sub.add_parser("publish", help="make DRIVER/ and DRIVER2/ beside the game point at GAMES/ (so the bake and game work unchanged)")
     s.add_argument("game", nargs="?")
     s.add_argument("--copy", action="store_true", help="copy instead of linking")
+    s.add_argument("--quiet", action="store_true", help="print nothing on success")
     s.add_argument("--repo", help="the JERICHO folder")
     sub.add_parser("gui", help="open the setup window")
     sub.add_parser("doctor", help="check this computer is ready")

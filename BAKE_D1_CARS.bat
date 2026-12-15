@@ -84,6 +84,12 @@ if not exist "%T%\bake.py" (
 	goto :fail
 )
 
+rem Bundled interpreter (release packages ship jericho_py.exe): no system Python or pip needed.
+set "BUNDLED="
+if defined JERICHO_PY if exist "%JERICHO_PY%" set PY="%JERICHO_PY%"& set "BUNDLED=1"
+if not defined BUNDLED if exist "%~dp0jericho_py.exe" set PY="%~dp0jericho_py.exe"& set "BUNDLED=1"
+if defined BUNDLED goto :py_ready
+
 set "PY=python"
 %PY% --version >nul 2>nul
 if errorlevel 1 set "PY=py -3"
@@ -114,6 +120,8 @@ if exist "%DEPS%" (
 	call :inline_deps || goto :fail
 )
 
+
+:py_ready
 rem Resolve GAMES\<GAME> first, then a root DRIVER2\ / DRIVER\ / EURO43\ folder.
 rem Python does the existence check so cmd `if exist` is not the gate.
 set "JER_PATHS=%TEMP%\jer_bake_paths_%RANDOM%.cmd"
@@ -232,6 +240,13 @@ if not defined VEGAS_MISSING (
 )
 echo.
 
+rem The game reads DRIVER2\ beside the exe, not GAMES\DRIVER2. When that is a separate
+rem real folder (a hand-copied or copied-in Driver 2, or setup in copy mode) the files
+rem built above would be invisible to it and the game would ask to bake at every launch.
+rem Copy them across. Through a junction they are already there (xcopy skips them).
+if exist "%~dp0DRIVER2\LEVELS\" if exist "%D2%\JMPPED.LEV" xcopy /y /d "%D2%\JMPPED.LEV" "%~dp0DRIVER2\LEVELS\" >nul 2>nul
+if exist "%~dp0DRIVER2\MISSIONS\" for %%M in (M942 M943 M1382 M1383) do if exist "%D2MISSIONS%\%%M.D2MS" xcopy /y /d "%D2MISSIONS%\%%M.D2MS" "%~dp0DRIVER2\MISSIONS\" >nul 2>nul
+echo.
 rem Driver 1 PC cars (PC CARS 1, PC CARS 2, PC TRAFFIC, PC NEWCASTLE): built from YOUR
 rem Driver (PC) install, which SETUP_JERICHO keeps in GAMES\DRIVERPC. Independent of the
 rem PS1 Driver 1 cars below, so it runs (or is skipped with a message) either way. A

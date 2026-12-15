@@ -6,6 +6,17 @@ below it hold the details. Engine/module internals are documented in
 [HOOKS.md](src_rebuild/Game/C/JERICHO/docs/HOOKS.md); the inherited REDRIVER2 history
 is in [changelog.txt](changelog.txt).
 
+## v0.14.4
+
+0.14.4 is a stability update for setup and the bake: the Windows package now ships SETUP_JERICHO and BAKE_D1_CARS as programs that need no Python, and a run of fixes ends the "run setup again" and "bake again" loops.
+
+### Setup and bake
+
+- Windows: `SETUP_JERICHO.exe`, `BAKE_D1_CARS.exe` and a bundled interpreter ship beside the game, so players no longer install Python. The `.bat` and `.py` files still ship and behave the same; Linux keeps the `.py` and `.sh` files.
+- Fixed the "run setup again" loop. Setup added from the text prompt or `add` extracted into GAMES/ but never linked DRIVER2/ for the game, and a failed link was only written to the log; both now link and say so. Opening setup repairs a missing link, and a link or half-copied DRIVER2 folder that lacks DATA/GFX is replaced (a complete folder is never touched). A DRIVER2 junction to an old REDRIVER2 install can now be imported.
+- The bake copies JMPPED.LEV and the Vegas maps into the DRIVER2 folder the game reads when that is a separate folder, the startup bake question no longer repeats after a bake that finished ok, and the bake version is read only from a real `BAKE_VERSION=<number>`.
+- `publish --quiet` exists, as the docs said.
+
 ## v0.14.3
 
 0.14.3 keeps everything 0.14.2 brought: a setup wizard for your Driver games, many more Driver 1 PC cars with their own pictures, a reorganised Vehicle Options screen, custom car names, the Beta Miami (Euro Demo 43) cars, a BAKE SDK window and a -pack launch option. Coming from 0.14.1 or earlier, run the car bake again (BAKE_D1_CARS) after updating, because the car bank layout changed. New in 0.14.3: the gamepad's analogue sticks no longer turn off when you open chat with T or type a message (a 0.14.2 regression). Multiplayer stays mp 0.24.1, protocol 24, with player collisions fixed on dedicated servers and between clients, a reason shown when a player is kicked or dropped, and steering front wheels on other players' cars.

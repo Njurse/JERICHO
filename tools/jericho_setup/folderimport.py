@@ -121,7 +121,7 @@ def adopt_legacy(repo_root, games_dir):
         if not p.legacy_dir:
             continue
         d = os.path.join(repo_root, p.legacy_dir)
-        if os.path.isdir(d) and not os.path.islink(d) and not load_game(games_dir, p.id):
+        if os.path.isdir(d) and not load_game(games_dir, p.id):    # a link counts: it is unlinked, its target stays
             try:
                 out.append(import_folder(d, games_dir, force_game=p.id, move=True))
             except SetupError:

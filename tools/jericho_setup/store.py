@@ -29,6 +29,8 @@ def find_repo_root(start=None):
     the current folder alone: a double-clicked script can start in
     C:\\Windows\\system32, and the games would be written there."""
     starts = [start] if start else [os.path.dirname(os.path.abspath(__file__)), os.getcwd()]
+    if not start and getattr(sys, "frozen", False):
+        starts.insert(0, os.path.dirname(os.path.abspath(sys.executable)))	# frozen: the exe sits in the package root
     for s0 in starts:
         d = os.path.abspath(s0)
         for _ in range(8):
@@ -149,17 +151,24 @@ def _is_incomplete_leftover(dst, src, prof, game):
     manifest = (game or {}).get("files") or {}
     required = list(prof.required)
     any_of = list(prof.any_of)
+    probes = list(ENGINE_PROBES.get(prof.id, ()))
     if required:
         if not all(os.path.isfile(os.path.join(src, *r.split("/"))) for r in required):
             return False
-        if all(os.path.isfile(os.path.join(dst, *r.split("/"))) for r in required):
-            return False
+        lacks = not all(os.path.isfile(os.path.join(dst, *r.split("/"))) for r in required)
     elif any_of:
         if not any(os.path.isfile(os.path.join(src, *r.split("/"))) for r in any_of):
             return False
-        if any(os.path.isfile(os.path.join(dst, *r.split("/"))) for r in any_of):
-            return False
+        lacks = not any(os.path.isfile(os.path.join(dst, *r.split("/"))) for r in any_of)
     else:
+        return False
+    # a folder with its level files but without what the game probes for (DATA/, GFX/) is
+    # just as broken: the game says "not set up" through it. Only when GAMES/ has those files.
+    if not lacks and not all(_has_file(src, r) for r in probes):
+        return False
+    if not lacks:
+        lacks = not all(_has_file(dst, r) for r in probes)
+    if not lacks:
         return False
     for base, _, names in os.walk(dst):
         for n in names:
@@ -325,6 +334,56 @@ def _enable_mod(repo_root, mod_id):
             fh.write(("" if text.endswith("\n") else "\n") + "%s = 1\n" % mod_id)
 
 
+# Files the game itself probes before it will start (main.c "verify installation").
+# A DRIVER2/ folder without them is the "JERICHO is not set up" loop, whatever else it holds.
+ENGINE_PROBES = {"driver2": ("DATA/FEFONT.BNK", "GFX/FONT2.FNT")}
+
+
+def _has_file(root, rel):
+    """rel under root, ignoring case (a hand-copied folder may be lower case on Linux)."""
+    cur = root
+    for part in rel.split("/"):
+        try:
+            names = os.listdir(cur)
+        except OSError:
+            return False
+        hit = next((n for n in names if n.upper() == part.upper()), None)
+        if hit is None:
+            return False
+        cur = os.path.join(cur, hit)
+    return os.path.isfile(cur)
+
+
+def published_ok(repo_root, game):
+    """True when the folder the game reads (DRIVER2/ beside the exe) has what the game probes for.
+    Games with no folder of their own (Driver PC) are always fine."""
+    prof = BY_ID.get(game["profile"])
+    if not prof or not prof.legacy_dir:
+        return True
+    dst = os.path.join(repo_root, prof.legacy_dir)
+    probes = list(ENGINE_PROBES.get(prof.id, ())) + [r for r in prof.required]
+    if prof.any_of and not prof.required:
+        if not any(_has_file(dst, r) for r in prof.any_of):
+            return False
+    return all(_has_file(dst, r) for r in probes)
+
+
+def heal_published(games_dir, repo_root):
+    """Re-link every installed game whose DRIVER*/ folder is missing or unusable.
+    Returns [(title, result_or_error_text)]. Never raises: it runs when setup opens."""
+    out = []
+    for g in list_games(games_dir):
+        try:
+            if published_ok(repo_root, g):
+                continue
+            out.append((g["title"], publish_game(games_dir, g, repo_root)))
+        except SetupError as e:
+            out.append((g["title"], "could not link: " + e.what))
+        except OSError as e:
+            out.append((g["title"], "could not link: %s" % (e.strerror or e)))
+    return out
+
+
 def publish_game(games_dir, game, repo_root, mode="auto"):
     """Make DRIVER/ (or DRIVER2/, EURO43/) beside the exe show this game, so
     BAKE_D1_CARS and the game work unchanged. Never touches a folder the user
@@ -352,7 +411,14 @@ def publish_game(games_dir, game, repo_root, mode="auto"):
     if os.path.lexists(dst):
         if _is_link(dst) and os.path.realpath(dst) == os.path.realpath(src):
             return "already"
-        if _is_link(dst) and not os.path.exists(dst):
+        if _is_link(dst) and os.path.isdir(dst) and not published_ok(repo_root, game):
+            # a link (often to an old REDRIVER2 folder) whose target lacks the game's files:
+            # the game reports "not set up" through it forever. Repoint it; the target is untouched.
+            try:
+                os.unlink(dst)
+            except OSError:
+                os.rmdir(dst)
+        elif _is_link(dst) and not os.path.exists(dst):
             # A link setup made earlier whose target is gone (the old GAMES/<id>/files
             # layout, or a moved GAMES/). It points at nothing, so it holds no player
             # files: drop it and link the real folder. Refusing it as "not managed by
