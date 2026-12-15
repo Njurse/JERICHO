@@ -255,7 +255,11 @@ void LoadSky(void)
 	else
 		skyNum = 0;
 
-	if (gWeather - 1U < 2)
+	if (gSnowScenery)	// [CHRISTMAS] enforce 'rain' sky texture
+	{
+		offset = 0x20000;
+	}
+	else if (gWeather - 1U < 2)
 	{
 		if (gTimeOfDay == TIME_NIGHT)
 			offset = 0x10000;
@@ -503,7 +507,7 @@ void DrawLensFlare(void)
 
 	source = sun_source;
 
-	if (gWeather - 1U <= 1 || (M_BIT(gTimeOfDay) & (M_BIT(TIME_DAWN) | M_BIT(TIME_DUSK))))
+	if (gWeather - 1U <= 1 || gSnowScenery || (M_BIT(gTimeOfDay) & (M_BIT(TIME_DAWN) | M_BIT(TIME_DUSK))))
 		return;
 	
 	if (gTimeOfDay == TIME_NIGHT)
@@ -952,6 +956,133 @@ void PlotHorizonMDL(MODEL* model, int horizontaboffset, RGB16* skycolor)
 	}
 }
 
+/*
+ * Sew shut the open zenith of the 4-quadrant sky dome so looking up never hits
+ * undrawn framebuffer ("hall of mirrors" / nodraw).
+ */
+static void PlotSkyCap(const RGB16* skycolor)
+{
+	const int N = 6;
+	int q, i, ix, iz;
+	int have = 0;
+	short minY = 0;
+	int topR = 0;
+
+	for (q = 0; q < 4; q++)
+	{
+		MODEL* m = modelpointers[q];
+		SVECTOR* verts;
+		if (m == NULL || m->num_vertices <= 0)
+			continue;
+		verts = GET_MODEL_DATA(SVECTOR, m, vertices);
+		for (i = 0; i < m->num_vertices; i++)
+		{
+			if (!have || verts[i].vy < minY)
+			{
+				minY = verts[i].vy;
+				have = 1;
+			}
+		}
+	}
+
+	if (!have)
+		return;
+
+	for (q = 0; q < 4; q++)
+	{
+		MODEL* m = modelpointers[q];
+		SVECTOR* verts;
+		if (m == NULL || m->num_vertices <= 0)
+			continue;
+		verts = GET_MODEL_DATA(SVECTOR, m, vertices);
+		for (i = 0; i < m->num_vertices; i++)
+		{
+			if (verts[i].vy <= minY + 32)
+			{
+				int ax = verts[i].vx < 0 ? -verts[i].vx : verts[i].vx;
+				int az = verts[i].vz < 0 ? -verts[i].vz : verts[i].vz;
+				if (ax > topR) topR = ax;
+				if (az > topR) topR = az;
+			}
+		}
+	}
+
+	if (topR <= 0)
+		topR = 512;
+	topR += 64;
+
+#if USE_PGXP
+	PGXP_SetZOffsetScale(0.0f, 256.0f);
+#endif
+
+	for (ix = 0; ix < N; ix++)
+	{
+		int x0 = -topR + (2 * topR * ix) / N;
+		int x1 = -topR + (2 * topR * (ix + 1)) / N;
+
+		for (iz = 0; iz < N; iz++)
+		{
+			int z0 = -topR + (2 * topR * iz) / N;
+			int z1 = -topR + (2 * topR * (iz + 1)) / N;
+			SVECTOR v0 = { (short)x0, minY, (short)z0, 0 };
+			SVECTOR v1 = { (short)x1, minY, (short)z0, 0 };
+			SVECTOR v2 = { (short)x0, minY, (short)z1, 0 };
+			SVECTOR v3 = { (short)x1, minY, (short)z1, 0 };
+#if USE_PGXP
+			DVECTORF s0, s1, s2, s3;
+#else
+			DVECTOR s0, s1, s2, s3;
+#endif
+			int sz0, sz1, sz2, sz3;
+
+			gte_ldv3(&v0, &v1, &v3);
+			gte_rtpt();
+			gte_stsxy3(&s0, &s1, &s3);
+			gte_stsz3(&sz0, &sz1, &sz3);
+
+			gte_ldv0(&v2);
+			gte_rtps();
+			gte_stsxy(&s2);
+			gte_stsz(&sz2);
+
+			if (sz0 > 0 && sz1 > 0 && sz2 > 0 && sz3 > 0)
+			{
+				POLY_FT4* poly = (POLY_FT4*)current->primptr;
+				setPolyFT4(poly);
+
+				poly->r0 = (u_char)skycolor->r;
+				poly->g0 = (u_char)skycolor->g;
+				poly->b0 = (u_char)skycolor->b;
+
+				*(u_int*)&poly->x0 = *(u_int*)&s0.vx;
+				*(u_int*)&poly->x1 = *(u_int*)&s1.vx;
+				*(u_int*)&poly->x2 = *(u_int*)&s2.vx;
+				*(u_int*)&poly->x3 = *(u_int*)&s3.vx;
+
+				*(ushort*)&poly->u0 = *(ushort*)&skytexuv[0].u2;
+				*(ushort*)&poly->u1 = *(ushort*)&skytexuv[0].u3;
+				*(ushort*)&poly->u2 = *(ushort*)&skytexuv[0].u0;
+				*(ushort*)&poly->u3 = *(ushort*)&skytexuv[0].u1;
+
+				poly->clut = skyclut[0];
+				poly->tpage = skytpage[0];
+
+				addPrim(current->ot + OTSIZE - 1, poly);
+
+#if USE_PGXP && USE_EXTENDED_PRIM_POINTERS
+				poly->pgxp_index = PGXP_GetIndex(0) - 1;
+#endif
+
+				current->primptr += sizeof(POLY_FT4);
+			}
+		}
+	}
+
+#if USE_PGXP
+	PGXP_SetZOffsetScale(0.0f, 1.0f);
+#endif
+}
+
 // [D] [T]
 void DrawSkyDome(void)
 {
@@ -985,5 +1116,6 @@ void DrawSkyDome(void)
 	PlotHorizonMDL(modelpointers[1], HorizonLookup[GameLevel][3], &skycolor);
 #endif
 
+	PlotSkyCap(&skycolor);
 }
 

@@ -170,6 +170,7 @@ int wantedCar[2] = { -1, -1 };
 // [A]
 int wantedTimeOfDay = -1;
 int wantedWeather = -1;
+int gSnowWeather = 0;
 
 MS_TARGET* MissionTargets;
 u_int* MissionScript;
@@ -675,6 +676,13 @@ void LoadMission(int missionnum)
 	// [A] custom weather
 	if (wantedWeather > -1)
 		gWeather = wantedWeather;
+
+	// [CHRISTMAS] snow weather: dry level + snow cover/cold sky/icy roads (drawn from gSnowScenery)
+	gSnowWeather = (gWeather == WEATHER_SNOW);
+	if (gSnowWeather)
+		gWeather = WEATHER_NONE;
+	else if (gWeather < WEATHER_NONE || gWeather > WEATHER_WET)
+		gWeather = WEATHER_NONE;
 
 	if (gTimeOfDay >= TIME_NIGHT)
 		gNight = 1;

@@ -820,6 +820,8 @@ static const char* jerEventName(int event)
 	case JER_EVENT_CAR_DAMAGE_FX:	return "CAR_DAMAGE_FX";
 	case JER_EVENT_GET_UPSIDE_DOWN_FRAMES:	return "GET_UPSIDE_DOWN_FRAMES";
 	case JER_EVENT_GET_DEATH_HELD:	return "GET_DEATH_HELD";
+	case JER_EVENT_GET_SNOW_TINT:	return "GET_SNOW_TINT";
+	case JER_EVENT_TYRE_FX:	return "TYRE_FX";
 	default:
 		if (event >= JER_EVENT_MODULE_CUSTOM)
 		{

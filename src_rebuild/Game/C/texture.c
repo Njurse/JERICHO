@@ -285,6 +285,8 @@ void JerClutLedgerReport(void)
 	}
 }
 
+static void JerSnowClutReset(void);
+
 // Drop every pool claim. A level load calls this, so one level's imports cannot make
 // the next level's look pre-used.
 void JerLowerPoolReset(void)
@@ -301,6 +303,7 @@ void JerLowerPoolReset(void)
 	memset(sClutOwnKind, 0, sizeof(sClutOwnKind));
 	memset(sClutOwnKey, 0xFF, sizeof(sClutOwnKey));
 	sClutLedgerCollisions = 0;
+	JerSnowClutReset();
 }
 
 // Where lower half pool page `slot` lives. This is the rectangle a caller uploads into, and what
@@ -6878,6 +6881,242 @@ void GetTextureDetails(char *name, TEXTURE_DETAILS *info, int defaultToSea)
 	info->texture_page = 0;
 	if (defaultToSea)
 		GetTextureDetails("SEA", info);	// weird but ok, ok...
+}
+
+// ---------------------------------------------------------------------------
+// [CHRISTMAS] Snow & frost CLUT banks for world textures.
+//
+// Stock world CLUTs live in the 64x256 VRAM strip at x=960..1023, y=256..511.
+// Instead of drawing semi-transparent overlay quads (which break cutout alpha
+// and blow MAX_DRAW_SPLITS), we mirror that 64x256 strip into two lower-pool
+// 64x256 pages:
+//   - sSnowPageSlot:  horizontal faces (roads, grass, sidewalks, rooftops)
+//   - sFrostPageSlot: vertical faces & sprites (frosted foliage + dusted walls)
+// Zero extra primitives, zero extra GPU splits, cutout alpha (c == 0) intact.
+// ---------------------------------------------------------------------------
+int gSnowWorldActive = 0;
+static int sSnowPageSlot = -1;
+static int sFrostPageSlot = -1;
+static int sSnowCacheValid = 0;
+static int sSnowTint[3] = { 0, 0, 0 };	// JER_EVENT_GET_SNOW_TINT clut bias (r,g,b), 0 = stock
+static unsigned short sSnowSrcNow[256][64];
+static unsigned short sSnowSrcPrev[256][64];
+
+static void JerSnowClutReset(void)
+{
+	sSnowPageSlot = -1;
+	sFrostPageSlot = -1;
+	sSnowCacheValid = 0;
+}
+
+static int JerLowerPoolPageAllocBack(void)
+{
+	int i;
+
+	for (i = JER_POOL_PAGES - 1; i >= 0; i--)
+	{
+		if (!sJerLowerPoolPageUsed[i])
+		{
+			sJerLowerPoolPageUsed[i] = 1;
+			sJerLowerPoolPagesUsed++;
+			return i;
+		}
+	}
+	return -1;
+}
+
+static unsigned short SnowifyClutPixel(unsigned short c, int flat)
+{
+	int r, g, b, lum, nr, ng, nb;
+	int tint = 1;
+	unsigned short stp;
+
+	if (c == 0)
+		return 0;	// keep PSX cutout transparency untouched
+
+	r = c & 31;
+	g = (c >> 5) & 31;
+	b = (c >> 10) & 31;
+	stp = c & 0x8000;
+	lum = (r * 3 + g * 6 + b + 5) / 10;
+
+	if (flat)
+	{
+		if (g > r + 2 && g >= b + 2)
+		{
+			// Grass / parks / lawns -> fluffy blanket of white snow
+			int s = 22 + (lum * 8) / 31;
+			nr = s;
+			ng = s + 1;
+			nb = s + 2;
+		}
+		else if (lum >= 23)
+		{
+			// White / yellow road lane markings -> keep subtle stripe readability
+			nr = (r + 30) >> 1;
+			ng = (g + 30) >> 1;
+			nb = (b + 31) >> 1;
+		}
+		else
+		{
+			// Asphalt roads, sidewalks, dirt, rooftops -> packed snow cover
+			int s = 17 + (lum * 13) / 31;
+			nr = s;
+			ng = s + 1;
+			nb = s + 3;
+		}
+	}
+	else
+	{
+		if (g > r + 2 && g > b + 2)
+		{
+			// Tree / bush foliage -> snow-laden winter branches
+			int s = 17 + (lum * 11) / 31;
+			nr = s;
+			ng = s + 1;
+			nb = s + 3;
+		}
+		else if (lum >= 23)
+		{
+			// Lit windows & signs -> keep warm glow
+			tint = 0;
+			nr = r;
+			ng = g;
+			nb = b;
+		}
+		else
+		{
+			// Building walls, tree trunks, bridges, icy water -> cool wintry frost
+			int mr = (r * 2 + lum) / 3;
+			int mg = (g * 2 + lum) / 3;
+			int mb = (b * 2 + lum) / 3;
+			nr = (mr * 3 + 23) / 4;
+			ng = (mg * 3 + 24) / 4;
+			nb = (mb * 3 + 27) / 4;
+		}
+	}
+
+	if (tint)
+	{
+		nr += sSnowTint[0];
+		ng += sSnowTint[1];
+		nb += sSnowTint[2];
+	}
+
+	if (nr > 31) nr = 31;
+	if (ng > 31) ng = 31;
+	if (nb > 31) nb = 31;
+	if (nr < 0) nr = 0;
+	if (ng < 0) ng = 0;
+	if (nb < 0) nb = 0;
+
+	return (unsigned short)(stp | (nb << 10) | (ng << 5) | nr);
+}
+
+// JERICHO: the snow-cover tint (JER_EVENT_GET_SNOW_TINT). A change drops the
+// row cache so JerSnowClutSync re-uploads the recoloured palettes next frame.
+void JerSnowTintSet(int r, int g, int b)
+{
+	if (r == sSnowTint[0] && g == sSnowTint[1] && b == sSnowTint[2])
+		return;
+
+	sSnowTint[0] = r;
+	sSnowTint[1] = g;
+	sSnowTint[2] = b;
+	sSnowCacheValid = 0;
+}
+
+void JerSnowClutSync(int enable)
+{
+	RECT16 srcRect, snowBase, frostBase, rowRect;
+	unsigned short snowRow[64], frostRow[64];
+	int x, y;
+
+	if (!enable)
+	{
+		if (sSnowPageSlot >= 0) { JerLowerPoolPageFree(sSnowPageSlot); sSnowPageSlot = -1; }
+		if (sFrostPageSlot >= 0) { JerLowerPoolPageFree(sFrostPageSlot); sFrostPageSlot = -1; }
+		sSnowCacheValid = 0;
+		return;
+	}
+
+	if (sSnowPageSlot < 0)
+	{
+		sSnowPageSlot = JerLowerPoolPageAllocBack();
+		sSnowCacheValid = 0;
+	}
+	if (sFrostPageSlot < 0)
+	{
+		sFrostPageSlot = JerLowerPoolPageAllocBack();
+		sSnowCacheValid = 0;
+	}
+	if (sSnowPageSlot < 0)
+		return;
+
+	srcRect.x = 960;
+	srcRect.y = 256;
+	srcRect.w = 64;
+	srcRect.h = 256;
+	StoreImage(&srcRect, (u_long*)sSnowSrcNow);
+
+	JerLowerPoolPageRect(sSnowPageSlot, &snowBase);
+	if (sFrostPageSlot >= 0)
+		JerLowerPoolPageRect(sFrostPageSlot, &frostBase);
+
+	for (y = 0; y < 256; y++)
+	{
+		if (sSnowCacheValid && memcmp(sSnowSrcNow[y], sSnowSrcPrev[y], sizeof(snowRow)) == 0)
+			continue;
+
+		memcpy(sSnowSrcPrev[y], sSnowSrcNow[y], sizeof(snowRow));
+
+		for (x = 0; x < 64; x++)
+			snowRow[x] = SnowifyClutPixel(sSnowSrcNow[y][x], 1);
+
+		rowRect.x = snowBase.x;
+		rowRect.y = (short)(snowBase.y + y);
+		rowRect.w = 64;
+		rowRect.h = 1;
+		LoadImage(&rowRect, (u_long*)snowRow);
+
+		if (sFrostPageSlot >= 0)
+		{
+			for (x = 0; x < 64; x++)
+				frostRow[x] = SnowifyClutPixel(sSnowSrcNow[y][x], 0);
+
+			rowRect.x = frostBase.x;
+			rowRect.y = (short)(frostBase.y + y);
+			rowRect.w = 64;
+			rowRect.h = 1;
+			LoadImage(&rowRect, (u_long*)frostRow);
+		}
+	}
+
+	sSnowCacheValid = 1;
+}
+
+unsigned short JerWorldSnowClut(unsigned short clut, int flat)
+{
+	int cx, cy, slot;
+	RECT16 r;
+
+	if (!gSnowWorldActive)
+		return clut;
+
+	cx = (clut & 0x3f) << 4;
+	cy = (clut >> 6) & 0x3ff;
+
+	if (cx < 960 || cy < 256 || cy >= 512)
+		return clut;
+
+	slot = flat ? sSnowPageSlot : sFrostPageSlot;
+	if (slot < 0)
+		slot = sSnowPageSlot;
+	if (slot < 0)
+		return clut;
+
+	JerLowerPoolPageRect(slot, &r);
+	return (unsigned short)getClut(r.x + (cx - 960), r.y + (cy - 256));
 }
 
 

@@ -280,6 +280,8 @@ void DrawSprites(PACKED_CELL_OBJECT** sprites, int numFound)
 			while (numPolys--, numPolys >= 0)
 			{
 				plotContext.clut = texture_cluts[src->texture_set][src->texture_id];
+				if (gSnowWorldActive)
+					plotContext.clut = JerWorldSnowClut(plotContext.clut, 0);
 				plotContext.tpage = texture_pages[src->texture_set];
 
 				copyVector(&subdiVerts.verts[0][0], &verts[src->v0]);
@@ -317,7 +319,7 @@ void DrawSprites(PACKED_CELL_OBJECT** sprites, int numFound)
 #define MAX_TREE_SHADOW_DISTANCE 14000
 #endif
 		
-		if (wetness == 0 && gTimeOfDay != TIME_NIGHT &&
+		if (wetness == 0 && !gSnowScenery && gTimeOfDay != TIME_NIGHT &&
 			(pco->value & 32) == 0 && 
 			z < MAX_TREE_SHADOW_DISTANCE &&
 			numShadows < 40)
@@ -342,7 +344,7 @@ void SetupPlaneColours(u_int ambient)
 {
 	u_int r, g, b;
 
-	if (gWeather == 0 && (M_BIT(gTimeOfDay) & (M_BIT(TIME_DAWN) | M_BIT(TIME_DUSK))) == 0)
+	if (gWeather == 0 && !gSnowScenery && (M_BIT(gTimeOfDay) & (M_BIT(TIME_DAWN) | M_BIT(TIME_DUSK))) == 0)
 	{
 		if (gTimeOfDay == TIME_DAY)
 		{
@@ -725,6 +727,23 @@ void ConvertPolygonTypes(MODEL* model, _pct* pc)
 	}
 }
 
+// [CHRISTMAS] static snow-cover pass: horizontal faces (roads, ground, roofs)
+// use sSnowPageSlot CLUTs, and walls/trees use sFrostPageSlot CLUTs.
+// Up is -Y, but a flat face is flat either way so only |ny| vs |nx|,|nz| matters.
+int gSnowScenery = 0;
+int gSnowIce = 0;
+
+int SnowFaceIsFlat(const SVECTOR* v0, const SVECTOR* v1, const SVECTOR* v2)
+{
+	long long ax = v1->vx - v0->vx, ay = v1->vy - v0->vy, az = v1->vz - v0->vz;
+	long long bx = v2->vx - v0->vx, by = v2->vy - v0->vy, bz = v2->vz - v0->vz;
+	long long nx = ay * bz - az * by;
+	long long ny = az * bx - ax * bz;
+	long long nz = ax * by - ay * bx;
+
+	return (ny * ny >= 4 * (nx * nx + nz * nz));
+}
+
 void PlotBuildingModel(MODEL* model, int rot, _pct* pc)
 {
 	int opz, Z, r;
@@ -779,6 +798,8 @@ void PlotBuildingModel(MODEL* model, int rot, _pct* pc)
 		{
 			pc->tpage = (*pc->ptexture_pages)[polys->texture_set];
 			pc->clut = (*pc->ptexture_cluts)[polys->texture_set][polys->texture_id];
+			if (gSnowWorldActive)
+				pc->clut = JerWorldSnowClut(pc->clut, SnowFaceIsFlat(&srcVerts[polys->v0], &srcVerts[polys->v1], &srcVerts[polys->v3]));
 
 			prims = (POLY_FT4*)pc->primptr;
 
@@ -879,6 +900,8 @@ void PlotBuildingModelSubdivNxN(MODEL* model, int rot, _pct* pc, int n)
 
 			pc->tpage = (*pc->ptexture_pages)[polys->texture_set];
 			pc->clut = (*pc->ptexture_cluts)[polys->texture_set][polys->texture_id];
+			if (gSnowWorldActive)
+				pc->clut = JerWorldSnowClut(pc->clut, SnowFaceIsFlat(&srcVerts[polys->v0], &srcVerts[polys->v1], &srcVerts[polys->v3]));
 
 			minZ = pc->scribble[2];
 			if (pc->scribble[1] < minZ)
@@ -1139,7 +1162,11 @@ void PlotModelSubdivNxN(MODEL* model, int rot, _pct* pc, int n)
 			pc->tpage = (*pc->ptexture_pages)[polys->texture_set];
 
 			if ((pc->flags & PLOT_CUSTOM_PALETTE) == 0) // [A] custom palette flag - for pedestrian heads
+			{
 				pc->clut = (*pc->ptexture_cluts)[polys->texture_set][polys->texture_id];
+				if (gSnowWorldActive)
+					pc->clut = JerWorldSnowClut(pc->clut, SnowFaceIsFlat(&srcVerts[polys->v0], &srcVerts[polys->v1], &srcVerts[polys->v3]));
+			}
 
 			minZ = pc->scribble[2];
 			if (pc->scribble[1] < minZ)
@@ -1569,6 +1596,8 @@ void DrawMapPSX(int* comp_val)
 #endif
 
 	SetupPlaneColours(combointensity);
+	JerSnowClutSync(gSnowScenery);
+	gSnowWorldActive = gSnowScenery;
 
 	if (drawData.anim_objs_found)
 		DrawAllAnimatingObjects((CELL_OBJECT**)anim_obj_buffer, drawData.anim_objs_found);
@@ -1582,6 +1611,7 @@ void DrawMapPSX(int* comp_val)
 	if (drawData.other_models_found)
 		DrawAllBuildings((CELL_OBJECT**)model_object_ptrs, drawData.other_models_found);
 
+	gSnowWorldActive = 0;
 	setupYet = 0;
 }
 
