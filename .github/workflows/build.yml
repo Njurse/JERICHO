@@ -662,6 +662,9 @@ jobs:
             Compress-Archive -Path "$bin/*" -DestinationPath "JERICHO_${cfg}_win64.zip" -Force
           }
 
+      - name: Release leak check (no ragdoll / d2pl in the package)
+        run: python tools/check_release_leak.py src_rebuild/bin/Release
+
       - name: Upload Release (win64) artifact
         uses: actions/upload-artifact@v4
         with:
@@ -983,6 +986,9 @@ jobs:
                 --exclude=FontTool --exclude=gen_exports --exclude='lib*.a' \
                 --exclude=DRIVER --exclude=DRIVER2 --exclude='JERICHO/CONFIG/modlist.ini' * )
           done
+
+      - name: Release leak check (no ragdoll / d2pl in the package)
+        run: python tools/check_release_leak.py src_rebuild/bin/Release
 
       - name: Upload Release (linux-x64) artifact
         uses: actions/upload-artifact@v4
