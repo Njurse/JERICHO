@@ -378,7 +378,7 @@ MENU_ITEM MainPauseItems[] =
 #if (defined(_DEBUG) || defined(DEBUG_OPTIONS)) && !defined(JERICHO_RELEASE_MODS)
 	{ "Debug Options", PAUSE_TYPE_SUBMENU, 2u, NULL, MENU_QUIT_NONE, &DebugOptionsHeader },
 #endif
-	{ "Reload car assets", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
+	{ "Reload Cars", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
 	{ G_LTXT_ID(GTXT_Exit), PAUSE_TYPE_SUBMENU, 2u, NULL, MENU_QUIT_NONE, &YesNoQuitHeader },
 	{ NULL, PAUSE_TYPE_ENDITEMS, 0u, NULL, MENU_QUIT_NONE, NULL }
 };
@@ -390,7 +390,7 @@ MENU_ITEM MultiplayerPauseItems[] =
 	{ G_LTXT_ID(GTXT_SfxVolume), PAUSE_TYPE_SFXVOLUME | PAUSE_TYPE_DIRFUNC, 2u, (pauseFunc)&SfxVolume, MENU_QUIT_NONE, NULL },
 	{ G_LTXT_ID(GTXT_MusicVolume), PAUSE_TYPE_MUSICVOLUME | PAUSE_TYPE_DIRFUNC, 2u, (pauseFunc)&MusicVolume, MENU_QUIT_NONE, NULL },
 	{ G_LTXT_ID(GTXT_QuickReplay),1u,2u,NULL,MENU_QUIT_QUICKREPLAY,NULL},
-	{ "Reload car assets", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
+	{ "Reload Cars", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
 	{ G_LTXT_ID(GTXT_Exit), PAUSE_TYPE_SUBMENU, 2u, NULL, MENU_QUIT_NONE, &YesNoQuitHeader },
 	{ NULL, PAUSE_TYPE_ENDITEMS, 0u, NULL, MENU_QUIT_NONE, NULL }
 };
@@ -405,7 +405,7 @@ MENU_ITEM CutscenePauseItems[] =
 #if (defined(_DEBUG) || defined(DEBUG_OPTIONS)) && !defined(JERICHO_RELEASE_MODS)
 	{ "Debug Options", PAUSE_TYPE_SUBMENU, 2u, NULL, MENU_QUIT_NONE, &DebugOptionsHeader },
 #endif
-	{ "Reload car assets", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
+	{ "Reload Cars", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
 	{ G_LTXT_ID(GTXT_Exit), PAUSE_TYPE_SUBMENU, 2u, NULL, MENU_QUIT_NONE, &YesNoQuitHeader },
 	{ NULL, PAUSE_TYPE_ENDITEMS, 0u, NULL, MENU_QUIT_NONE, NULL }
 };
@@ -931,7 +931,7 @@ static void JerPauseApplyRestartOverride(void)
  * once and kept: the navigation remembers item POINTERS (ActiveItem[]), so a menu must
  * come back as the same array when the player backs into it. Offline, nothing changes.
  *
- * The same filtered copy drops a row whose module is not running: "Reload car assets"
+ * The same filtered copy drops a row whose module is not running: "Reload Cars"
  * without carhacks (JerPauseCarhacksActive). A menu with nothing to drop is shown as
  * it is, so with every mod off the stock pause menus are the original game's. */
 #define JER_PAUSE_FILTER_MAX	12

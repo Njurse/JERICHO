@@ -99,6 +99,12 @@ static void jer_npc_own_remove(LPPEDESTRIAN pPed)
 	}
 }
 
+/* DestroyPedestrian calls this: the pool recycles slots, so a stale pointer would match the next ped there. */
+void jer_npc_destroyed(void* ped)
+{
+	jer_npc_own_remove((LPPEDESTRIAN)ped);
+}
+
 int jer_npc_owned(const void* ped)
 {
 	LPPEDESTRIAN pPed = (LPPEDESTRIAN)ped;

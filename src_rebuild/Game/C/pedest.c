@@ -13,6 +13,7 @@
 #include "jericho.h"
 #include "jer_events.h"
 #include "jer_npc.h"	/* jer_npc_owned: the shared player/owned-ped hook gate */
+extern void jer_npc_destroyed(void* ped);	/* JERICHO: engine-internal, jer_npc.c */
 #include "civ_ai.h"
 #include "glaunch.h"
 #include "cutscene.h"
@@ -153,7 +154,7 @@ extern void add_seated(SEATEDPTR seatedptr, int seat_index); // 0x000718C8
  * the CLUT address into each primitive, so nothing leaks to other pedestrians.
  */
 
-#define PED_PAL_MAX_PAIRS 48	/* Tanner (2) + every JMPPED entry's torso/arms/legs/hands pages */
+#define PED_PAL_MAX_PAIRS 96	/* Tanner (2) + up to JER_PED_MAX_ENTRIES JMPPED entries' part pages */
 
 typedef struct
 {
@@ -877,6 +878,8 @@ void DestroyCivPedestrians(void)
 // [D] [T]
 void DestroyPedestrian(LPPEDESTRIAN pPed)
 {
+	jer_npc_destroyed(pPed);	/* JERICHO: drop module-owned entry keyed on this pointer */
+
 	if (pPed->flags & 8)
 		numCopPeds--; // or road block pedestrians
 
@@ -951,6 +954,7 @@ LPPEDESTRIAN CreatePedestrian(void)
 		pNewPed->pPrev = NULL;
 		pNewPed->pNext = pUsedPeds;
 		pNewPed->pedEntry = 0;
+		pNewPed->padId = -1;	/* JERICHO: a recycled slot kept its old padId, so civilians read as a player's ped; player peds set it right after */
 
 		num_pedestrians++;
 		pUsedPeds = pNewPed;
