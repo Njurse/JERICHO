@@ -6,13 +6,15 @@ below it hold the details. Engine/module internals are documented in
 [HOOKS.md](src_rebuild/Game/C/JERICHO/docs/HOOKS.md); the inherited REDRIVER2 history
 is in [changelog.txt](changelog.txt).
 
-## v0.14.4
+## v0.14.5
 
-**JERICHO 0.14.4: Merry Christmas!**
+**JERICHO 0.14.5: Merry Christmas!**
+We tried to ship 0.14.4, but four is famously unlucky, and some ancient spirit smote it on the way out the door. So it got bumped, and here's 0.14.5 instead.
+
 Snow has arrived. From Dec 16 to Jan 4 the official servers are snowing: the city is under a white blanket and your tyres kick up powder as you drive. Merry Christmas and happy holidays from all of us, and thanks for playing.
 
 - **Snowy weather:** there's a new Snow weather option with seasonal snow cover. It's off in single player and in other lobbies unless you turn it on in the Christmas Event settings.
-- **Update required for online play:** older versions can't join servers anymore and get "Game outdated: Update to 0.14.4" instead.
+- **Update required for online play:** older versions can't join servers anymore and get "Game outdated: Update to 0.14.5" instead.
 - **Launch from anywhere:** the game finds its files even when the exe isn't started from its own folder.
 - **Setup:** setup now warns before you install from inside a zip or temp folder, Program Files, OneDrive, long or non-ASCII paths, read-only folders, or a nearly full disk. It also installs its Python requirements, which fixes "missing module" errors. It reads UTF-16 cue sheets and FILE names with spaces, and detects your Driver 2 release even without SYSTEM.CNF.
 - **Stability:** stale-pointer and VRAM palette fixes, and imported car sound banks are reclaimed when sound memory runs short.
