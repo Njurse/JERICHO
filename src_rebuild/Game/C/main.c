@@ -5,7 +5,8 @@
 #include "jer_hud.h"	// JERICHO-HOOK: on-screen HUD messages
 #include "jer_arrow.h"	// JERICHO-HOOK: module target arrows (stock Draw3DTarget)
 #include "jer_console.h"
-#include "jer_config.h"	// [CHRISTMAS] scenery snow flag	// JERICHO-HOOK: unified status console stream
+#include "jer_config.h"	// [CHRISTMAS] scenery snow flag
+#include "jer_session.h"	// [CHRISTMAS] multiplayer session query (JER_SESSQ_STATE)	// JERICHO-HOOK: unified status console stream
 #include "jer_texture.h"	// JERICHO-HOOK: custom texture injection (reload/free)
 #include "jer_car_palette.h"	// JERICHO-HOOK: per-instance car colour (inert table)
 #include "jer_joinmods.h"	// JERICHO-HOOK: a refused join's addon offer (-joinmods relaunch)
@@ -55,6 +56,29 @@ extern int gDebugSeed;
 #include "replays.h"
 #include "event.h"
 #include "mission.h"
+
+// [CHRISTMAS] snow cover: the christmasevent.ini "scenery" flag (default 0), or,
+// only inside a multiplayer session, the level's snow weather (gSnowWeather,
+// mission.c). A dedi that sends snow weather (official servers: seasonal snow,
+// Dec 16 - Jan 4) turns the cover on for joiners without touching their ini;
+// single player keeps the ini setting. Nothing is written to the ini.
+static int JerSnowSceneryWanted(void)
+{
+	JER_SESSQ_STATE_ARGS sess;
+
+	if (jer_config_get_bool("christmasevent", "scenery", 0))
+		return 1;
+
+	if (gSnowWeather)
+	{
+		memset(&sess, 0, sizeof(sess));
+		jer_fire(JER_SESSQ_STATE, &sess);
+		return sess.active != 0;
+	}
+
+	return 0;
+}
+
 #include "cutscene.h"
 #include "texture.h"
 #include "sky.h"
@@ -646,7 +670,7 @@ void State_GameInit(void* param)
 	{
 		LoadGameLevel();
 		IconsLoaded = 1;
-		gSnowScenery = jer_config_get_bool("christmasevent", "scenery", 0);
+		gSnowScenery = JerSnowSceneryWanted();
 		gSnowIce = jer_config_get_bool("christmasevent", "ice", 0);
 		LoadSky();
 		LoadFont(NULL);
@@ -1632,7 +1656,7 @@ void StepGame(void)
 	if ((CameraCnt & 31) == 0)
 	{
 		int prevSnow = gSnowScenery;
-		gSnowScenery = jer_config_get_bool("christmasevent", "scenery", 0);
+		gSnowScenery = JerSnowSceneryWanted();
 		gSnowIce = jer_config_get_bool("christmasevent", "ice", 0);
 		if (gSnowScenery != prevSnow)
 			LoadSky();
