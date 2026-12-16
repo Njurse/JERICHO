@@ -8,6 +8,19 @@ is in [changelog.txt](changelog.txt).
 
 ## v0.14.4
 
+**JERICHO 0.14.4: Merry Christmas!**
+Snow has arrived. From Dec 16 to Jan 4 the official servers are snowing: the city is under a white blanket and your tyres kick up powder as you drive. Merry Christmas and happy holidays from all of us, and thanks for playing.
+
+- **Snowy weather:** there's a new Snow weather option with seasonal snow cover. It's off in single player and in other lobbies unless you turn it on in the Christmas Event settings.
+- **Update required for online play:** older versions can't join servers anymore and get "Game outdated: Update to 0.14.4" instead.
+- **Launch from anywhere:** the game finds its files even when the exe isn't started from its own folder.
+- **Setup:** setup now warns before you install from inside a zip or temp folder, Program Files, OneDrive, long or non-ASCII paths, read-only folders, or a nearly full disk. It also installs its Python requirements, which fixes "missing module" errors. It reads UTF-16 cue sheets and FILE names with spaces, and detects your Driver 2 release even without SYSTEM.CNF.
+- **Stability:** stale-pointer and VRAM palette fixes, and imported car sound banks are reclaimed when sound memory runs short.
+- **Joining servers:** when a server recommends mods, you're now asked whether to fetch them.
+- **Bake:** a bake started from the game now offers Retry or Skip when it fails, and clearly says when the Driver 1 path isn't set.
+- **FULL TWIST 0.4.6** (store mod): the menu is regrouped, and air flips and twists settle faster.
+- **For mod developers:** DLL addons open only once they're enabled, and a mismatched manifest is refused before its code runs. `build.py` is split into a `jbuild/` package, so SDK users need to copy `jbuild/` too. The host API gains `vram_*` calls for the extended VRAM pool.
+
 0.14.4 is a stability update for setup and the bake: the Windows package now ships SETUP_JERICHO and BAKE_D1_CARS as programs that need no Python, and a run of fixes ends the "run setup again" and "bake again" loops.
 
 ### Setup and bake
