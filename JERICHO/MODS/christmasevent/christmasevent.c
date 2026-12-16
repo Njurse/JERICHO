@@ -39,7 +39,7 @@ static struct
 	int enabled, scenery, ice, grip, count, have, seeded, tick;
 	int tintR, tintG, tintB;	/* snow-cover tint, palette steps (0,0,0 = neutral white) */
 	int spray, spraySpeed;		/* tyre snow spray on/off, speed threshold */
-	int sceneNow, cfgTick;		/* scenery flag as core sees it; handler call counter for ini refresh */
+	int snowAge, cfgTick;		/* frames since core last asked for the snow tint (core snow cover on = small); handler counter for ini refresh */
 	int cx, cy, cz;
 	int obsTop, nObs;
 	int dn;	/* +1 / -1: sign of "down" in the y we draw in (ini: flip = 1 reverses) */
@@ -123,82 +123,9 @@ static void loadTintSpray(void)
 	S.tintB = clampInt(cfgInt("tint_b", -1), -8, 8);
 	S.spray = cfgBool("spray", 1);
 	S.spraySpeed = clampInt(cfgInt("spray_speed", 20), 0, 200);
-	S.sceneNow = cfgBool("scenery", 1);
 }
 
-/* Pause menu -> Modules -> Christmas Event -> Snow: On/Off */
-static void snowLabel(void* ud, char* out, int max)
-{
-	(void)ud;
-	strncpy(out, S.enabled ? "Snow: ON" : "Snow: OFF", (size_t)max - 1);
-	out[max - 1] = 0;
-}
-
-static int snowToggle(void* ud, int dir)
-{
-	(void)ud; (void)dir;
-	S.enabled = !S.enabled;
-	S.seeded = 0;
-	H->config->set_bool(CE_ID, "snow", S.enabled);
-	return JER_PAUSE_QUIT_NONE;
-}
-
-/* "Scenery snow" - the core reads this flag (draw.c/main.c, ~1/s) */
-static void sceneLabel(void* ud, char* out, int max)
-{
-	(void)ud;
-	strncpy(out, cfgBool("scenery", 1) ? "Scenery snow: ON" : "Scenery snow: OFF", (size_t)max - 1);
-	out[max - 1] = 0;
-}
-
-static int sceneToggle(void* ud, int dir)
-{
-	(void)ud; (void)dir;
-	S.scenery = !cfgBool("scenery", 1);
-	H->config->set_bool(CE_ID, "scenery", S.scenery);
-	return JER_PAUSE_QUIT_NONE;
-}
-
-/* "Icy roads" - scales front/rear tyre grip via JER_EVENT_CAR_FRICTION */
-static void iceLabel(void* ud, char* out, int max)
-{
-	(void)ud;
-	strncpy(out, S.ice ? "Icy roads: ON" : "Icy roads: OFF", (size_t)max - 1);
-	out[max - 1] = 0;
-}
-
-static int iceToggle(void* ud, int dir)
-{
-	(void)ud; (void)dir;
-	S.ice = !S.ice;
-	H->config->set_bool(CE_ID, "ice", S.ice);
-	return JER_PAUSE_QUIT_NONE;
-}
-
-/* "Tyre spray" - snow kicked up by the tyres (JER_EVENT_TYRE_FX) */
-static void sprayLabel(void* ud, char* out, int max)
-{
-	(void)ud;
-	strncpy(out, S.spray ? "Tyre spray: ON" : "Tyre spray: OFF", (size_t)max - 1);
-	out[max - 1] = 0;
-}
-
-static int sprayToggle(void* ud, int dir)
-{
-	(void)ud; (void)dir;
-	S.spray = !S.spray;
-	H->config->set_bool(CE_ID, "spray", S.spray);
-	return JER_PAUSE_QUIT_NONE;
-}
-
-static const JER_PAUSE_MENU_ITEM ceItems[] = {
-	{ NULL, snowLabel, snowToggle, NULL, NULL, 0 },
-	{ NULL, sceneLabel, sceneToggle, NULL, NULL, 0 },
-	{ NULL, iceLabel, iceToggle, NULL, NULL, 0 },
-	{ NULL, sprayLabel, sprayToggle, NULL, NULL, 0 },
-};
-static const JER_PAUSE_MENU ceMenu = { "Christmas Event", ceItems, 4 };
-
+#define CE_CORE_SNOW_FRAMES	4	/* core snow cover counts as on for this many frames after its last tint query */
 #define CE_SMOKE_WHITE	2	/* engine SMOKE_WHITE (see JER_ARGS_TYRE_FX) */
 
 /* JER_EVENT_GET_SNOW_TINT: core asks once a frame while scenery snow is on.
@@ -211,6 +138,7 @@ static int onSnowTint(void* ud, void* args)
 	int base;
 
 	(void)ud;
+	S.snowAge = 0;		/* core only asks while its snow cover is on: that is the trigger */
 	if ((S.cfgTick++ & 31) == 0)
 		loadTintSpray();
 
@@ -236,7 +164,7 @@ static int onTyreFx(void* ud, void* args)
 	if ((S.cfgTick++ & 31) == 0)
 		loadTintSpray();
 
-	if (!S.spray || !S.sceneNow)
+	if (!S.spray || S.snowAge >= CE_CORE_SNOW_FRAMES)
 		return JER_RESULT_CONTINUE;
 
 	if (a->skidding)
@@ -284,11 +212,8 @@ static int onCarFriction(void* ud, void* args)
 static int onGameStart(void* ud, void* args)
 {
 	(void)ud; (void)args;
-	S.enabled = cfgBool("snow", 1);
-	S.scenery = cfgBool("scenery", 1);
-	H->config->set_bool(CE_ID, "scenery", S.scenery);
-	S.ice = cfgBool("ice", 1);
-	H->config->set_bool(CE_ID, "ice", S.ice);
+	S.enabled = cfgBool("snow", 0);	/* explicit override only: snow weather is the normal trigger */
+	S.ice = cfgBool("ice", 0);
 	S.grip = cfgInt("grip", 36);
 	if (S.grip < 10) S.grip = 10;
 	if (S.grip > 100) S.grip = 100;
@@ -307,7 +232,9 @@ static int onFrame(void* ud, void* args)
 	int i;
 
 	(void)ud; (void)args;
-	if (!S.enabled || !S.have)
+	if (S.snowAge < 1000)
+		S.snowAge++;
+	if (!(S.enabled || S.snowAge < CE_CORE_SNOW_FRAMES) || !S.have)
 		return JER_RESULT_CONTINUE;
 
 	if (!S.seeded)
@@ -355,7 +282,7 @@ static int onDrawWorld(void* ud, void* args)
 	int i;
 
 	(void)ud; (void)args;
-	if (!S.enabled || !S.have || H->debug == NULL || H->debug->line_depth == NULL)
+	if (!(S.enabled || S.snowAge < CE_CORE_SNOW_FRAMES) || !S.have || H->debug == NULL || H->debug->line_depth == NULL)
 		return JER_RESULT_CONTINUE;
 
 	for (i = 0; i < S.count; i++)
@@ -391,11 +318,9 @@ JER_MODULE_ENTRY(jer_module_christmasevent_entry)(JERICHO_CONTEXT* ctx)
 	}
 	S.ctx = ctx;
 	S.seed = 0xC0FFEE;
-	S.enabled = 1;
-	S.scenery = cfgBool("scenery", 1);
-	H->config->set_bool(CE_ID, "scenery", S.scenery);
-	S.ice = cfgBool("ice", 1);
-	H->config->set_bool(CE_ID, "ice", S.ice);
+	S.enabled = cfgBool("snow", 0);
+	S.snowAge = 1000;	/* inert until core asks for the snow tint */
+	S.ice = cfgBool("ice", 0);
 	S.grip = cfgInt("grip", 36);
 	if (S.grip < 10) S.grip = 10;
 	if (S.grip > 100) S.grip = 100;
@@ -408,7 +333,6 @@ JER_MODULE_ENTRY(jer_module_christmasevent_entry)(JERICHO_CONTEXT* ctx)
 		"Holiday testbed: snow weather (falling snow) and more to come.", "",
 		JERICHO_SDK_VERSION);
 
-	H->ui->pause_menu_register(&ceMenu);
 	ctx->jer_register_hook(ctx, JER_EVENT_GAME_START, onGameStart, &S, 0);
 	ctx->jer_register_hook(ctx, JER_EVENT_CAMERA, onCamera, &S, 2000);
 	ctx->jer_register_hook(ctx, JER_EVENT_FRAME, onFrame, &S, 0);

@@ -1616,7 +1616,7 @@ int jer_module_list(JER_MODULE_INFO* out, int max)
 		{
 			JER_MODULE* m = jerFindModule(modlist.items[i].id);
 
-			if (m == NULL)
+			if (m == NULL || m->hidden)
 				continue;
 
 			out[n].id = m->id;
@@ -1641,7 +1641,7 @@ int jer_module_list(JER_MODULE_INFO* out, int max)
 			}
 		}
 
-		if (!listed)
+		if (!listed && !gModules[i].hidden)
 		{
 			out[n].id = gModules[i].id;
 			out[n].name = gModules[i].name != NULL ? gModules[i].name : gModules[i].id;
