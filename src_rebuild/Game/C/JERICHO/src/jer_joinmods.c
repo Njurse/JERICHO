@@ -59,6 +59,7 @@ static struct
 	int  needCount;
 	JER_JOIN_MOD extra[JER_JOIN_MAX];
 	int  extraCount;
+	int  retried;		/* RECOMMEND: re-planned once without the mods no repo offers */
 	int  plainRestart;		/* the saved set already fits: only this boot's flags were wrong */
 
 	int  repo;		/* REFRESH: the repo being fetched */
@@ -138,6 +139,7 @@ int jer_joinmods_offer(const char* address, const JER_JOIN_MOD* server, int serv
 	gJm.needCount = 0;
 	gJm.extraCount = 0;
 	gJm.plainRestart = 0;
+	gJm.retried = 0;
 	gJm.flags = flags;
 	gJm.savedRepo = jer_modstore_repo_selected();
 	gJm.repo = 0;
@@ -151,7 +153,8 @@ int jer_joinmods_offer(const char* address, const JER_JOIN_MOD* server, int serv
 	jer_log("[joinmods] %s refused this machine for its mods; it runs %d%s%s - checking %d repo(s)\n",
 		gJm.address, serverCount, (flags & JER_JOIN_EXACT) ? ", versions must match" : "",
 		(flags & JER_JOIN_EXACT_SET) ? ", and no others" : "", jer_modstore_repo_count());
-	jer_notify("This server runs other mods. Checking your mod repos...", 1, 4);
+	if (!(flags & JER_JOIN_RECOMMEND))
+		jer_notify("This server runs other mods. Checking your mod repos...", 1, 4);
 	return 1;
 }
 
@@ -328,6 +331,78 @@ static void JmPlan(void)
 			s->action == JER_JOINPLAN_DOWNLOAD ? "download" : "BLOCKED",
 			s->id, s->version, s->action == JER_JOINPLAN_BLOCK ? ": " : "",
 			s->action == JER_JOINPLAN_BLOCK ? s->why : "");
+	}
+
+	/* A recommendation is not a requirement: a mod no repo offers is dropped from
+	 * the list and the rest planned again; nothing to do is not an error. */
+	if ((gJm.flags & JER_JOIN_RECOMMEND) && gJm.plan.blocks > 0 && !gJm.retried)
+	{
+		int w = 0, k;
+
+		gJm.retried = 1;
+
+		for (i = 0; i < gJm.serverCount; i++)
+		{
+			int blocked = 0;
+
+			for (k = 0; k < gJm.plan.count && !blocked; k++)
+				blocked = gJm.plan.steps[k].action == JER_JOINPLAN_BLOCK &&
+					strncmp(gJm.plan.steps[k].id, gJm.server[i].id, JER_JOIN_ID_MAX) == 0;
+
+			if (!blocked)
+				gJm.server[w++] = gJm.server[i];
+		}
+
+		jer_log("[joinmods] recommended: %d mod(s) no repo offers, left out\n", gJm.serverCount - w);
+		gJm.serverCount = w;
+
+		if (w > 0)
+		{
+			JmPlan();
+			return;
+		}
+
+		JmEnd();
+		return;
+	}
+
+	if ((gJm.flags & JER_JOIN_RECOMMEND) &&
+		(gJm.plan.blocks > 0 || gJm.plan.downloads + gJm.plan.enables == 0))
+	{
+		jer_log("[joinmods] recommended: nothing to download or turn on\n");
+		JmEnd();
+		return;
+	}
+
+	if ((gJm.flags & JER_JOIN_RECOMMEND) && gJm.plan.downloads + gJm.plan.enables > 0)
+	{
+		int k;
+
+		snprintf(gJm.question, sizeof(gJm.question),
+			"This server recommends these mods (not required):");
+
+		for (k = 0; k < gJm.plan.count; k++)
+		{
+			const JER_JOINPLAN_STEP* s = &gJm.plan.steps[k];
+			size_t used = strlen(gJm.question);
+
+			if (s->action != JER_JOINPLAN_DOWNLOAD && s->action != JER_JOINPLAN_ENABLE)
+				continue;
+
+			snprintf(gJm.question + used, sizeof(gJm.question) - used, "\n- %s%s",
+				s->name[0] ? s->name : s->id, s->action == JER_JOINPLAN_ENABLE ? " (installed, off)" : "");
+		}
+
+		{
+			size_t used = strlen(gJm.question);
+
+			snprintf(gJm.question + used, sizeof(gJm.question) - used,
+				"\nDownload and turn them on? JERICHO restarts, then joins.");
+		}
+
+		gJm.plan.disables = 0;
+		gJm.state = JM_ASK;
+		return;
 	}
 
 	if (gJm.plan.blocks > 0)
@@ -571,7 +646,9 @@ void jer_joinmods_tick(void)
 			return;		/* never over another question or a presentation screen */
 
 		/* a plain restart changes nothing that could be kept: two answers */
-		if (jer_prompt_begin3(gJm.question,
+		if ((gJm.flags & JER_JOIN_RECOMMEND) ?
+			jer_prompt_begin_ex(gJm.question, "Yes", "No", JmKeep, JmNo) :
+			jer_prompt_begin3(gJm.question,
 			gJm.plan.downloads > 0 ? "Download & Join" : "Restart & Join", "No",
 			gJm.plainRestart ? "" : "Keep Them On", JmYes, JmNo, JmKeep))
 			gJm.asked = 1;

@@ -55,6 +55,9 @@ typedef struct JER_JOIN_MOD
 /* jer_joinmods_offer flags */
 #define JER_JOIN_EXACT		0x1	/* the server matches versions too (MP_MODCHECK_EXACT) */
 #define JER_JOIN_EXACT_SET	0x2	/* the server refuses our OTHER mods too: its set is the set */
+#define JER_JOIN_RECOMMEND	0x4	/* `server` is a RECOMMENDED (not required) list: ask "download them?" with a bulleted list;
+					 * nothing to fetch/enable, or nothing offered by a repo, ends silently. jer_joinmods_busy() goes
+					 * 0 again on No so the caller carries on joining; Yes downloads, keeps them on and relaunches. */
 
 /* A server at `address` (host[:port], the -join form) refused this machine for
  * its mods and said which it runs: `server`, each with its version (binding only
