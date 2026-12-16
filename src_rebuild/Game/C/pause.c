@@ -1069,7 +1069,6 @@ static int JerPauseTabStripWidth(void)
 static char gJerTabbedText[40];
 static char gJerUpdateText[40];
 static char gJerHudText[40];
-static char gJerAutoReloadText[48];
 
 static void JerPauseSettingsRefresh(void)
 {
@@ -1077,8 +1076,6 @@ static void JerPauseSettingsRefresh(void)
 	snprintf(gJerUpdateText, sizeof(gJerUpdateText), "Update checks: %s",
 		jer_config_get_bool("jericho", "update_check", 1) ? "On" : "Off");
 	snprintf(gJerHudText, sizeof(gJerHudText), "HUD overlay: %s", gDoOverlays ? "On" : "Off");
-	snprintf(gJerAutoReloadText, sizeof(gJerAutoReloadText), "Reload vehicles on level start: %s",
-		jer_config_get_bool("jericho", "auto_reload_cars", 1) ? "On" : "Off");
 }
 
 /* same switch as the update screen's "Disable update checks" (jer_update.c) */
@@ -1100,13 +1097,6 @@ static void JerPauseToggleHud(int direction)
 	JerPauseSettingsRefresh();
 }
 
-static void JerPauseToggleAutoReload(int direction)
-{
-	(void)direction;
-	jer_config_set_bool("jericho", "auto_reload_cars", !jer_config_get_bool("jericho", "auto_reload_cars", 1));
-	JerPauseSettingsRefresh();
-}
-
 static void JerPauseToggleTabbed(int direction)
 {
 	(void)direction;
@@ -1119,7 +1109,6 @@ static MENU_ITEM gJerSettingsItems[] =
 	{ gJerTabbedText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleTabbed, MENU_QUIT_NONE, NULL },
 	{ gJerUpdateText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleUpdates, MENU_QUIT_NONE, NULL },
 	{ gJerHudText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleHud, MENU_QUIT_NONE, NULL },
-	{ gJerAutoReloadText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleAutoReload, MENU_QUIT_NONE, NULL },
 	{ "Back", 1u, 2u, NULL, MENU_QUIT_BACKMENU, NULL },
 	{ NULL, PAUSE_TYPE_ENDITEMS, 0u, NULL, MENU_QUIT_NONE, NULL }
 };
