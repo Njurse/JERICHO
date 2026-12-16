@@ -8,6 +8,10 @@
 #include "jer_texture.h"	// JERICHO-HOOK: custom texture injection (reload/free)
 #include "jer_car_palette.h"	// JERICHO-HOOK: per-instance car colour (inert table)
 #include "jer_joinmods.h"	// JERICHO-HOOK: a refused join's addon offer (-joinmods relaunch)
+#include "jer_config.h"	// JERICHO-HOOK: "auto_reload_cars" setting
+
+extern int chkImportReloadAll(void);	// carhacks: Reload all cars (pause.c uses it too)
+static int gJerAutoReloadFrames = 0;	// JERICHO-HOOK: frames until the level-start vehicle reload
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -857,6 +861,10 @@ void State_GameInit(void* param)
 
 		jerStart.seed = gDebugSeed;
 		jer_fire(JER_EVENT_GAME_START, &jerStart);
+
+		// JERICHO-HOOK: pause > JERICHO Settings > "Reload vehicles on level start" (default on):
+		// carhacks' Reload all cars, a few frames in, once the level's cars exist.
+		gJerAutoReloadFrames = jer_config_get_bool("jericho", "auto_reload_cars", 1) ? 3 : 0;
 	}
 
 	for (i = 0; i < 5; i++)
@@ -929,6 +937,9 @@ void StepSim(void)
 	// agent in wait-for-input lockstep); the pads they write are what the
 	// CONTROL_TYPE_PLAYER branch passes to ProcessCarPad below.
 	jer_fire(JER_EVENT_PRE_SIM, NULL);
+
+	if (gJerAutoReloadFrames > 0 && --gJerAutoReloadFrames == 0 && jer_module_running("carhacks"))
+		chkImportReloadAll();
 
 	// JERICHO-HOOK: announce the local player slots (pad ids) so a network
 	// module can map them to peers (see JER_ARGS_NET_PLAYERS).
