@@ -19,6 +19,7 @@
 #include "jericho.h"	// JERICHO-HOOK: mod runtime (inert without modules)
 #include "jer_events.h"	// JERICHO-HOOK: event argument structs
 #include "jer_hud.h"		// JERICHO: jer_hud_player_health
+extern void JerAutoReloadCarsOnLevelStart(void);
 #include "jer_config.h"	// JERICHO: "hud" setting (pause -> JERICHO Settings)
 
 #define JER_HUD_HEALTH_DEFAULT_MAX	100
@@ -96,6 +97,7 @@ void InitOverlays(void)
 {
 	// JERICHO: the HUD switch (pause -> JERICHO Settings -> HUD) survives a level load
 	gDoOverlays = jer_config_get_bool("jericho", "hud", 1);
+	JerAutoReloadCarsOnLevelStart();	// JERICHO: "Auto reload cars" setting
 
 	// [A] init defaults
 	gOverlayXPos = 16;

@@ -378,7 +378,7 @@ MENU_ITEM MainPauseItems[] =
 #if (defined(_DEBUG) || defined(DEBUG_OPTIONS)) && !defined(JERICHO_RELEASE_MODS)
 	{ "Debug Options", PAUSE_TYPE_SUBMENU, 2u, NULL, MENU_QUIT_NONE, &DebugOptionsHeader },
 #endif
-	{ "Reload car assets", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
+	{ "Reload Cars", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
 	{ G_LTXT_ID(GTXT_Exit), PAUSE_TYPE_SUBMENU, 2u, NULL, MENU_QUIT_NONE, &YesNoQuitHeader },
 	{ NULL, PAUSE_TYPE_ENDITEMS, 0u, NULL, MENU_QUIT_NONE, NULL }
 };
@@ -390,7 +390,7 @@ MENU_ITEM MultiplayerPauseItems[] =
 	{ G_LTXT_ID(GTXT_SfxVolume), PAUSE_TYPE_SFXVOLUME | PAUSE_TYPE_DIRFUNC, 2u, (pauseFunc)&SfxVolume, MENU_QUIT_NONE, NULL },
 	{ G_LTXT_ID(GTXT_MusicVolume), PAUSE_TYPE_MUSICVOLUME | PAUSE_TYPE_DIRFUNC, 2u, (pauseFunc)&MusicVolume, MENU_QUIT_NONE, NULL },
 	{ G_LTXT_ID(GTXT_QuickReplay),1u,2u,NULL,MENU_QUIT_QUICKREPLAY,NULL},
-	{ "Reload car assets", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
+	{ "Reload Cars", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
 	{ G_LTXT_ID(GTXT_Exit), PAUSE_TYPE_SUBMENU, 2u, NULL, MENU_QUIT_NONE, &YesNoQuitHeader },
 	{ NULL, PAUSE_TYPE_ENDITEMS, 0u, NULL, MENU_QUIT_NONE, NULL }
 };
@@ -405,7 +405,7 @@ MENU_ITEM CutscenePauseItems[] =
 #if (defined(_DEBUG) || defined(DEBUG_OPTIONS)) && !defined(JERICHO_RELEASE_MODS)
 	{ "Debug Options", PAUSE_TYPE_SUBMENU, 2u, NULL, MENU_QUIT_NONE, &DebugOptionsHeader },
 #endif
-	{ "Reload car assets", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
+	{ "Reload Cars", PAUSE_TYPE_FUNC, 2u, (pauseFunc)&ReloadCarAssets, MENU_QUIT_NONE, NULL },
 	{ G_LTXT_ID(GTXT_Exit), PAUSE_TYPE_SUBMENU, 2u, NULL, MENU_QUIT_NONE, &YesNoQuitHeader },
 	{ NULL, PAUSE_TYPE_ENDITEMS, 0u, NULL, MENU_QUIT_NONE, NULL }
 };
@@ -931,7 +931,7 @@ static void JerPauseApplyRestartOverride(void)
  * once and kept: the navigation remembers item POINTERS (ActiveItem[]), so a menu must
  * come back as the same array when the player backs into it. Offline, nothing changes.
  *
- * The same filtered copy drops a row whose module is not running: "Reload car assets"
+ * The same filtered copy drops a row whose module is not running: "Reload Cars"
  * without carhacks (JerPauseCarhacksActive). A menu with nothing to drop is shown as
  * it is, so with every mod off the stock pause menus are the original game's. */
 #define JER_PAUSE_FILTER_MAX	12
@@ -1069,6 +1069,7 @@ static int JerPauseTabStripWidth(void)
 static char gJerTabbedText[40];
 static char gJerUpdateText[40];
 static char gJerHudText[40];
+static char gJerAutoReloadText[40];
 
 static void JerPauseSettingsRefresh(void)
 {
@@ -1076,6 +1077,8 @@ static void JerPauseSettingsRefresh(void)
 	snprintf(gJerUpdateText, sizeof(gJerUpdateText), "Update checks: %s",
 		jer_config_get_bool("jericho", "update_check", 1) ? "On" : "Off");
 	snprintf(gJerHudText, sizeof(gJerHudText), "HUD overlay: %s", gDoOverlays ? "On" : "Off");
+	snprintf(gJerAutoReloadText, sizeof(gJerAutoReloadText), "Auto reload cars: %s",
+		jer_config_get_bool("jericho", "auto_reload_cars", 1) ? "On" : "Off");
 }
 
 /* same switch as the update screen's "Disable update checks" (jer_update.c) */
@@ -1097,6 +1100,21 @@ static void JerPauseToggleHud(int direction)
 	JerPauseSettingsRefresh();
 }
 
+static void JerPauseToggleAutoReload(int direction)
+{
+	(void)direction;
+	jer_config_set_bool("jericho", "auto_reload_cars", !jer_config_get_bool("jericho", "auto_reload_cars", 1));
+	JerPauseSettingsRefresh();
+}
+
+/* Level start (InitOverlays): rebuild imported car assets so a fresh level never shows stale
+ * car textures. Default on; only with carhacks running. */
+void JerAutoReloadCarsOnLevelStart(void)
+{
+	if (jer_config_get_bool("jericho", "auto_reload_cars", 1) && JerPauseCarhacksActive())
+		chkImportReloadAll();
+}
+
 static void JerPauseToggleTabbed(int direction)
 {
 	(void)direction;
@@ -1109,6 +1127,7 @@ static MENU_ITEM gJerSettingsItems[] =
 	{ gJerTabbedText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleTabbed, MENU_QUIT_NONE, NULL },
 	{ gJerUpdateText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleUpdates, MENU_QUIT_NONE, NULL },
 	{ gJerHudText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleHud, MENU_QUIT_NONE, NULL },
+	{ gJerAutoReloadText, PAUSE_TYPE_FUNC, 2u, (pauseFunc)&JerPauseToggleAutoReload, MENU_QUIT_NONE, NULL },
 	{ "Back", 1u, 2u, NULL, MENU_QUIT_BACKMENU, NULL },
 	{ NULL, PAUSE_TYPE_ENDITEMS, 0u, NULL, MENU_QUIT_NONE, NULL }
 };
