@@ -27,6 +27,15 @@
 #include <SDL_scancode.h>
 #include <SDL_gamecontroller.h>
 #include <SDL_messagebox.h>
+#include <SDL_filesystem.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#define getcwd _getcwd
+#define chdir _chdir
+#else
+#include <unistd.h>
+#endif
 
 #include "PsyX/PsyX_globals.h"
 
@@ -512,9 +521,50 @@ void SwitchMappings(int menu)
 
 extern "C" int gJerUpdateForce;	// jer_update.c: -forceupdatecheck (dev builds only)
 
+/* JERICHO: find the install relative to the exe, not the launch folder.
+ * Data, config.ini and JERICHO/ are opened relative to the CWD, so starting the
+ * exe from another folder (a shortcut with a different "Start in", a shell)
+ * lost them. If the CWD has no JERICHO folder but the exe's own folder does,
+ * switch to the exe's folder. A launcher that sets the CWD to a folder that
+ * has JERICHO (dediserver, setup, bake) keeps its CWD. */
+static const char* gJerPathNote = NULL;
+static char gJerPathUsed[1024];
+
+static int JerHasInstallMarker(const char* dir)
+{
+	char path[1200];
+	struct stat st;
+
+	snprintf(path, sizeof(path), "%s%sJERICHO", dir, dir[0] ? "/" : "");
+	return stat(path, &st) == 0 && (st.st_mode & S_IFDIR) != 0;
+}
+
+static void JerUseExeDirIfNeeded(void)
+{
+	char* base;
+
+	if (JerHasInstallMarker(""))
+	{
+		gJerPathNote = "cwd";
+	}
+	else if ((base = SDL_GetBasePath()) != NULL)
+	{
+		if (JerHasInstallMarker(base) && chdir(base) == 0)
+			gJerPathNote = "exe dir";
+		else
+			gJerPathNote = "cwd (no JERICHO folder beside the exe either)";
+		SDL_free(base);
+	}
+
+	if (getcwd(gJerPathUsed, sizeof(gJerPathUsed)) == NULL)
+		strcpy(gJerPathUsed, "?");
+}
+
 int main(int argc, char** argv)
 {
 	ini_t* config;
+
+	JerUseExeDirIfNeeded();	// JERICHO: before any file IO (config.ini below)
 
 #if USE_CRT_MALLOC
 	_overlay_buffer = (char*)malloc(0x50000);			// 0x1C0000
@@ -724,6 +774,8 @@ int main(int argc, char** argv)
 	char version_info[32];
 	GetTimeStamp(version_info);
 	PsyX_Log_Info("%s %s (%s)\n", GAME_VERSION, version_info, BUILD_CONFIGURATION_STRING);
+	if (gJerPathNote)
+		PsyX_Log_Info("[JERICHO] paths: using %s %s\n", gJerPathNote, gJerPathUsed);
 
 	/* JERICHO: say WHICH step gate this binary was built with.
 	 *
