@@ -820,6 +820,8 @@ static const char* jerEventName(int event)
 	case JER_EVENT_CAR_DAMAGE_FX:	return "CAR_DAMAGE_FX";
 	case JER_EVENT_GET_UPSIDE_DOWN_FRAMES:	return "GET_UPSIDE_DOWN_FRAMES";
 	case JER_EVENT_GET_DEATH_HELD:	return "GET_DEATH_HELD";
+	case JER_EVENT_GET_SNOW_TINT:	return "GET_SNOW_TINT";
+	case JER_EVENT_TYRE_FX:	return "TYRE_FX";
 	default:
 		if (event >= JER_EVENT_MODULE_CUSTOM)
 		{
@@ -1614,7 +1616,7 @@ int jer_module_list(JER_MODULE_INFO* out, int max)
 		{
 			JER_MODULE* m = jerFindModule(modlist.items[i].id);
 
-			if (m == NULL)
+			if (m == NULL || m->hidden)
 				continue;
 
 			out[n].id = m->id;
@@ -1639,7 +1641,7 @@ int jer_module_list(JER_MODULE_INFO* out, int max)
 			}
 		}
 
-		if (!listed)
+		if (!listed && !gModules[i].hidden)
 		{
 			out[n].id = gModules[i].id;
 			out[n].name = gModules[i].name != NULL ? gModules[i].name : gModules[i].id;

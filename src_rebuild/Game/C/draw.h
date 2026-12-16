@@ -94,6 +94,9 @@ extern int PolySizes[56];
 extern int setupYet;
 
 extern int combointensity;
+extern int gSnowScenery;	// [CHRISTMAS] static snow-cover pass on (from christmasevent.ini)
+extern int gSnowIce;		// [CHRISTMAS] icy road traction on (from christmasevent.ini)
+extern int SnowFaceIsFlat(const SVECTOR* v0, const SVECTOR* v1, const SVECTOR* v2);
 
 extern int gForceLowDetailCars;
 extern int num_cars_drawn;

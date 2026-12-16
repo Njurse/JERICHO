@@ -119,6 +119,7 @@ static void jerParseModToml(const char* path, JER_MODULE* m)
 	 * meant a module could be silently ON simply by not mentioning the key —
 	 * that is how collisiondevil/cainescrossfire/d2pl ran unannounced. Opt in only. */
 	m->defaultEnabled = 0;
+	m->hidden = 0;
 
 	f = fopen(path, "rb");
 
@@ -187,6 +188,13 @@ static void jerParseModToml(const char* path, JER_MODULE* m)
 				m->defaultEnabled = 1;
 			else
 				m->defaultEnabled = 0;
+		}
+		else if (strcmp(key, "hidden") == 0)
+		{
+			char norm[16];
+
+			jerTomlValue(val, norm, sizeof(norm));
+			m->hidden = (strcmp(norm, "true") == 0 || strcmp(norm, "1") == 0);
 		}
 		else if (strcmp(key, "interface") == 0)
 		{

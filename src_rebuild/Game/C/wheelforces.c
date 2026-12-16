@@ -17,6 +17,7 @@
 #include "jer_events.h"	// JERICHO-HOOK: event argument structs
 #include "handling_probe.h"	// JERICHO: "my car is way too fast" measurement (env-gated, inert)
 #include "models.h"	// JERICHO: JerCarSlotDrive (bank drive-wheel override)
+#include "draw.h"	// [CHRISTMAS] gSnowIce
 
 #define GRAVITY_FORCE		(-7456)			// D1 has -10922
 
@@ -403,6 +404,8 @@ void AddWheelForcesDriver1(CAR_DATA* cp, CAR_LOCALS* cl)
 		}
 
 		friction_coef = (forcefac * (32400 - wetness) >> 15) + 500;
+		if (gSnowIce)
+			friction_coef = (friction_coef * 3) >> 2;
 
 		if (SurfacePtr != NULL)
 			wheel->onGrass = SurfacePtr->surface == SURF_GRASS;

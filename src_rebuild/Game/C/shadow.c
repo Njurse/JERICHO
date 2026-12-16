@@ -1,5 +1,8 @@
 #include "driver2.h"
 #include "shadow.h"
+#include "cars.h"
+#include "jericho.h"	// JERICHO-HOOK: mod runtime (inert without modules)
+#include "jer_events.h"	// JERICHO-HOOK: event argument structs
 #include "texture.h"
 #include "system.h"
 #include "main.h"
@@ -112,8 +115,116 @@ void SetTyreTrackOldPositions(int player_id)
 	tyre_save_positions[player_id][3] = tyre_new_positions[player_id][3];
 }
 
+// JERICHO-HOOK: per-wheel tyre FX (JER_EVENT_TYRE_FX). Pre-fills the args with
+// what the engine does by default, lets a module change them, clamps the result.
+static void TyreFxFire(JER_ARGS_TYRE_FX* fx, int wheel, int player_id, VECTOR* pos, int surface, int skidding)
+{
+	CAR_DATA* cp = NULL;
+
+	if (player[player_id].playerCarId >= 0)
+		cp = &car_data[player[player_id].playerCarId];
+
+	fx->car = cp;
+	fx->playerId = player_id;
+	fx->wheel = wheel;
+	fx->x = pos->vx;
+	fx->y = pos->vy;
+	fx->z = pos->vz;
+	fx->surface = surface;
+	fx->skidding = skidding;
+	fx->speed = cp ? cp->hd.speed : 0;
+	fx->wetness = wetness;
+
+	// stock: a skidding wheel puffs white on dry road, brown + sparks on grass
+	fx->tracks = skidding;
+	fx->spawn = skidding && (surface == 2 || wetness == 0);
+	fx->smokeType = (surface == 2) ? SMOKE_BROWN : SMOKE_WHITE;
+	fx->startW = 50;
+	fx->endW = 500;
+	fx->sparks = (surface == 2);
+
+	jer_fire(JER_EVENT_TYRE_FX, fx);
+
+	if (fx->smokeType < SMOKE_BLACK || fx->smokeType > SMOKE_BROWN)
+		fx->smokeType = SMOKE_WHITE;
+	if (fx->startW < 1) fx->startW = 1;
+	if (fx->startW > 4096) fx->startW = 4096;
+	if (fx->endW < 1) fx->endW = 1;
+	if (fx->endW > 4096) fx->endW = 4096;
+}
+
+// the 1-in-4 smoke puff (stock cadence), as decided by TyreFxFire
+static void TyreFxPuff(const JER_ARGS_TYRE_FX* fx, VECTOR* smokePos)
+{
+	VECTOR SmokeDrift, grass_vector;
+
+	if ((smoke_count[fx->playerId][fx->wheel]++ & 3) != 1)
+		return;
+
+	GetSmokeDrift(&SmokeDrift);
+
+	if (!fx->spawn)
+		return;
+
+	Setup_Smoke(smokePos, fx->startW, fx->endW, fx->smokeType, 0, &SmokeDrift, 0);
+
+	if (fx->sparks)
+	{
+		grass_vector.vx = 0;
+		grass_vector.vy = 50;
+		grass_vector.vz = 0;
+		grass_vector.pad = 0;
+
+		Setup_Sparks(smokePos, &grass_vector, 5, 2);
+	}
+}
+
+static void AddTyreTrackEx(int wheel, int tracksAndSmoke, int player_id, int continuous_track, int smokeDone);
+
 // [D] [T]
 void AddTyreTrack(int wheel, int tracksAndSmoke, int player_id, int continuous_track)
+{
+	AddTyreTrackEx(wheel, tracksAndSmoke, player_id, continuous_track, 0);
+}
+
+// JERICHO-HOOK: a wheel that is on the ground and NOT skidding. Fires the tyre FX
+// event; with no handler it does nothing. Returns 1 if it laid a tyre track.
+int JerTyreRolling(int wheel, int tracksAndSmoke, int player_id, int continuous_track)
+{
+	JER_ARGS_TYRE_FX fx;
+	VECTOR* newtp = &tyre_new_positions[player_id][wheel];
+	sdPlane* sd = sdGetCell(newtp);
+	VECTOR smokePos;
+	int surface = 1;
+
+	if (sd != NULL)
+	{
+		if (sd->surface == SURF_WATER)
+			return 0;
+		if (sd->surface == SURF_GRASS)
+			surface = 2;
+	}
+
+	TyreFxFire(&fx, wheel, player_id, newtp, surface, 0);
+
+	if (fx.spawn)
+	{
+		smokePos.vx = newtp->vx;
+		smokePos.vz = newtp->vz;
+		smokePos.vy = -50 - newtp->vy;
+		TyreFxPuff(&fx, &smokePos);
+	}
+
+	if (fx.tracks && tracksAndSmoke)
+	{
+		AddTyreTrackEx(wheel, 1, player_id, continuous_track, 1);
+		return 1;
+	}
+
+	return 0;
+}
+
+static void AddTyreTrackEx(int wheel, int tracksAndSmoke, int player_id, int continuous_track, int smokeDone)
 {
 	static int Cont[4] = { 0, 0, 0, 0 };
 
@@ -124,7 +235,7 @@ void AddTyreTrack(int wheel, int tracksAndSmoke, int player_id, int continuous_t
 	VECTOR *newtp;
 	VECTOR *oldtp;
 	VECTOR New1, New2, New3, New4;
-	VECTOR SmokeDrift, SmokePosition, grass_vector;
+	VECTOR SmokePosition;
 
 	newtp = &tyre_new_positions[player_id][wheel];
 
@@ -184,24 +295,12 @@ void AddTyreTrack(int wheel, int tracksAndSmoke, int player_id, int continuous_t
 	SmokePosition.vy = -50 - newtp->vy;
 
 	// make smoke
-	if ((smoke_count[player_id][wheel]++ & 3) == 1)
+	if (!smokeDone)
 	{
-		GetSmokeDrift(&SmokeDrift);
+		JER_ARGS_TYRE_FX fx;
 
-		if (trackSurface == 2) 
-		{
-			grass_vector.vx = 0;
-			grass_vector.vy = 50;
-			grass_vector.vz = 0;
-			grass_vector.pad = 0;
-
-			Setup_Smoke(&SmokePosition, 50, 500, SMOKE_BROWN, 0, &SmokeDrift, 0);
-			Setup_Sparks(&SmokePosition, &grass_vector, 5, 2);
-		}
-		else if (wetness == 0) 
-		{
-			Setup_Smoke(&SmokePosition, 50, 500, SMOKE_WHITE, 0, &SmokeDrift, 0);
-		}
+		TyreFxFire(&fx, wheel, player_id, newtp, trackSurface, 1);
+		TyreFxPuff(&fx, &SmokePosition);
 	}
 
 	// lay down tracks to buffer

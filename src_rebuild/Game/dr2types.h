@@ -1379,7 +1379,8 @@ enum WEATHER
 {
 	WEATHER_NONE = 0,
 	WEATHER_RAIN = 1,
-	WEATHER_WET = 2
+	WEATHER_WET = 2,
+	WEATHER_SNOW = 3	// [CHRISTMAS] menu/session value only: the level runs dry (WEATHER_NONE) with the snow cover on
 };
 
 #endif // DR2TYPES_H

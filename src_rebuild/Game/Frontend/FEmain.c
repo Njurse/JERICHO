@@ -6579,6 +6579,7 @@ char* WeatherNames[] = {
 	G_LTXT_ID(GTXT_Clear),
 	G_LTXT_ID(GTXT_Rainy),
 	G_LTXT_ID(GTXT_Wet),
+	(char*)"Snow",	// [CHRISTMAS]
 };
 
 char* TimeOfDayItems[] = {
@@ -6673,9 +6674,9 @@ int TimeOfDaySelectScreen(int bSetup)
 		{
 			wantedWeather += dir;
 			if (wantedWeather < 0)
-				wantedWeather += 3;
-			else if (wantedWeather >= 3)
-				wantedWeather -= 3;
+				wantedWeather += 4;
+			else if (wantedWeather >= 4)
+				wantedWeather -= 4;
 		}
 		else
 			dir = 0;

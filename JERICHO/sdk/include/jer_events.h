@@ -970,4 +970,67 @@ typedef struct JER_ARGS_DEATH_HELD
 	int held;		/* out: 1 = skip the death test this frame */
 } JER_ARGS_DEATH_HELD;
 
+/* JER_EVENT_GET_SNOW_TINT — query fired once a frame from the main loop
+ * (main.c, next to the ambient-light line) while the scenery-snow flag is on.
+ * Everything is in/out and pre-filled with the stock values, so no handler (or
+ * one that leaves it alone) is the unchanged cold-blue snow look.
+ *
+ * clutR/G/B: added to each channel of the snow-cover recolour of the world
+ * palette (texture.c, SnowifyClutPixel), in 5-bit palette steps (0..31 per
+ * channel), after the stock formula, for every class of surface except lit
+ * windows and signs. Stock 0; the engine clamps the sum to 0..31 and the bias
+ * to -16..16. Changing it re-uploads the recoloured palettes on the next frame.
+ *
+ * lightR/G/B: the ambient light for the frame, 0..255 per channel. Pre-filled
+ * with the stock snow light (red lowered and blue raised on `ambient`, capped at
+ * 160 / 175; green = red). The engine clamps each to 0..255. */
+typedef struct JER_ARGS_SNOW_TINT
+{
+	int ambient;	/* in: NightAmbient this frame */
+	int clutR;		/* in/out: red bias, stock 0 */
+	int clutG;		/* in/out: green bias, stock 0 */
+	int clutB;		/* in/out: blue bias, stock 0 */
+	int lightR;		/* in/out: ambient red */
+	int lightG;		/* in/out: ambient green */
+	int lightB;		/* in/out: ambient blue */
+} JER_ARGS_SNOW_TINT;
+
+/* JER_EVENT_TYRE_FX — per wheel, per frame, for a player car's tyre.
+ *
+ * Two call sites: AddTyreTrack (shadow.c) for a wheel on a skidding or
+ * wheelspinning axle (skidding = 1), and handling.c, after the skid code, for
+ * every wheel that is on the ground and NOT skidding (skidding = 0). The skid
+ * wheel is fired every frame, but the engine still puffs smoke only on the
+ * 1-in-4 frames it always has; a rolling wheel's `spawn` is rate-limited the
+ * same way.
+ *
+ * The out fields are pre-filled with stock: a skidding wheel spawns white
+ * smoke (50 -> 500) on road when it is dry, brown smoke plus sparks on grass;
+ * a rolling wheel spawns nothing and lays no track. A module may change any
+ * of them: spawn smoke on a rolling wheel, swap the colour, shrink the puff,
+ * drop the sparks, or ask a rolling wheel to lay a tyre track. No handler = stock.
+ *
+ * surface: 1 = road, 2 = grass (water never fires). smokeType uses the engine's
+ * SMOKE_* values: 1 black, 2 white, 3 brown; anything else becomes white.
+ * startW/endW are clamped to 1..4096. `tracks` is only honoured for a rolling
+ * wheel, and only where the engine lays tracks at all (not on a wreck or a
+ * surface flagged 0x8). */
+typedef struct JER_ARGS_TYRE_FX
+{
+	void* car;		/* in: CAR_DATA* (NULL if the player has none) */
+	int playerId;	/* in: player slot */
+	int wheel;		/* in: tyre-track index (0/2 front, 1/3 rear) */
+	int x, y, z;	/* in: tyre contact point, tyre_new_positions (y is map height, +up) */
+	int surface;	/* in: 1 road, 2 grass */
+	int skidding;	/* in: 1 = axle is skidding / wheelspinning */
+	int speed;		/* in: cp->hd.speed */
+	int wetness;	/* in: engine wetness (0 = dry) */
+	int tracks;		/* in/out: lay a tyre track (stock: 1 when skidding, 0 else) */
+	int spawn;		/* in/out: puff smoke this frame (engine rate-limits to 1 in 4) */
+	int smokeType;	/* in/out: SMOKE_* (stock: white, brown on grass) */
+	int startW;		/* in/out: puff start width (stock 50) */
+	int endW;		/* in/out: puff end width (stock 500) */
+	int sparks;		/* in/out: sparks with the puff (stock: grass only) */
+} JER_ARGS_TYRE_FX;
+
 #endif /* JERICHO_JER_EVENTS_H */

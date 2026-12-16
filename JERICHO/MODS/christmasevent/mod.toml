@@ -1,0 +1,15 @@
+# christmasevent — Christmas Event testbed
+#
+# Holiday features are prototyped here first, then quietly folded into core for
+# the event. Step 1: snow weather (falling flakes). Later: snow-cover tint, fog,
+# wind sound, icy grip.
+id = "christmasevent"
+name = "Christmas Event"
+version = "0.1.0"
+interface = 3
+author = "Jaret Ludvik"
+description = "Holiday testbed: falling snow, a tintable snow cover (tint_r/g/b) and white tyre spray, with more seasonal features to follow."
+dependencies = []
+default-enabled = false
+hidden = true
+runtime = "dll"

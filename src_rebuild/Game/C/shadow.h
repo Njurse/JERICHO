@@ -13,6 +13,7 @@ extern void ResetTyreTracks(CAR_DATA* cp, int player_id);
 extern void GetTyreTrackPositions(CAR_DATA *cp, int player_id); // 0x00075408
 extern void SetTyreTrackOldPositions(int player_id); // 0x00077558
 extern void AddTyreTrack(int wheel, int tracksAndSmoke, int player_id, int continuous_track); // 0x00075540
+extern int JerTyreRolling(int wheel, int tracksAndSmoke, int player_id, int continuous_track); // JER_EVENT_TYRE_FX for a wheel that is not skidding
 extern void DrawTyreTracks(); // 0x000759E0
 
 

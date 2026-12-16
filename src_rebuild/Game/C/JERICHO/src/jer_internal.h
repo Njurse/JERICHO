@@ -81,6 +81,7 @@ typedef struct JER_MODULE
 	void* handle;			/* DLL/.so handle (NULL when not compiled) */
 	JER_MODULE_ENTRY entry;	/* resolved entry point (NULL when not compiled) */
 	int defaultEnabled;		/* mod.toml default-enabled (used when modlist omits) */
+	int hidden;			/* mod.toml hidden = true: left out of the mod manager list */
 	int enabled;			/* effective enable flag (modlist wins) */
 	int activated;			/* entry ran this cycle */
 	int metadataSet;		/* module registered metadata via ctx */
