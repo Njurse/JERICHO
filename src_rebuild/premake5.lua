@@ -97,6 +97,7 @@ JERICHO_RELEASE_MODS = {
 	mp         = true,	-- LAN multiplayer (owns the take-a-ride Single Player / Multiplayer prompt)
 	bake     = true,	-- Driver 1 car shapes/cosmetics: the five D1 car-data cities
 	pedhacks   = true,	-- JMPPED pedestrian asset pipeline (archive lifecycle + contract)
+	christmasevent = true,	-- seasonal snow: flakes, snow cover tint, tyre spray (hidden/inert unless the snow weather is on)
 	-- fulltwist is deliberately NOT here. It is a deep (compiled-in) module
 	-- distributed through the official mod repo, not bundled with a release:
 	-- players who want it install it from Options -> JERICHO -> Mods -> Mod Repo.
