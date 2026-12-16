@@ -206,12 +206,18 @@ def cmd_doctor(a):
     os.makedirs(games, exist_ok=True)
     import shutil
     print("Games folder: %s (%d GB free)" % (games, shutil.disk_usage(games).free >> 30))
+    from .preflight import preflight
+    for what, todo in preflight(find_repo_root(), games):
+        print("PROBLEM     : %s\n  fix       : %s" % (what, todo))
     return 0
 
 
 def interactive(a):
     games = a.games_dir or default_games_dir()
     print("JERICHO game setup %s\nGames will be stored in: %s\n" % (__version__, games))
+    from .preflight import preflight
+    for what, todo in preflight(None if a.games_dir else find_repo_root(), games) if not a.games_dir else []:
+        print("WARNING: %s\n  %s\n" % (what, todo))
     found = _detect_existing(a, games)
     if found:
         print("Already set up from files on disk: %s.\n" % (", ".join(g["title"] for g in found)))

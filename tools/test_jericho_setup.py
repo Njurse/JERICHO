@@ -882,5 +882,12 @@ class T(unittest.TestCase):
         with self.assertRaises(SetupError):
             publish_game(self.games, g, repo)
 
+    def test_preflight_flags_zip_temp_and_onedrive_but_not_a_normal_folder(self):
+        from jericho_setup.preflight import preflight
+        self.assertTrue(any("zip file or a temporary" in p[0] for p in preflight(self.d)))   # test dirs live in temp
+        od = os.path.join(self.d, "OneDrive", "JERICHO"); os.makedirs(od)
+        self.assertTrue(any("OneDrive" in p[0] for p in preflight(od)))
+        self.assertTrue(preflight(None))
+
 if __name__ == "__main__":
     unittest.main()

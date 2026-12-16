@@ -650,6 +650,16 @@ def run(games_dir=None, repo_root=None):
         raise ImportError("customtkinter")
     repo = repo_root or find_repo_root()
     games = games_dir or default_games_dir(repo)
+    from .preflight import preflight
+    problems = preflight(repo, games)
+    if problems:       # tell a non-technical player before anything is extracted into the wrong place
+        try:
+            import tkinter
+            root = tkinter.Tk(); root.withdraw()
+            messagebox.showwarning("JERICHO setup", "\n\n".join("%s\n   %s" % p for p in problems) + "\n\nYou can continue, but fixing this first avoids problems.")
+            root.destroy()
+        except Exception:
+            pass
     if repo:
         heal_published(games, repo)      # installed earlier but never linked: fix it before the player sees a card
     make_app(repo, games).mainloop()
