@@ -1,0 +1,28 @@
+name: Mod handling tests
+
+# Headless server-side checks of mod handling: JPRM/WELCOME handshake order, the mock
+# mod repo, hidden mods staying out of recommended lists, and tools/check_release_leak.py.
+# No game build, no GPU, no in-game test. Runs on every PR.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mod-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mod-handling:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch the mp mod (holds the dedi server and its tests)
+        run: python tools/fetch_mods.py mp --depth 1
+      - name: Dedi mod-handling tests
+        run: python JERICHO/MODS/mp/tools/servers/dediserver/test_recmods.py
